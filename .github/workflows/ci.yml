@@ -30,7 +30,18 @@ jobs:
       run:
         working-directory: agentsphere/backend
     steps:
-      - uses: actions/checkout@v5
+      # This repository uses SHA-256 object IDs. actions/checkout initialises a
+      # SHA-1 repository and cannot fetch them, so check out with plain git.
+      - name: Check out
+        working-directory: .
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" \
+            fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
@@ -46,7 +57,18 @@ jobs:
       run:
         working-directory: agentsphere/frontend
     steps:
-      - uses: actions/checkout@v5
+      # This repository uses SHA-256 object IDs. actions/checkout initialises a
+      # SHA-1 repository and cannot fetch them, so check out with plain git.
+      - name: Check out
+        working-directory: .
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" \
+            fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
       - uses: actions/setup-node@v6
         with:
           node-version: 22
