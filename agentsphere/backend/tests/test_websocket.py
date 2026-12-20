@@ -182,3 +182,21 @@ def test_modifier_mode_reruns_one_agent_and_keeps_other_files(ws_app):
     assert "Modifier mode" in msgs[0]["log"]
     assert "### app.py" in first and "### app.py" in msgs[-1]["artifact"]
     assert [m["node"] for m in msgs if m["status"] == "running" and m["node"] not in ("orchestrator", "merger")] == ["communications"]
+
+
+@pytest.mark.parametrize("origin", ["http://localhost:3000", "http://127.0.0.1:3000/", None])
+def test_frontend_and_non_browser_origins_may_connect(ws_app, origin):
+    client, wid = ws_app(["strategist"])
+    headers = {"origin": origin} if origin else {}
+    with client.websocket_connect(f"/ws/{wid}", headers=headers) as ws:
+        assert ws.receive_json()["type"] == "REHYDRATE_STATE"
+
+
+def test_other_websites_cannot_open_the_socket(ws_app):
+    from starlette.websockets import WebSocketDisconnect
+
+    client, wid = ws_app(["strategist"])
+    with pytest.raises(WebSocketDisconnect) as rejected:
+        with client.websocket_connect(f"/ws/{wid}", headers={"origin": "https://evil.example"}):
+            pass
+    assert rejected.value.code == 1008

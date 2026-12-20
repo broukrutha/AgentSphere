@@ -14,7 +14,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Query
-from fastapi.responses import StreamingResponse, JSONResponse
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
@@ -189,10 +189,20 @@ APP_VERSION = "0.7.0"
 app = FastAPI(title="AgentSphere", version=APP_VERSION, lifespan=lifespan)
 
 _allowed_origins = [
-    o.strip()
+    o.strip().rstrip("/")
     for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",")
     if o.strip()
 ]
+
+
+
+def _origin_allowed(origin: str | None) -> bool:
+    """CORS does not cover WebSockets: without this check any website open in
+    the user's browser could drive a local AgentSphere (run prompts on their
+    Groq key, approve its own tool calls). Browsers always send Origin on a
+    WebSocket handshake; non-browser clients (scripts, tests) send none."""
+    return origin is None or "*" in _allowed_origins or origin.rstrip("/") in _allowed_origins
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -893,6 +903,12 @@ async def workspace_state(workspace_id: str):
 
 @app.websocket("/ws/{workspace_id}")
 async def workspace_socket(websocket: WebSocket, workspace_id: str):
+    if not _origin_allowed(websocket.headers.get("origin")):
+        # Closing before accept rejects the handshake (HTTP 403).
+        print(f"Rejected WebSocket from origin {websocket.headers.get('origin')!r}; "
+              "add it to ALLOWED_ORIGINS if it is your frontend.")
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
 
     graph = websocket.app.state.agentsphere_graph
