@@ -102,7 +102,7 @@ Every backend setting is documented in
 | `GROQ_API_KEY` | *(required)* | Groq key |
 | `DEFAULT_FAST_MODEL` / `DEFAULT_STRONG_MODEL` | `groq:openai/gpt-oss-20b` / `-120b` | Seed models for the registry |
 | `GROQ_MODEL_OVERRIDE` | — | Force one model for every agent |
-| `ALLOWED_ORIGINS` | `http://localhost:3000,...` | CORS origins |
+| `ALLOWED_ORIGINS` | `http://localhost:3000,...` | Frontend origins allowed by CORS and on the WebSocket |
 | `AWS_S3_BUCKET` | — | Upload exports to S3 instead of downloading a ZIP |
 
 Frontend: `NEXT_PUBLIC_API_URL` (default `http://localhost:8000`) and
@@ -150,25 +150,51 @@ The server streams `NODE_UPDATE` messages: `node`, `status`
 extras: `execution_plan` (orchestrator), `artifact` and `tool_calls`
 (specialists), and `artifact`, `tokens`, `latency_ms` (merger).
 
+## Security
+
+AgentSphere is built to run on your own machine or behind your own access
+control. **It has no login.** Anyone who can reach the backend can run prompts
+on your Groq key and register MCP servers, and a stdio MCP server is a command
+the backend runs. Keep it on `localhost` (uvicorn's default), or put it behind
+an authenticating proxy or VPN.
+
+Within that model:
+
+- The WebSocket only accepts browsers from `ALLOWED_ORIGINS`, so other websites
+  you visit cannot drive your local instance. (CORS does not cover WebSockets.)
+- Cross-site form posts are rejected: the API only parses JSON bodies, and CORS
+  blocks JSON requests from other origins.
+- Generated HTML previews run in a sandboxed iframe without same-origin access,
+  SVG renders through `<img>` (scripts never run), and Markdown never renders
+  raw HTML.
+- Exports reject absolute paths, `..` and duplicates, and cap file and package
+  sizes.
+- MCP servers only receive the environment variables you name, and any tool not
+  marked read-only waits for your approval.
+
 ## Development
 
 ```bash
-# backend: unit + WebSocket + MCP tests (no database or Groq key needed)
-cd agentsphere/backend && pip install -r requirements-dev.txt && pytest
+# backend: lint, then unit + WebSocket + MCP tests (no database or Groq key needed)
+cd agentsphere/backend && pip install -r requirements-dev.txt && ruff check . && pytest
 
 # backend: also run the Postgres integration suite against a throwaway database
 TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/agentsphere_test pytest --cov=core --cov=main
 
 # frontend
-cd agentsphere/frontend && npm run typecheck && npm test && npm run build
+cd agentsphere/frontend && npm run typecheck && npm run lint && npm test && npm run build
 ```
 
 | Metric | Value |
 |---|---|
-| Backend tests | 113 (106 without Postgres), ~3 s |
+| Backend tests | 117 (110 without Postgres), ~3.5 s |
 | Backend coverage (`core` + `main`) | 90% with the Postgres suite |
 | Frontend tests (vitest) | 43, under 1 s |
+| Lint | ruff and ESLint (Next.js + React Hooks rules): clean |
 | `npm audit` | 0 vulnerabilities |
+| Accessibility (axe, WCAG 2 A/AA) | 0 violations on every page, desktop and phone |
+| Lighthouse, desktop | 100 performance, accessibility, best practices, SEO on every page |
+| Lighthouse, mobile | 94–99 performance; 100 accessibility, best practices, SEO |
 | Workspace route first-load JS | 263 kB (language grammars load on demand) |
 
 The LLM is scripted in tests, so nothing is ever sent to Groq. CI runs both
@@ -193,7 +219,7 @@ agentsphere/
 └── frontend/
     ├── app/                  Routes: /, /workspace/[id], /workspaces, /agents, /mcp, /logs
     ├── components/           Canvas, output viewer, preview, registry, MCP and logs pages
-    ├── hooks/                useAgentSocket (WS + reconnect), useMotion (GSAP reveals)
+    ├── hooks/                useAgentSocket (WS + reconnect), useMotion (GSAP stagger for loaded data)
     ├── lib/                  Artifact parsing, preview helpers, providers, motion tokens
     └── tests/                vitest suites
 ```
@@ -202,7 +228,9 @@ agentsphere/
 
 - **`DATABASE_URL is not set`**: copy `.env.example` to `.env` in `agentsphere/backend`.
 - **Stuck on "Reconnecting…"**: the backend is down or `NEXT_PUBLIC_WS_URL` is wrong.
-  Use `ws://localhost:8000`, without `/ws`.
+  Use `ws://localhost:8000`, without `/ws`. If you serve the frontend from
+  another address, add it to `ALLOWED_ORIGINS`: the backend logs
+  `Rejected WebSocket from origin ...` when it is missing.
 - **`model ... not available`**: run `python check_groq.py` to see which models
   your key can use. The client substitutes an available model automatically.
 - **Warning about the `vector` extension**: harmless. Memory search uses
