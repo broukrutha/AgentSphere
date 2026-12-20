@@ -2,21 +2,36 @@
 
 **An explainable multi-agent AI workspace.** Describe an objective. An
 orchestrator plans which specialist agents to run, and in what order. They
-run (in parallel where possible) on Groq-hosted open models. You watch every
-step live as a node graph, approve sensitive steps before they run, and get
-the result back as real, previewable, downloadable files.
+run (in parallel where possible) on **Groq** and **Google Gemini** models, each
+able to fall back to the other. You watch every step live (what it is
+searching, which model answers, the words as they are written), approve
+sensitive steps before they run, stop a run at any point, and get the result
+back as real, previewable, downloadable files.
 
 [![CI](https://github.com/broukrutha/AgentSphere/actions/workflows/ci.yml/badge.svg)](https://github.com/broukrutha/AgentSphere/actions/workflows/ci.yml)
 
 - **Planned, not hard-coded.** The orchestrator turns a prompt into an execution
   plan such as `[["web_researcher", "coder"], "qa_reviewer"]`: inner lists run
   in parallel, outer steps in sequence.
-- **Explainable.** Every agent streams its status, depth and output over a
-  WebSocket. The graph, terminal and per-agent tabs show exactly who did what.
+- **Live, token by token.** Answers stream over the WebSocket as they are
+  written. Each graph node shows what it is doing, a running timer, the model
+  answering (Groq or Gemini, with a fallback badge) and its latest line; the
+  **Live** tab follows the step writing right now.
+- **Grounded research with citations.** The web researcher plans focused
+  queries, runs them in parallel with Google Search grounding (Gemini, with
+  Groq Compound as a second backend), searches again to fill gaps, then writes
+  a brief whose `[n]` markers link to a numbered source list.
+- **Two providers, no single point of failure.** Every call retries with
+  backoff, watches for stalls (first token, idle, total), and falls back to the
+  same tier on the other provider. One key is enough; two give failover.
+- **Explainable.** The graph, terminal and per-agent tabs show exactly who did
+  what, with which model, for how long.
 - **Human in the loop.** `coder` and `data_analyst` pause for approval before
   they run, and any MCP tool that is not marked read-only asks before it acts.
-- **Durable.** Runs are LangGraph checkpoints in Postgres. Reload, reconnect or
-  come back tomorrow and the workspace rehydrates exactly where it was.
+- **Durable.** Runs are LangGraph checkpoints in Postgres, and a run keeps going
+  if its tab closes. Reload or open a second tab and the run so far is replayed,
+  then streams on. Come back tomorrow and the workspace rehydrates exactly where
+  it was. **Stop** cancels a run and keeps the steps that finished.
 - **Refine instead of restart.** Re-run one agent with a change request and keep
   every other generated file (the Auto-Route menu → *Refine <agent>*).
 - **Real files out.** The merger emits `### path` + fenced blocks. The UI renders
@@ -38,33 +53,44 @@ flowchart LR
     end
     G <--> PG[("Postgres<br/>checkpoints · registry<br/>telemetry · memory")]
     S1 -.->|tools| MCP[MCP servers]
-    O & S1 & S2 -.-> GROQ[Groq API]
+    O & S1 & S2 -.-> LLM["Groq · Gemini<br/>retries · fallback · streaming"]
+    S1 -.->|grounded search| WEB[Google Search · Groq Compound]
 ```
 
 | Agent | Model (default) | Role |
 |---|---|---|
-| `orchestrator` | gpt-oss-20b | Plans the execution queue and a task for each agent |
-| `coder` | gpt-oss-120b | Complete, runnable code (pauses for approval) |
-| `designer_architect` | gpt-oss-120b | UI files and system design |
-| `strategist` | gpt-oss-120b | Roadmaps, priorities, risks and trade-offs |
-| `web_researcher` | gpt-oss-20b | Research briefs; uses MCP tools such as web search when connected |
-| `data_analyst` | gpt-oss-20b | Figures, trends and takeaways from data (pauses for approval) |
-| `communications` | gpt-oss-20b | Emails, announcements and docs |
-| `file_manager` | gpt-oss-20b | File structure and organization |
-| `qa_reviewer` | gpt-oss-20b | Bugs, edge cases and security issues, with fixes |
+| `orchestrator` | Groq `llama-3.3-70b-versatile` | Plans the execution queue and a task for each agent (JSON mode) |
+| `coder` | Gemini `gemini-flash-latest` | Complete, runnable code (pauses for approval) |
+| `designer_architect` | Gemini `gemini-flash-latest` | UI files and system design |
+| `web_researcher` | Gemini `gemini-flash-latest` | Deep research: query plan, parallel grounded searches, gap round, cited brief |
+| `data_analyst` | Gemini `gemini-flash-latest` | Figures, trends and takeaways from data (pauses for approval) |
+| `strategist` | Groq `llama-3.3-70b-versatile` | Roadmaps, priorities, risks and trade-offs |
+| `communications` | Groq `llama-3.3-70b-versatile` | Emails, announcements and docs |
+| `qa_reviewer` | Groq `llama-3.3-70b-versatile` | Bugs, edge cases and security issues, with fixes |
+| `file_manager` | Groq `llama-3.1-8b-instant` | File structure and organization |
 | `memory_archivist` | *(no LLM)* | Workspace history via Postgres full-text search |
 | `merger` | *(no LLM)* | Deterministically merges outputs into files |
 
+Each provider has a **fast** tier (`llama-3.1-8b-instant`,
+`gemini-flash-lite-latest`) and a **strong** tier (`llama-3.3-70b-versatile`,
+`gemini-flash-latest`). When a model fails or has no key, the same tier on the
+other provider answers. Gemini 2.5 Pro, Llama 4, Kimi K2 and Qwen 3 can be
+picked per agent.
+
 Prompts, models, temperature and tools for every agent are editable at runtime
 on the **Agent Registry** page (`agent_registry` table). Changes apply to the
-next run without a restart. Groq is the only provider, and the API rejects any
-other model with HTTP 400.
+next run without a restart. Groq and Gemini are the only providers: there is
+no OpenAI dependency, and the API rejects any other model with HTTP 400. Rows
+left on retired models (such as Groq's `openai/gpt-oss-*`) move to each agent's
+default on startup.
 
 ## Quick start
 
 **Requirements:** Python 3.11+, Node 22+, a Postgres database
-([Neon](https://neon.tech) free tier works), and a
-[Groq API key](https://console.groq.com/keys).
+([Neon](https://neon.tech) free tier works), and at least one model key:
+[Groq](https://console.groq.com/keys) or
+[Google Gemini](https://aistudio.google.com/apikey). Both give failover, and
+Gemini adds Google Search grounding for research.
 
 ### Backend
 
@@ -72,13 +98,14 @@ other model with HTTP 400.
 cd agentsphere/backend
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env        # set DATABASE_URL and GROQ_API_KEY
-python check_groq.py        # optional: confirms your key and models
+cp .env.example .env        # set DATABASE_URL and GROQ_API_KEY and/or GEMINI_API_KEY
+python check_llm.py         # optional: checks each key, its models and a grounded search
 uvicorn main:app --reload --port 8000
 ```
 
 Tables are created on first start. `GET http://localhost:8000/health` reports
-the database, the graph and each MCP server.
+the database, the graph, each MCP server and which model providers have keys
+(the top bar shows the same as Groq / Gemini chips).
 
 ### Frontend
 
@@ -99,9 +126,13 @@ Every backend setting is documented in
 | Variable | Default | Purpose |
 |---|---|---|
 | `DATABASE_URL` | *(required)* | Postgres for checkpoints, registry, telemetry and memory |
-| `GROQ_API_KEY` | *(required)* | Groq key |
-| `DEFAULT_FAST_MODEL` / `DEFAULT_STRONG_MODEL` | `groq:openai/gpt-oss-20b` / `-120b` | Seed models for the registry |
-| `GROQ_MODEL_OVERRIDE` | — | Force one model for every agent |
+| `GROQ_API_KEY` / `GEMINI_API_KEY` | *(one required)* | Model keys; with both, each falls back to the other |
+| `DEFAULT_FAST_MODEL` / `DEFAULT_STRONG_MODEL` | `groq:llama-3.1-8b-instant` / `groq:llama-3.3-70b-versatile` | Seed models for the registry |
+| `ORCHESTRATOR_MODEL` / `SEARCH_MODEL` | `groq:llama-3.3-70b-versatile` / `gemini:gemini-flash-latest` | Planner and grounded-search models |
+| `GEMINI_THINKING` | `low` | Gemini thinking budget: `off`, `low`, `high` or `auto` |
+| `RESEARCH_BREADTH` / `RESEARCH_DEPTH` | `3` / `2` | Parallel searches per round, and rounds |
+| `LLM_FIRST_TOKEN_TIMEOUT` / `LLM_IDLE_TIMEOUT` | `45` / `60` s | Stall detection before retry or fallback |
+| `MODEL_OVERRIDE` | — | Force one model for every call |
 | `ALLOWED_ORIGINS` | `http://localhost:3000,...` | Frontend origins allowed by CORS and on the WebSocket |
 | `AWS_S3_BUCKET` | — | Upload exports to S3 instead of downloading a ZIP |
 
@@ -121,7 +152,7 @@ your approval.
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/health` | Liveness and readiness (database, graph, agents, MCP status) |
+| `GET` | `/health` | Liveness and readiness (database, graph, agents, MCP, model providers, search) |
 | `WS` | `/ws/{workspace_id}` | Run, stream, approve or deny (see below) |
 | `GET` | `/workspace/{id}/state` | Latest checkpoint: timeline, artifact, pending approvals |
 | `GET` / `PUT` | `/workspace/{id}/name` | Workspace display name |
@@ -143,18 +174,27 @@ timeline and artifact. The client then sends:
 {"prompt": "Build a landing page", "file_context": "...", "mode": "creator"}
 {"prompt": "Make the hero copy shorter", "mode": "modifier", "rerun_target": "communications"}
 {"action": "approve"}   // or {"action": "deny"} while a node is pending
+{"action": "cancel"}    // stop the run; finished steps are kept
 ```
 
-The server streams `NODE_UPDATE` messages: `node`, `status`
-(`running` | `pending` | `completed` | `error`), `log`, `depth`, and per-node
-extras: `execution_plan` (orchestrator), `artifact` and `tool_calls`
+The server streams (every message carries `ts`; ones replayed to a late tab
+also carry `replay: true`):
+
+| Type | Fields | Meaning |
+|---|---|---|
+| `RUN_STATUS` | `status`: `running` \| `paused` \| `completed` \| `cancelled` \| `error`, `tokens`, `elapsed_ms` | The run as a whole |
+| `NODE_UPDATE` | `node`, `status`: `running` \| `pending` \| `completed` \| `error` \| `cancelled`, `log`, `depth`, `model`, `latency_ms`, `sources` | A step started or finished. `pending` carries `gated`: only gated steps ask for approval |
+| `NODE_STREAM` | `node`, `delta` (or `reset: true`) | Text the step is writing, batched every 50 ms |
+| `NODE_ACTIVITY` | `node`, `phase`: `model` \| `fallback` \| `retry` \| `plan` \| `search` \| `sources` \| `tool` …, `label` | Progress notes: model answering, fallback, queries, sources |
+
+Per-node extras: `execution_plan` (orchestrator), `artifact` and `tool_calls`
 (specialists), and `artifact`, `tokens`, `latency_ms` (merger).
 
 ## Security
 
 AgentSphere is built to run on your own machine or behind your own access
 control. **It has no login.** Anyone who can reach the backend can run prompts
-on your Groq key and register MCP servers, and a stdio MCP server is a command
+on your model keys and register MCP servers, and a stdio MCP server is a command
 the backend runs. Keep it on `localhost` (uvicorn's default), or put it behind
 an authenticating proxy or VPN.
 
@@ -166,7 +206,8 @@ Within that model:
   blocks JSON requests from other origins.
 - Generated HTML previews run in a sandboxed iframe without same-origin access,
   SVG renders through `<img>` (scripts never run), and Markdown never renders
-  raw HTML.
+  raw HTML. Citation and source links only accept `http(s)` URLs and open in a
+  new tab with `noopener`.
 - Exports reject absolute paths, `..` and duplicates, and cap file and package
   sizes.
 - MCP servers only receive the environment variables you name, and any tool not
@@ -175,7 +216,7 @@ Within that model:
 ## Development
 
 ```bash
-# backend: lint, then unit + WebSocket + MCP tests (no database or Groq key needed)
+# backend: lint, then unit + WebSocket + MCP tests (no database or model keys needed)
 cd agentsphere/backend && pip install -r requirements-dev.txt && ruff check . && pytest
 
 # backend: also run the Postgres integration suite against a throwaway database
@@ -187,18 +228,19 @@ cd agentsphere/frontend && npm run typecheck && npm run lint && npm test && npm 
 
 | Metric | Value |
 |---|---|
-| Backend tests | 117 (110 without Postgres), ~3.5 s |
-| Backend coverage (`core` + `main`) | 90% with the Postgres suite |
-| Frontend tests (vitest) | 43, under 1 s |
+| Backend tests | 259 (250 without Postgres), ~6 s |
+| Backend coverage (`core` + `main`) | 94% with the Postgres suite (CI fails under 90%) |
+| Frontend tests (vitest) | 78, under 1 s |
 | Lint | ruff and ESLint (Next.js + React Hooks rules): clean |
 | `npm audit` | 0 vulnerabilities |
-| Accessibility (axe, WCAG 2 A/AA) | 0 violations on every page, desktop and phone |
-| Lighthouse, desktop | 100 performance, accessibility, best practices, SEO on every page |
-| Lighthouse, mobile | 94–99 performance; 100 accessibility, best practices, SEO |
-| Workspace route first-load JS | 263 kB (language grammars load on demand) |
+| Accessibility (axe, WCAG 2 A/AA) | 0 violations, including a live run (paused, streaming, finished) |
+| Lighthouse, desktop | 100 performance, accessibility, best practices, SEO |
+| Lighthouse, mobile | 98 performance on `/` and `/agents`, 86–91 on `/workspaces` (its list paints after the data loads); 100 accessibility, best practices, SEO |
+| Workspace route first-load JS | 282 kB (language grammars load on demand) |
 
-The LLM is scripted in tests, so nothing is ever sent to Groq. CI runs both
-suites on every push and pull request, with a real Postgres service.
+Groq and Gemini are scripted in tests (streaming, retries, fallback, grounded
+search, stalls), so nothing is ever sent to either. CI runs both suites on
+every push and pull request, with a real Postgres service.
 
 ## Project layout
 
@@ -206,21 +248,25 @@ suites on every push and pull request, with a real Postgres service.
 agentsphere/
 ├── backend/
 │   ├── main.py               FastAPI app: REST, WebSocket streaming, HITL, export
-│   ├── check_groq.py         Groq key and model connectivity check
+│   ├── check_llm.py          Checks each model key, its models and grounded search
 │   ├── core/
+│   │   ├── llm/              Groq + Gemini SDK providers, router (retries, stall watchdog, fallback), model tiers
+│   │   ├── research.py       Deep research: query plan, parallel grounded search, sources, citations
+│   │   ├── events.py         Live stream / activity events bound to the running node
+│   │   ├── runs.py           One background run per workspace: fan-out, replay, cancel
 │   │   ├── graph.py          LangGraph StateGraph (orchestrator → router → specialists → merger)
 │   │   ├── orchestrator.py   Planning, validation and dependency ordering
 │   │   ├── merger.py         Deterministic ### file merger
-│   │   ├── common.py         Groq client, model resolution, MCP tool loop
+│   │   ├── common.py         Agent runner, model resolution, MCP tool loop
 │   │   ├── mcp_client.py     MCP connections (stdio and streamable HTTP)
 │   │   ├── registry.py       Runtime agent configuration
 │   │   └── agents/           One module per specialist
 │   └── tests/                pytest suites (+ a tiny MCP echo server fixture)
 └── frontend/
     ├── app/                  Routes: /, /workspace/[id], /workspaces, /agents, /mcp, /logs
-    ├── components/           Canvas, output viewer, preview, registry, MCP and logs pages
-    ├── hooks/                useAgentSocket (WS + reconnect), useMotion (GSAP stagger for loaded data)
-    ├── lib/                  Artifact parsing, preview helpers, providers, motion tokens
+    ├── components/           Canvas, live view, run bar, output viewer, preview, registry, MCP and logs pages
+    ├── hooks/                useAgentSocket (WS + reconnect), useTicker (one shared clock), useMotion
+    ├── lib/                  Live run reducer, artifact parsing, preview helpers, providers, motion tokens
     └── tests/                vitest suites
 ```
 
@@ -231,8 +277,14 @@ agentsphere/
   Use `ws://localhost:8000`, without `/ws`. If you serve the frontend from
   another address, add it to `ALLOWED_ORIGINS`: the backend logs
   `Rejected WebSocket from origin ...` when it is missing.
-- **`model ... not available`**: run `python check_groq.py` to see which models
-  your key can use. The client substitutes an available model automatically.
+- **"Add a model key to start"** in the Live tab, or grey Groq / Gemini chips in
+  the top bar: set `GROQ_API_KEY` and/or `GEMINI_API_KEY` in
+  `agentsphere/backend/.env` and restart the backend.
+- **`model ... not available`**: run `python check_llm.py` to see which models
+  each key can use. The router substitutes an available model on the same
+  provider, then falls back to the other provider.
+- **A step shows a "fallback" badge**: its first model failed (rate limit,
+  outage, stall) and the other provider answered. The terminal says why.
 - **Warning about the `vector` extension**: harmless. Memory search uses
   Postgres full-text search, so pgvector is not needed.
 - **A run waits forever**: a node is pending approval. Approve or deny it in
