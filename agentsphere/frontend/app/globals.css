@@ -1,0 +1,477 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Canvas + surfaces — light, airy lavender-white workspace. Cards read as
+     pure white "floating" above a very faint lavender-grey canvas, with a
+     soft shadow doing the separation instead of a hard border. */
+  --canvas: #f5f6fa;
+  --canvas-grid: rgba(124, 58, 237, 0.06);
+
+  --surface-card: rgba(245, 246, 250, 0.62);
+  --surface-card-hover: rgba(250, 250, 253, 0.72);
+  --surface-panel: rgba(245, 246, 250, 0.68);
+  --surface-border: rgba(255, 255, 255, 0.72);
+  --surface-border-hover: rgba(124, 58, 237, 0.18);
+
+  --glass-blur: 22px;
+  --glass-saturate: 125%;
+  --surface-glow: 0 1px 2px rgba(15, 23, 42, 0.04),
+    0 14px 32px -18px rgba(15, 23, 42, 0.24),
+    0 6px 18px -14px rgba(76, 29, 149, 0.12);
+  --surface-glow-active: 0 0 0 1.5px rgba(124, 58, 237, 0.45),
+    0 0 0 5px rgba(124, 58, 237, 0.08),
+    0 14px 34px -14px rgba(76, 29, 149, 0.28);
+
+  /* Brand accent — violet, used for the logo mark, primary buttons, active
+     tabs/nav items, and the "running" status (the one state tied to the
+     brand color rather than a semaphore color). */
+  --accent: #7c3aed;
+  --accent-2: #8b5cf6;
+  --accent-soft: #ede9fe;
+  --accent-gradient: linear-gradient(135deg, #8b5cf6, #7c3aed);
+
+  /* Status colors — one hue per lifecycle state, reused across pills, node
+     borders, progress bars, and log tags. */
+  --status-running-bg: #ede9fe;
+  --status-running-fg: #7c3aed;
+  --status-running-dot: #7c3aed;
+
+  --status-success-bg: #d7f5e9;
+  --status-success-fg: #059669;
+  --status-success-dot: #10b981;
+
+  --status-warning-bg: #fdecc8;
+  --status-warning-fg: #b45309;
+  --status-warning-dot: #d97706;
+
+  --status-idle-bg: #eef0f4;
+  --status-idle-fg: #6b7280;
+  --status-idle-dot: #9ca3af;
+
+  --status-error-bg: #fde2e2;
+  --status-error-fg: #dc2626;
+  --status-error-dot: #ef4444;
+
+  /* Warm HITL / approval-needed banner gradient (cream -> peach), distinct
+     from the amber "warning" status so an approval prompt stands out. */
+  --hitl-gradient: linear-gradient(135deg, #fdf6e3, #fcecce);
+  --hitl-icon-bg: #f59e0b;
+
+  --text-primary: #111827;
+  --text-secondary: #6b7280;
+  --text-muted: #9ca3af;
+}
+
+html,
+body {
+  background-color: var(--canvas);
+  color: var(--text-primary);
+  height: 100%;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* Slim, light scrollbars throughout the app */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background-color: #dcdeea;
+  border-radius: 8px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: #c7cadd;
+}
+
+/* React Flow overrides so the canvas matches the light lavender workspace,
+   with a faint violet dot grid instead of a flat void. */
+.react-flow {
+  background-color: var(--canvas);
+  background-image: radial-gradient(var(--canvas-grid) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+.react-flow__attribution {
+  background: transparent !important;
+  color: var(--text-muted) !important;
+}
+.react-flow__edge-path {
+  stroke: #d7d9e6;
+  stroke-width: 1.5;
+}
+.react-flow__edge.animated .react-flow__edge-path {
+  stroke: var(--accent);
+}
+.react-flow__controls {
+  background-color: var(--surface-panel);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  border: 1px solid var(--surface-border);
+  border-radius: 16px;
+  box-shadow: var(--surface-glow);
+  overflow: hidden;
+}
+.react-flow__controls-button {
+  background-color: transparent;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.45);
+  color: var(--text-secondary);
+}
+.react-flow__controls-button:hover {
+  background-color: var(--surface-card-hover);
+  color: var(--text-primary);
+}
+.react-flow__minimap {
+  background-color: var(--surface-panel) !important;
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  border: 1px solid var(--surface-border);
+  border-radius: 16px;
+}
+
+/* Node card surface used by AgentGraphNode — white floating card, soft
+   violet-tinted shadow instead of a hard border, matching the reference. */
+.node-card {
+  background-color: var(--surface-card);
+  background-clip: padding-box;
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  border: 1px solid var(--surface-border);
+  border-radius: 16px;
+  box-shadow: var(--surface-glow);
+  position: relative;
+  overflow: hidden;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
+}
+.node-card:hover {
+  background-color: var(--surface-card-hover);
+  border-color: var(--surface-border-hover);
+}
+.node-card--active {
+  box-shadow: var(--surface-glow-active);
+  border-color: rgba(124, 58, 237, 0.35);
+}
+/* Status-tinted left border, e.g. green for a completed node, amber for one
+   awaiting approval — matches the colored card edges in the reference. */
+.node-card--success {
+  border-color: rgba(16, 185, 129, 0.35);
+}
+.node-card--warning {
+  border-color: rgba(217, 119, 6, 0.35);
+}
+.node-card--error {
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+/* Status pill badges shown in the top-right of each node card */
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.status-pill::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background-color: currentColor;
+  flex-shrink: 0;
+}
+.status-pill--running {
+  background-color: var(--status-running-bg);
+  color: var(--status-running-fg);
+}
+.status-pill--success,
+.status-pill--stable,
+.status-pill--ready {
+  background-color: var(--status-success-bg);
+  color: var(--status-success-fg);
+}
+.status-pill--warning,
+.status-pill--awaiting {
+  background-color: var(--status-warning-bg);
+  color: var(--status-warning-fg);
+}
+.status-pill--idle {
+  background-color: var(--status-idle-bg);
+  color: var(--status-idle-fg);
+}
+.status-pill--error {
+  background-color: var(--status-error-bg);
+  color: var(--status-error-fg);
+}
+
+/* Thin progress bar shown on running/in-progress nodes */
+.node-progress-track {
+  height: 3px;
+  border-radius: 999px;
+  background-color: #eef0f4;
+  overflow: hidden;
+}
+.node-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #8b5cf6, #7c3aed);
+  transition: width 0.4s ease;
+}
+.node-progress-fill--success {
+  background: linear-gradient(90deg, #34d399, #059669);
+}
+.node-progress-fill--warning {
+  background: linear-gradient(90deg, #fbbf24, #d97706);
+}
+
+/* Primary action button — the violet gradient pill used for "+ New Agent",
+   "Run Workflow" and "Approve" in the reference. */
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border-radius: 10px;
+  background: var(--accent-gradient);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 6px 16px -6px rgba(124, 58, 237, 0.55);
+  transition: filter 0.15s ease, transform 0.15s ease;
+}
+.btn-primary:hover {
+  filter: brightness(1.06);
+}
+.btn-primary:active {
+  transform: translateY(1px);
+}
+
+/* Ghost / secondary button — e.g. "Deny", "Figma" in the reference */
+.btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border-radius: 10px;
+  background-color: #ffffff;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  border: 1px solid var(--surface-border);
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.btn-ghost:hover {
+  background-color: var(--surface-card-hover);
+  color: var(--text-primary);
+}
+
+/* HITL / human-approval banner used at the top of the output panel */
+.hitl-banner {
+  background: var(--hitl-gradient);
+  border: 1px solid #f6dfa8;
+  border-radius: 14px;
+}
+.hitl-icon {
+  background-color: var(--hitl-icon-bg);
+  color: #ffffff;
+}
+.hitl-required-pill {
+  background-color: #fbe4ab;
+  color: #92400e;
+  font-weight: 700;
+}
+
+/* Log level tags used in the System Events / Traces panel */
+.log-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  font-family: var(--font-mono);
+}
+.log-tag--info {
+  background-color: var(--status-idle-bg);
+  color: var(--text-secondary);
+}
+.log-tag--success {
+  background-color: var(--status-success-bg);
+  color: var(--status-success-fg);
+}
+.log-tag--warn {
+  background-color: var(--status-warning-bg);
+  color: var(--status-warning-fg);
+}
+.log-tag--routing {
+  background-color: var(--accent-soft);
+  color: var(--accent);
+}
+.log-tag--error {
+  background-color: var(--status-error-bg);
+  color: var(--status-error-fg);
+}
+/* Highlighted row for a log entry that needs attention (e.g. a WARN paused
+   for HITL), with a colored left rule like the reference. */
+.log-row--warn {
+  background-color: #fdf6e8;
+  border-left: 2px solid var(--status-warning-fg);
+}
+
+/* Code / SQL viewer syntax palette (light theme) */
+.code-viewer {
+  background-color: #f6f7fa;
+  color: #1f2937;
+  font-family: var(--font-mono);
+}
+.code-viewer .tok-keyword {
+  color: #7c3aed;
+  font-weight: 600;
+}
+.code-viewer .tok-type,
+.code-viewer .tok-constraint {
+  color: #d97706;
+  font-weight: 600;
+}
+.code-viewer .tok-string,
+.code-viewer .tok-default {
+  color: #d97706;
+}
+.code-viewer .tok-function {
+  color: #2563eb;
+}
+.code-viewer .tok-comment {
+  color: #9ca3af;
+  font-style: italic;
+}
+.code-viewer .tok-identifier {
+  color: #1f2937;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.animate-fade-in {
+  animation: fade-in 0.2s ease-out;
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+.status-pill--running::before {
+  animation: pulse-dot 1.4s ease-in-out infinite;
+}
+/* Floating glass architecture: canvas is the continuous background. */
+.glass-panel {
+  background: rgba(245, 246, 250, 0.62);
+  background-clip: padding-box;
+  backdrop-filter: blur(22px) saturate(125%);
+  -webkit-backdrop-filter: blur(22px) saturate(125%);
+  border: 1px solid rgba(255, 255, 255, 0.74);
+  border-radius: 18px;
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.05),
+    0 18px 42px -22px rgba(15, 23, 42, 0.30),
+    0 8px 22px -18px rgba(76, 29, 149, 0.14);
+  position: relative;
+  overflow: hidden;
+}
+.glass-panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.52);
+}
+.app-canvas {
+  min-height: 100vh;
+  background-color: var(--canvas);
+  background-image: radial-gradient(var(--canvas-grid) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+.glass-floating {
+  background: rgba(245, 246, 250, 0.58);
+  backdrop-filter: blur(20px) saturate(125%);
+  -webkit-backdrop-filter: blur(20px) saturate(125%);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  border-radius: 16px;
+  box-shadow: var(--surface-glow);
+}
+
+/* Panel architecture safeguards */
+.top-nav-panel,
+.left-drawer-panel,
+.output-panel {
+  background: transparent;
+  border: 0;
+}
+
+/* Preserve the glass material even when nested component utilities set a panel color. */
+.glass-panel > * {
+  min-width: 0;
+}
+
+.glass-panel .bg-panel,
+.glass-panel .bg-card {
+  background-color: rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.glass-floating textarea {
+  color: var(--text-primary);
+}
+
+.glass-floating textarea::placeholder {
+  color: var(--text-muted);
+}
+
+/* Shared form field used on secondary pages (Agents, Logs) */
+.field {
+  width: 100%;
+  border-radius: 10px;
+  border: 1px solid #e4e6f0;
+  background: rgba(255, 255, 255, 0.75);
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--text-primary);
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.field::placeholder {
+  color: var(--text-muted);
+}
+.field:focus {
+  border-color: rgba(124, 58, 237, 0.55);
+  box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.12);
+}

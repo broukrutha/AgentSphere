@@ -1,0 +1,17 @@
+fastapi
+uvicorn[standard]
+huggingface_hub>=0.30
+pydantic
+python-dotenv
+websockets
+python-multipart
+langgraph
+langgraph-checkpoint-postgres
+psycopg[binary,pool]
+langchain_huggingface
+langchain_postgres
+psycopg
+psycopg_pool
+boto3
+mcp
+openai

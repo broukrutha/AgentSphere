@@ -1,0 +1,123 @@
+"use client";
+
+import { ChevronDown, RefreshCcw, Search, Settings, Sparkles, Radio } from "lucide-react";
+import { useRouter } from "next/navigation";
+import type { ConnectionStatus } from "@/lib/types";
+
+interface TopNavProps {
+  workspaceId: string;
+  connectionStatus: ConnectionStatus;
+  // NEW (all optional — purely presentational, safe to omit):
+  workspaceName?: string; // falls back to workspaceId if not supplied
+  workspaceVersion?: string;
+  activeAgentCount?: number; // e.g. count of agentTimeline entries with status "running"
+  tokens?: number | null; // reuses the same `tokens` value useAgentSocket already returns
+}
+
+const STATUS_COPY: Record<ConnectionStatus, { label: string; dotClass: string }> = {
+  connected: { label: "Connected", dotClass: "bg-status-stable animate-pulse-dot" },
+  connecting: { label: "Connecting", dotClass: "bg-status-pending" },
+  disconnected: { label: "Disconnected", dotClass: "bg-status-error" },
+};
+
+function formatTokens(tokens: number | null | undefined): string {
+  if (tokens === null || tokens === undefined) return "0";
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
+  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}K`;
+  return `${tokens}`;
+}
+
+export default function TopNav({
+  workspaceId,
+  connectionStatus,
+  workspaceName,
+  workspaceVersion,
+  activeAgentCount,
+  tokens,
+}: TopNavProps) {
+  const router = useRouter();
+  const status = STATUS_COPY[connectionStatus];
+
+  return (
+    <header className="glass-panel flex h-14 w-full items-center gap-4 px-4 md:px-5">
+      {/* Logo mark */}
+      <div className="flex shrink-0 items-center gap-2.5">
+        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-accent to-accent-dim shadow-glow">
+          <Sparkles size={15} className="text-white" />
+        </div>
+        <div className="hidden leading-tight sm:block">
+          <div className="bg-gradient-to-r from-accent-soft to-accent bg-clip-text text-[14px] font-semibold tracking-tight text-transparent">
+            AgentSphere
+          </div>
+          <div className="text-[10px] text-gray-500">v4.2.8 · stable</div>
+        </div>
+      </div>
+
+      {/* Workspace switcher */}
+      <button onClick={() => router.push("/workspaces")} className="flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1.5 text-[12px] text-gray-700 transition-colors hover:border-accent/40 hover:text-gray-800">
+        <span className="text-gray-500">Workspace</span>
+        <span className="font-medium text-gray-800">{workspaceName ?? workspaceId}</span>
+        {workspaceVersion && (
+          <span className="rounded border border-border bg-panel px-1 font-mono text-[10px] text-gray-500">
+            {workspaceVersion}
+          </span>
+        )}
+        <ChevronDown size={13} className="text-gray-500" />
+      </button>
+
+      {/* Search */}
+      <div className="hidden min-w-0 flex-1 items-center gap-2 rounded-lg border border-border bg-card px-3 py-1.5 text-gray-500 md:flex">
+        <Search size={13} className="shrink-0" />
+        <input
+          type="text"
+          placeholder="Search operations, agents, traces…"
+          className="w-full min-w-0 bg-transparent text-[12.5px] text-gray-700 placeholder-gray-600 outline-none"
+        />
+      </div>
+
+      <div className="ml-auto flex shrink-0 items-center gap-4 text-[12px] text-gray-500">
+        <div className="hidden items-center gap-1.5 lg:flex">
+          <span className="h-1.5 w-1.5 rounded-full bg-status-stable" />
+          <span className="font-mono text-gray-700">{activeAgentCount ?? 0}</span>
+          <span>active</span>
+        </div>
+
+        <div className="hidden items-center gap-1.5 sm:flex">
+          <span className="font-mono text-gray-700">{formatTokens(tokens)}</span>
+          <span>tok</span>
+        </div>
+
+        <div className="hidden items-center gap-1.5 sm:flex">
+          <span className="font-mono text-gray-700">$0.00</span>
+        </div>
+
+        <div className="flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1">
+          <span className={`h-1.5 w-1.5 rounded-full ${status.dotClass}`} />
+          <Radio size={11} className="text-gray-500" />
+          <span className="text-[11px] text-gray-700">{status.label}</span>
+        </div>
+
+        <div className="hidden items-center gap-1 sm:flex">
+          <button
+            aria-label="Refresh"
+            title="Refresh"
+            className="rounded-md p-1.5 text-gray-500 transition-colors hover:bg-card hover:text-gray-700"
+          >
+            <RefreshCcw size={14} />
+          </button>
+          <button
+            aria-label="Settings"
+            title="Settings"
+            className="rounded-md p-1.5 text-gray-500 transition-colors hover:bg-card hover:text-gray-700"
+          >
+            <Settings size={14} />
+          </button>
+        </div>
+
+        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-accent-soft to-accent-dim text-[11px] font-semibold text-white">
+          U
+        </div>
+      </div>
+    </header>
+  );
+}
