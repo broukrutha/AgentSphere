@@ -925,7 +925,8 @@ async def _workspace_state_payload(graph, workspace_id: str) -> dict:
     return {
         "type": "REHYDRATE_STATE",
         "timeline": timeline,
-        "pending_approval_nodes": pending_nodes,
+        # Only gated nodes ask for approval; their parallel siblings just wait.
+        "pending_approval_nodes": [n for n in pending_nodes if n in gated],
         "values": {
             "execution_plan": plan,
             "final_artifact": vals.get("final_artifact", ""),

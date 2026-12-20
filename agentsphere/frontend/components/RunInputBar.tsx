@@ -1,12 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Check, ChevronDown, Play, Loader2, PencilLine, Waypoints } from "lucide-react";
+import { Check, ChevronDown, Play, PencilLine, Waypoints, Square, Hand } from "lucide-react";
 
 interface RunInputBarProps {
   /** rerunTarget set = modifier run: re-run only that agent, keep the other files. */
   onRun: (prompt: string, rerunTarget?: string) => void;
+  /** Stops the run in flight (the server cancels it and keeps what finished). */
+  onStop?: () => void;
   isRunning: boolean;
+  /** Paused for approval: approve or deny instead of stopping. */
+  isPaused?: boolean;
   disabled: boolean;
   /** Agents from the last finished run that can be refined on their own. */
   refineTargets?: string[];
@@ -18,7 +22,14 @@ const agentLabel = (id: string) => id.replace(/_/g, " ").replace(/\b\w/g, (c) =>
 // the JS-computed scrollHeight cap and the CSS cap agree exactly.
 const MAX_HEIGHT_PX = 192; // 48 * 4px
 
-export default function RunInputBar({ onRun, isRunning, disabled, refineTargets = [] }: RunInputBarProps) {
+export default function RunInputBar({
+  onRun,
+  onStop,
+  isRunning,
+  isPaused = false,
+  disabled,
+  refineTargets = [],
+}: RunInputBarProps) {
   const [value, setValue] = useState("");
   const [target, setTarget] = useState(""); // "" = Auto-Route (orchestrator plans)
   const [menuOpen, setMenuOpen] = useState(false);
@@ -153,18 +164,41 @@ export default function RunInputBar({ onRun, isRunning, disabled, refineTargets 
           </div>
         )}
       </div>
-      <button
-        onClick={submit}
-        disabled={isRunning || disabled || !value.trim()}
-        className="flex h-[42px] shrink-0 items-center gap-1.5 rounded-lg bg-accent px-4 text-[13px] font-medium text-white transition-colors hover:bg-accent-soft disabled:cursor-not-allowed disabled:bg-accent/30 disabled:text-gray-500"
-      >
-        {isRunning ? (
-          <Loader2 size={15} className="animate-spin" />
-        ) : (
+      {isRunning && isPaused ? (
+        <button
+          type="button"
+          disabled
+          title="Approve or deny the waiting step to continue"
+          className="flex h-[42px] shrink-0 items-center gap-1.5 rounded-lg border border-status-pending/40 bg-status-pending/10 px-4 text-[13px] font-medium text-status-pending"
+        >
+          <Hand size={15} />
+          Awaiting approval
+        </button>
+      ) : isRunning && onStop ? (
+        <button
+          type="button"
+          onClick={onStop}
+          disabled={disabled}
+          title="Stop the run (finished steps are kept)"
+          className="group flex h-[42px] shrink-0 items-center gap-2 rounded-lg border border-status-error/40 bg-white/60 px-4 text-[13px] font-medium text-status-error transition-colors hover:bg-status-error/10 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <span className="relative flex h-4 w-4 items-center justify-center">
+            <span className="absolute inset-0 animate-spin rounded-full border-2 border-status-error/25 border-t-status-error motion-reduce:animate-none" />
+            <Square size={7} className="fill-current" />
+          </span>
+          Stop
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={submit}
+          disabled={isRunning || disabled || !value.trim()}
+          className="flex h-[42px] shrink-0 items-center gap-1.5 rounded-lg bg-accent px-4 text-[13px] font-medium text-white transition-colors hover:bg-accent-soft disabled:cursor-not-allowed disabled:bg-accent/30 disabled:text-gray-500"
+        >
           <Play size={15} />
-        )}
-        {target ? "Refine" : "Run Workflow"}
-      </button>
+          {target ? "Refine" : "Run Workflow"}
+        </button>
+      )}
       </div>
     </div>
   );

@@ -1,4 +1,5 @@
 import type { Config } from "tailwindcss";
+import typography from "@tailwindcss/typography";
 
 const config: Config = {
   content: [
@@ -50,7 +51,8 @@ const config: Config = {
       },
     },
   },
-  plugins: [],
+  // `prose` styles the agents' markdown (headings, lists, tables, quotes).
+  plugins: [typography],
 };
 
 export default config;

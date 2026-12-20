@@ -16,7 +16,9 @@ import "@xyflow/react/dist/style.css";
 
 import AgentGraphNode, { type AgentGraphNodeData } from "./AgentGraphNode";
 import RunInputBar from "./RunInputBar";
+import RunProgressBar from "./RunProgressBar";
 import type { AgentTimelineNode, ExecutionPlan } from "@/lib/types";
+import { prettyActivity, type LiveNode, type LiveRun } from "@/lib/liveRun";
 
 const nodeTypes = { agentNode: AgentGraphNode };
 
@@ -25,9 +27,12 @@ const nodeTypes = { agentNode: AgentGraphNode };
 // batch of specialists shares a row instead of stacking vertically. X spreads
 // siblings within a depth level out around a shared center so a fan-out is
 // visible instead of a straight line.
-const NODE_SPACING_Y = 150;
+// Running cards grow (activity, model, live text), so rows leave room for them.
+const NODE_SPACING_Y = 215;
 const NODE_SPACING_X = 280;
 const START_Y = 80;
+// Keep the graph clear of the run bar above it and the prompt bar below it.
+const FIT_PADDING = { top: "84px", bottom: "120px", x: "48px" } as const;
 
 // UPDATED (req #3): AgentTimelineNode doesn't (yet) carry an explicit "depth"
 // — that has to come from wherever the timeline is built (useAgentSocket),
@@ -46,6 +51,42 @@ interface CenterCanvasProps {
   onRun: (prompt: string, rerunTarget?: string) => void;
   refineTargets?: string[];
   onAction: (action: "approve" | "deny") => void;
+  live: LiveRun;
+  onStop: () => void;
+}
+
+// The last line a step is writing, for its card (whole text is in the Live tab).
+function tailOf(text: string): string | undefined {
+  const trimmed = text.replace(/\s+$/, "");
+  if (!trimmed) return undefined;
+  const line = trimmed.slice(trimmed.lastIndexOf("\n") + 1).replace(/[#*_`>|]/g, "").trim();
+  const shown = line || trimmed.slice(-120);
+  return shown.length > 120 ? "…" + shown.slice(-120) : shown;
+}
+
+// Search progress while a researcher is still searching; afterwards the bar
+// goes back to an indeterminate sweep while it writes.
+function searchProgress(node: LiveNode | undefined): { done: number; total: number } | undefined {
+  if (!node || !["plan", "search", "sources"].includes(node.phase ?? "")) return undefined;
+  const total = Math.max(node.plannedQueries.length, node.searches.length);
+  if (total === 0) return undefined;
+  return { done: node.searches.filter((s) => s.status !== "running").length, total };
+}
+
+function liveFields(node: LiveNode | undefined): Partial<AgentGraphNodeData> {
+  if (!node) return {};
+  return {
+    activity: prettyActivity(node.activity),
+    model: node.model,
+    fellBack: node.fellBack,
+    retries: node.retries,
+    startedAt: node.startedAt,
+    endedAt: node.endedAt,
+    liveTail: tailOf(node.text),
+    sourcesCount: node.sources.length || undefined,
+    latencyMs: node.latencyMs,
+    searches: searchProgress(node),
+  };
 }
 
 interface FlowInnerProps {
@@ -74,7 +115,7 @@ function FlowInner({ nodes, edges }: FlowInnerProps) {
     // we ask ReactFlow to fit around them; fitView() run in the same tick as
     // a nodes update can under-measure a node that just appeared.
     const id = window.requestAnimationFrame(() => {
-      fitView({ padding: 0.35, duration: 300 });
+      fitView({ padding: FIT_PADDING, duration: 300 });
     });
     return () => window.cancelAnimationFrame(id);
     // Re-fit whenever the *set* of nodes changes (added/removed), not on
@@ -87,7 +128,7 @@ function FlowInner({ nodes, edges }: FlowInnerProps) {
       nodes={nodes}
       edges={edges}
       nodeTypes={nodeTypes}
-      fitViewOptions={{ padding: 0.35 }}
+      fitViewOptions={{ padding: FIT_PADDING }}
       proOptions={{ hideAttribution: true }}
       panOnScroll
       zoomOnScroll={false}
@@ -110,6 +151,8 @@ export default function CenterCanvas({
   onRun,
   refineTargets,
   onAction,
+  live,
+  onStop,
 }: CenterCanvasProps) {
   const nodes: Node<AgentGraphNodeData>[] = useMemo(() => {
     const timelineById = new Map(agentTimeline.map((agent) => [agent.id, agent]));
@@ -195,14 +238,17 @@ export default function CenterCanvas({
           description: agent.description,
           progress: agent.progress,
           owner: agent.owner,
+          gated: agent.gated,
           // The node card renders Approve/Deny while awaiting approval; this
           // callback was never passed before, so those buttons did nothing.
           onAction,
+          // Repeat calls ("coder__1") stream under the agent's own name.
+          ...liveFields(live.nodes[agent.id] ?? live.nodes[agent.id.split("__")[0]]),
         },
         draggable: true,
       };
     });
-  }, [agentTimeline, executionPlan, onAction]);
+  }, [agentTimeline, executionPlan, onAction, live.nodes]);
 
   const edges: Edge[] = useMemo(() => {
     const timelineById = new Map(agentTimeline.map((agent) => [agent.id, agent]));
@@ -281,13 +327,27 @@ export default function CenterCanvas({
 
   return (
     <div className="relative flex h-full min-w-0 flex-col overflow-hidden rounded-[18px] bg-transparent ">
-      <div className="min-h-0 flex-1 relative -top-[100px]">
+      <RunProgressBar
+        live={live}
+        executionPlan={executionPlan}
+        agentTimeline={agentTimeline}
+        isRunning={isRunning}
+        onStop={onStop}
+      />
+      <div className="relative min-h-0 flex-1">
         <ReactFlowProvider>
           <FlowInner nodes={nodes} edges={edges} />
         </ReactFlowProvider>
       </div>
 
-      <RunInputBar onRun={onRun} isRunning={isRunning} disabled={!connected} refineTargets={refineTargets} />
+      <RunInputBar
+        onRun={onRun}
+        onStop={onStop}
+        isRunning={isRunning}
+        isPaused={live.phase === "paused"}
+        disabled={!connected}
+        refineTargets={refineTargets}
+      />
     </div>
   );
 }

@@ -494,8 +494,10 @@ def test_only_the_gated_agent_asks_for_approval_in_a_parallel_step(ws_app):
         assert pending["web_researcher"]["gated"] is False and pending["web_researcher"]["owner"] is None
         assert "Waiting for the approval" in pending["web_researcher"]["log"]
     with client.websocket_connect(f"/ws/{wid}") as ws:
-        timeline = {n["id"]: n for n in ws.receive_json()["timeline"]}
+        state = ws.receive_json()
+        timeline = {n["id"]: n for n in state["timeline"]}
         assert timeline["coder"]["gated"] and not timeline["web_researcher"]["gated"]
+        assert state["pending_approval_nodes"] == ["coder"]
         ws.send_json({"action": "approve"})        # one approval releases the whole step
         msgs = read_until(ws, run_status("completed"))
     assert sorted(merger(msgs)["specialist_name"]) == ["coder", "qa_reviewer", "web_researcher"]

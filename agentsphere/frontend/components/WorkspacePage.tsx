@@ -6,6 +6,7 @@ import LeftDrawer from "@/components/LeftDrawer";
 import CenterCanvas from "@/components/CenterCanvas";
 import OutputPanel from "@/components/OutputPanel";
 import { useAgentSocket } from "@/hooks/useAgentSocket";
+import { useLlmHealth } from "@/hooks/useLlmHealth";
 import type { AgentRole, Workspace, WorkspaceEntry } from "@/lib/types";
 import { parseFinalArtifact } from "@/lib/inferFilename";
 import NewWorkspaceModal from "@/components/NewWorkspaceModal";
@@ -176,7 +177,10 @@ export default function WorkspacePage({ initialWorkspaceId }: WorkspacePageProps
     previousDrafts,
     pendingApprovalNodes,
     executionPlan,
+    sendCancel,
+    live,
   } = useAgentSocket(activeWorkspaceId);
+  const health = useLlmHealth(connectionStatus === "connected");
 
   // Agents from the finished run that can be refined one at a time
   // (repeat runs show up as "coder__1"; refine targets the agent itself).
@@ -350,7 +354,9 @@ export default function WorkspacePage({ initialWorkspaceId }: WorkspacePageProps
           activeAgentCount={
             agentTimeline.filter((a) => a.status === "running").length
           }
-          tokens={tokens}
+          // Live total while a run is going; the saved total otherwise.
+          tokens={live.phase !== "idle" && live.tokens !== undefined ? live.tokens : tokens}
+          health={health}
         />
       </div>
 
@@ -393,6 +399,8 @@ export default function WorkspacePage({ initialWorkspaceId }: WorkspacePageProps
             connected={connectionStatus === "connected"}
             onAction={sendAction}
             refineTargets={refineTargets}
+            live={live}
+            onStop={sendCancel}
             onRun={(prompt, rerunTarget) => {
               const files = workspaceEntries[activeWorkspaceId] || [];
 
@@ -500,6 +508,10 @@ export default function WorkspacePage({ initialWorkspaceId }: WorkspacePageProps
               logs={logs}
               pendingApprovalNodes={pendingApprovalNodes}
               onAction={sendAction}
+              live={live}
+              isRunning={isRunning}
+              agentTimeline={agentTimeline}
+              health={health}
               side={outputSide}
               onSwapSide={swapOutputSide}
             />

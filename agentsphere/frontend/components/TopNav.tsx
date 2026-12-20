@@ -3,6 +3,7 @@
 import { ChevronDown, RefreshCcw, Search, Settings, Sparkles, Radio } from "lucide-react";
 import { useRouter } from "next/navigation";
 import type { ConnectionStatus } from "@/lib/types";
+import type { LlmHealth } from "@/lib/health";
 import AnimatedNumber from "@/components/AnimatedNumber";
 
 interface TopNavProps {
@@ -13,6 +14,7 @@ interface TopNavProps {
   workspaceVersion?: string;
   activeAgentCount?: number; // e.g. count of agentTimeline entries with status "running"
   tokens?: number | null; // reuses the same `tokens` value useAgentSocket already returns
+  health?: LlmHealth | null; // which model providers have a key (from /health)
 }
 
 const STATUS_COPY: Record<ConnectionStatus, { label: string; dotClass: string }> = {
@@ -35,6 +37,7 @@ export default function TopNav({
   workspaceVersion,
   activeAgentCount,
   tokens,
+  health,
 }: TopNavProps) {
   const router = useRouter();
   const status = STATUS_COPY[connectionStatus];
@@ -82,6 +85,26 @@ export default function TopNav({
           <AnimatedNumber value={activeAgentCount ?? 0} className="font-mono text-gray-700" />
           <span>active</span>
         </div>
+
+        {health && health.providers.length > 0 && (
+          <div className="hidden items-center gap-1 xl:flex" aria-label="Model providers">
+            {health.providers.map((p) => (
+              <span
+                key={p.id}
+                title={
+                  p.configured
+                    ? `${p.name} ready · ${p.strong?.split(":").pop() ?? ""}`
+                    : `${p.name} off: add ${p.keyEnv} to backend/.env`
+                }
+                className={`provider-badge ${
+                  p.configured ? `provider-badge--${p.id}` : "provider-badge--other opacity-60"
+                }`}
+              >
+                {p.name}
+              </span>
+            ))}
+          </div>
+        )}
 
         <div className="hidden items-center gap-1.5 sm:flex">
           <AnimatedNumber value={tokens ?? 0} format={formatTokens} className="font-mono text-gray-700" />

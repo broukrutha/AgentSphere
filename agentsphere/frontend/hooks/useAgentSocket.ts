@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import type {
   AgentTimelineNode,
   ConnectionStatus,
@@ -9,6 +9,7 @@ import type {
   SpecialistResult,
   ExecutionPlan,
 } from "@/lib/types";
+import { initialLiveRun, liveReducer } from "@/lib/liveRun";
 
 const WS_BASE_URL =
   process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000";
@@ -20,7 +21,7 @@ const MAX_RECONNECT_ATTEMPTS = 5;
 interface ToolCallInfo {
   tool: string;
   arguments?: unknown;
-  status: string; // "ok" | "error" | "denied" | "tools_unsupported"
+  status: string; // "ok" | "error" | "denied"
   ms?: number;
 }
 
@@ -40,6 +41,11 @@ interface RehydratePayload {
     kind?: AgentTimelineNode["kind"];
     status?: NodeStatus;
     depth?: number;
+    owner?: string;
+    gated?: boolean;
+    model?: string;
+    latency_ms?: number;
+    sources?: unknown[];
   }>;
   pending_approval_nodes?: string[];
 }
@@ -73,6 +79,7 @@ export function useAgentSocket(workspaceId: string) {
   const [pendingApprovalNodes, setPendingApprovalNodes] = useState<string[]>([]);
   const [executionPlan, setExecutionPlan] = useState<ExecutionPlan>([]);
   const [stateLoaded, setStateLoaded] = useState(false);
+  const [live, dispatchLive] = useReducer(liveReducer, initialLiveRun);
 
   const socketRef = useRef<WebSocket | null>(null);
 
@@ -92,6 +99,7 @@ export function useAgentSocket(workspaceId: string) {
   const applyRehydratedState = useCallback(
     (data: RehydratePayload) => {
       const { values, timeline, pending_approval_nodes } = data;
+      dispatchLive({ ...data, type: "REHYDRATE_STATE" } as Record<string, unknown>);
       if (Array.isArray(values?.execution_plan)) {
         setExecutionPlan(values.execution_plan);
       }
@@ -108,6 +116,8 @@ export function useAgentSocket(workspaceId: string) {
             kind: (node.kind as AgentTimelineNode["kind"]) ?? getAgentKind(node.id),
             status: node.status ?? "completed",
             depth: node.depth,
+            owner: node.owner,
+            gated: node.gated,
           }))
         : [];
 
@@ -202,6 +212,11 @@ export function useAgentSocket(workspaceId: string) {
       try {
         const data = JSON.parse(event.data);
 
+        // Streamed text, progress notes, run status and node timings.
+        dispatchLive(data);
+        // Messages replayed to a tab that joined mid-run were logged already.
+        const quiet = data.replay === true;
+
         // --- REHYDRATION LOGIC ---
         // main.py computes the true per-specialist depth from the persisted
         // execution_plan, so the timeline is rendered exactly as sent.
@@ -210,13 +225,44 @@ export function useAgentSocket(workspaceId: string) {
           return;
         }
 
+        if (data.type === "RUN_STATUS") {
+          const status: string = data.status;
+          if (status === "running" || status === "paused") setIsRunning(true);
+          if (["completed", "cancelled", "error", "idle"].includes(status)) setIsRunning(false);
+          if (status === "cancelled") {
+            setPendingApprovalNodes([]);
+            if (!quiet) addLog("Run stopped.", "info");
+          }
+          if (status === "idle" && data.message && !quiet) addLog(data.message, "info");
+          return;
+        }
+
+        if (data.type === "NODE_ACTIVITY") {
+          if (quiet) return;
+          const phase: string = data.phase ?? "";
+          const label: string = data.label ?? "";
+          const who = formatLabel(data.node ?? "");
+          if (phase === "fallback" || phase === "retry" || phase === "notice") {
+            addLog(`${who}: ${label}`, "info");
+          } else if (phase === "search" && data.status === "error") {
+            addLog(`${who}: ${label}`, "error");
+          } else if (phase === "search" && data.status === "done") {
+            addLog(`${who}: ${label}`, "success");
+          } else if (phase === "plan" || phase === "write" || phase === "model") {
+            addLog(`${who}: ${label}`, "info");
+          }
+          return;
+        }
+
+        if (data.type === "NODE_STREAM") return;
+
         // --- NODE_UPDATE LOGIC ---
         if (data.type === "NODE_UPDATE") {
           const { node, status, log, artifact, specialist_name, specialist_output, depth, owner } = data;
           const livePlan = data.execution_plan ?? data.execution_queue;
           if (Array.isArray(livePlan)) setExecutionPlan(livePlan);
 
-          if (log) {
+          if (log && !quiet) {
             const level =
               status === "error"
                 ? "error"
@@ -229,7 +275,7 @@ export function useAgentSocket(workspaceId: string) {
           // MCP: one terminal line per tool call this agent made.
           // (Tool-approval requests themselves already arrive as `log`
           // text with status "pending", handled above.)
-          if (Array.isArray(data.tool_calls)) {
+          if (Array.isArray(data.tool_calls) && !quiet) {
             for (const call of data.tool_calls as ToolCallInfo[]) {
               const args = JSON.stringify(call.arguments ?? {});
               addLog(
@@ -252,12 +298,13 @@ export function useAgentSocket(workspaceId: string) {
             setIsRunning(false);
           }
 
-          if (status === "pending") {
+          // Only a gated agent asks; the rest of its parallel step just waits.
+          if (status === "pending" && data.gated !== false) {
             setIsRunning(true);
             setPendingApprovalNodes((prev) =>
               prev.includes(node) ? prev : [...prev, node]
             );
-          } else if (status === "completed" || status === "error") {
+          } else if (status === "completed" || status === "error" || status === "cancelled") {
             setPendingApprovalNodes((prev) => prev.filter((name) => name !== node));
           }
 
@@ -271,6 +318,7 @@ export function useAgentSocket(workspaceId: string) {
                 ...updated[existingIndex],
                 status: status,
                 owner: owner ?? updated[existingIndex].owner,
+                gated: status === "pending" ? data.gated : undefined,
                 depth: depth ?? updated[existingIndex].depth,
               };
               return updated;
@@ -294,6 +342,7 @@ export function useAgentSocket(workspaceId: string) {
                   kind: getAgentKind(node),
                   status: status,
                   owner,
+                  gated: status === "pending" ? data.gated : undefined,
                   depth,
                 },
               ];
@@ -307,6 +356,7 @@ export function useAgentSocket(workspaceId: string) {
                 kind: getAgentKind(node),
                 status: status,
                 owner,
+                gated: status === "pending" ? data.gated : undefined,
                 depth,
               },
             ];
@@ -444,6 +494,16 @@ export function useAgentSocket(workspaceId: string) {
     [addLog]
   );
 
+  const sendCancel = useCallback(() => {
+    const socket = socketRef.current;
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+      addLog("Cannot stop the run: WebSocket is not connected.", "error");
+      return;
+    }
+    socket.send(JSON.stringify({ action: "cancel" }));
+    addLog("Stopping the run…", "info");
+  }, [addLog]);
+
   const sendPrompt = useCallback(
     (prompt: string, fileContext: string = "", mode: "creator" | "modifier" = "creator", rerunTarget: string = "") => {
       if (!socketRef.current) return;
@@ -536,5 +596,7 @@ export function useAgentSocket(workspaceId: string) {
     executionPlan,
     sendPrompt,
     sendAction,
+    sendCancel,
+    live,
   };
 }

@@ -2,12 +2,13 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DURATION, EASE, MOTION_OK, gsap, useGSAP } from "@/lib/motion";
-import ReactMarkdown from "react-markdown";
 // Async-light build: same highlighting, but each language grammar is fetched
 // only when a file needs it instead of shipping all ~300 in the first load.
 import { PrismAsyncLight as SyntaxHighlighter } from "react-syntax-highlighter";
 import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
 import PreviewPane, { type PreviewFile } from "./PreviewPane";
+import LiveView from "./LiveView";
+import Markdown from "./Markdown";
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -20,8 +21,11 @@ import {
   FileOutput,
   PanelLeftClose,
   PanelRightClose,
+  Radio,
 } from "lucide-react";
-import type { LogEntry, SpecialistResult, WorkspaceEntry } from "@/lib/types";
+import type { AgentTimelineNode, LogEntry, SpecialistResult, WorkspaceEntry } from "@/lib/types";
+import type { LlmHealth } from "@/lib/health";
+import { formatDuration, initialLiveRun, linkCitations, type LiveRun, type SourceRef } from "@/lib/liveRun";
 import { inferFilename, stripCodeFence, parseFinalArtifact } from "@/lib/inferFilename";
 import EventTerminal from "./EventTerminal";
 
@@ -42,9 +46,14 @@ interface OutputPanelProps {
   openDeploymentRequest?: number;
   previousDrafts?: string[];
   openedFile?: WorkspaceEntry | null;
+  live?: LiveRun;
+  isRunning?: boolean;
+  agentTimeline?: AgentTimelineNode[];
+  health?: LlmHealth | null;
 }
 
 const FINAL_TAB_ID = "__final__";
+const LIVE_TAB_ID = "__live__";
 
 export default function OutputPanel({
   specialistResults,
@@ -63,6 +72,10 @@ export default function OutputPanel({
   openDeploymentRequest = 0,
   previousDrafts = [],
   openedFile = null,
+  live = initialLiveRun,
+  isRunning = false,
+  agentTimeline = [],
+  health = null,
 }: OutputPanelProps) {
   const [copied, setCopied] = useState(false);
   const [deployOpen, setDeployOpen] = useState(false);
@@ -170,11 +183,40 @@ export default function OutputPanel({
   }, [specialistResults, finalArtifact, previousDrafts, openedFile]);
 
   const [activeTabId, setActiveTabId] = useState<string>(FINAL_TAB_ID);
-  const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[tabs.length - 1];
+  const isLiveTab = activeTabId === LIVE_TAB_ID;
+  const activeTab = isLiveTab ? undefined : tabs.find((t) => t.id === activeTabId) ?? tabs[tabs.length - 1];
 
   useEffect(() => {
     if (openedFile) setActiveTabId(`workspace-${openedFile.path}`);
   }, [openedFile]);
+
+  // Jump to Live when a run starts, and to the result when it finishes
+  // (only if the reader is still on Live, so a picked tab is left alone).
+  const prevPhase = useRef(live.phase);
+  useEffect(() => {
+    const previous = prevPhase.current;
+    prevPhase.current = live.phase;
+    if (live.phase === previous) return;
+    if (live.phase === "running" && previous !== "paused") setActiveTabId(LIVE_TAB_ID);
+    if (live.phase === "completed") setActiveTabId((tab) => (tab === LIVE_TAB_ID ? FINAL_TAB_ID : tab));
+  }, [live.phase]);
+
+  // Sources found by research, for turning [n] markers into links.
+  const sourcesFor = (id: string | undefined): SourceRef[] => {
+    if (!id) return [];
+    const own = live.nodes[id]?.sources ?? live.nodes[id.split("__")[0]]?.sources;
+    if (own?.length) return own;
+    if (id === FINAL_TAB_ID) {
+      return Object.values(live.nodes).find((n) => n.sources.length > 0)?.sources ?? [];
+    }
+    return [];
+  };
+
+  const liveResults = useMemo(() => {
+    const out: Record<string, string> = Object.fromEntries(specialistResults.map((r) => [r.id, r.output]));
+    if (finalArtifact) out.merger = finalArtifact;
+    return out;
+  }, [specialistResults, finalArtifact]);
 
   // FIX 1: Intercept raw HTML/Code that lacks markdown wrappers so ReactMarkdown doesn't delete it
   let activeContent = activeTab?.content ?? "";
@@ -184,7 +226,7 @@ export default function OutputPanel({
     }
   }
 
-  const hasArtifact = activeContent.trim().length > 0;
+  const hasArtifact = !isLiveTab && activeContent.trim().length > 0;
   const showHitl = pendingApprovalNodes.length > 0;
 
   // Files handed to the Preview pane. The Final Result tab exposes every
@@ -408,6 +450,24 @@ export default function OutputPanel({
 
         <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-white/45 bg-white/10 px-2 py-1.5">
           <div className="flex gap-1">
+            <button
+              onClick={() => setActiveTabId(LIVE_TAB_ID)}
+              className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                isLiveTab
+                  ? "bg-purple-100 text-purple-700 ring-1 ring-purple-300"
+                  : "text-gray-600 hover:bg-white/40 hover:text-gray-800"
+              }`}
+            >
+              {isRunning ? (
+                <span className="relative flex h-2 w-2">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-status-running/60 motion-reduce:animate-none" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-status-running" />
+                </span>
+              ) : (
+                <Radio size={11} className="shrink-0" />
+              )}
+              Live
+            </button>
             {tabs.map((tab) => (
               <button
                 key={tab.id}
@@ -427,11 +487,16 @@ export default function OutputPanel({
 
         <div
           ref={contentRef}
-          className={`flex-1 ${
-            viewMode === "preview" ? "overflow-hidden p-2" : "overflow-y-auto px-4 py-4"
+          className={`min-h-0 flex-1 ${
+            isLiveTab ? "overflow-hidden pt-1" : viewMode === "preview" ? "overflow-hidden p-2" : "overflow-y-auto px-4 py-4"
           }`}
+          tabIndex={isLiveTab || viewMode === "preview" ? undefined : 0}
+          role={isLiveTab ? undefined : "region"}
+          aria-label={isLiveTab ? undefined : `${activeTab?.label ?? "Output"} content`}
         >
-          {!hasArtifact && (
+          {isLiveTab && <LiveView live={live} timeline={agentTimeline} results={liveResults} health={health} />}
+
+          {!isLiveTab && !hasArtifact && (
             <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-gray-500">
               <FileOutput size={28} className="text-gray-400" />
               <p className="text-[12.5px]">
@@ -449,6 +514,7 @@ export default function OutputPanel({
               style={vscDarkPlus}
               language={activeTab.language}
               showLineNumbers
+              tabIndex={0}
               customStyle={{
                 background: "#0F1218",
                 border: "1px solid #232834",
@@ -462,45 +528,15 @@ export default function OutputPanel({
             </SyntaxHighlighter>
           )}
 
-          {/* FIX 2: Removed prose-invert so text is dark and visible on the glassy background */}
           {hasArtifact && viewMode === "code" && !activeTab?.isCode && (
-            <article className="prose prose-sm max-w-none text-gray-800 prose-headings:text-gray-900 prose-a:text-purple-600 prose-code:text-purple-700 prose-strong:text-gray-900">
-              <ReactMarkdown
-                components={{
-                  code({ className, children, ...props }) {
-                    const match = /language-(\w+)/.exec(className || "");
-                    return match ? (
-                      <SyntaxHighlighter
-                        style={vscDarkPlus}
-                        language={match[1]}
-                        PreTag="div"
-                        customStyle={{
-                          background: "#0F1218",
-                          border: "1px solid #232834",
-                          borderRadius: "8px",
-                          fontSize: "12.5px",
-                        }}
-                      >
-                        {String(children).replace(/\n$/, "")}
-                      </SyntaxHighlighter>
-                    ) : (
-                      <code className="rounded bg-gray-100 px-1.5 py-0.5 text-[12px] font-medium text-purple-600 border border-gray-200" {...props}>
-                        {children}
-                      </code>
-                    );
-                  },
-                }}
-              >
-                {activeContent}
-              </ReactMarkdown>
-            </article>
+            <Markdown>{linkCitations(activeContent, sourcesFor(activeTab?.id))}</Markdown>
           )}
         </div>
 
         {(tokens !== null || latencyMs !== null) && (
           <div className="flex shrink-0 items-center gap-4 border-t border-white/45 px-3.5 py-2 font-mono text-[10.5px] text-gray-500">
-            {tokens !== null && <span>{tokens} tokens</span>}
-            {latencyMs !== null && <span>{latencyMs}ms latency</span>}
+            {tokens !== null && <span>{tokens.toLocaleString()} tokens</span>}
+            {latencyMs !== null && <span>{formatDuration(latencyMs)} model time</span>}
           </div>
         )}
       </div>

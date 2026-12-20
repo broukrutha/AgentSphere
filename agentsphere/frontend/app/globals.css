@@ -237,6 +237,123 @@ body {
   background: linear-gradient(90deg, #fbbf24, #d97706);
 }
 
+/* Live run visuals -------------------------------------------------------
+   A running step has no honest percentage (a model answers when it answers),
+   so its bar is an indeterminate sweep instead of a fake fill. */
+.node-progress-indeterminate {
+  position: relative;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+}
+.node-progress-indeterminate::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, #8b5cf6 35%, #7c3aed 65%, transparent);
+  animation: progress-sweep 1.25s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+}
+@keyframes progress-sweep {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(260%);
+  }
+}
+
+/* Text being written right now ends in a soft blinking caret. */
+.live-caret::after {
+  content: "";
+  display: inline-block;
+  width: 0.5em;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  border-radius: 2px;
+  background: rgba(124, 58, 237, 0.75);
+  animation: caret-blink 1s steps(2, start) infinite;
+}
+@keyframes caret-blink {
+  to {
+    visibility: hidden;
+  }
+}
+
+/* A shimmer for skeleton lines while a step thinks before its first word. */
+.live-shimmer {
+  background: linear-gradient(90deg, #eceef5 0%, #f7f7fb 40%, #eceef5 80%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+  border-radius: 6px;
+}
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+/* [n] citations: small raised chips that point at their source. */
+.citation-link {
+  display: inline-block;
+  margin: 0 1px;
+  padding: 0 4px;
+  border-radius: 5px;
+  font-size: 0.72em;
+  font-weight: 600;
+  line-height: 1.5;
+  vertical-align: 0.25em;
+  text-decoration: none !important;
+  color: #6d28d9 !important;
+  background: #ede9fe;
+  transition: background-color 0.15s ease;
+}
+.citation-link:hover {
+  background: #ddd6fe;
+}
+
+/* Provider badges: one hue per provider so a fallback reads at a glance. */
+.provider-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 7px 1px 5px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 15px;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+.provider-badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: currentColor;
+}
+.provider-badge--groq {
+  color: #c2410c;
+  background: #fff1e8;
+  border-color: rgba(234, 88, 12, 0.18);
+}
+.provider-badge--gemini {
+  color: #1d4ed8;
+  background: #e8f0ff;
+  border-color: rgba(37, 99, 235, 0.18);
+}
+.provider-badge--other {
+  color: #4b5563;
+  background: #eef0f4;
+}
+
 /* Primary action button — the violet gradient pill used for "+ New Agent",
    "Run Workflow" and "Approve" in the reference. */
 .btn-primary {
