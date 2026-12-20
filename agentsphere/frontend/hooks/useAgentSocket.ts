@@ -12,6 +12,8 @@ import type {
 const WS_BASE_URL =
   process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000";
 
+const MAX_RECONNECT_ATTEMPTS = 5;
+
 // MCP: shape of one entry in NODE_UPDATE.tool_calls (built by run_with_tools
 // in core/common.py).
 interface ToolCallInfo {
@@ -165,199 +167,110 @@ export function useAgentSocket(workspaceId: string) {
     };
   }, [workspaceId, addLog, applyRehydratedState]);
 
-  // Initialize and maintain WebSocket connection
+  // Initialize and maintain the WebSocket connection, reconnecting with
+  // exponential backoff (up to MAX_RECONNECT_ATTEMPTS) if the backend restarts
+  // or the network drops. Each successful (re)connect gets a fresh
+  // REHYDRATE_STATE from the server, so the UI catches up automatically.
   useEffect(() => {
-    let isMounted = true;
     if (!stateLoaded) return;
+    let isMounted = true;
+    let attempts = 0;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const url = `${WS_BASE_URL}/ws/${workspaceId}`;
-    const ws = new WebSocket(url);
-    socketRef.current = ws;
-
-    setConnectionStatus("connecting");
-
-    ws.onopen = () => {
+    const handleMessage = (event: MessageEvent) => {
       if (!isMounted) return;
-      setConnectionStatus("connected");
-      addLog(`Connected to workspace [${workspaceId}]`, "info");
-    };
+      try {
+        const data = JSON.parse(event.data);
 
-    ws.onclose = () => {
-      if (!isMounted) return;
-      setConnectionStatus("disconnected");
-      setIsRunning(false);
-      addLog("Disconnected from backend server", "error");
-    };
+        // --- REHYDRATION LOGIC ---
+        // main.py computes the true per-specialist depth from the persisted
+        // execution_plan, so the timeline is rendered exactly as sent.
+        if (data.type === "REHYDRATE_STATE") {
+          applyRehydratedState(data);
+          return;
+        }
 
-    ws.onerror = () => {
-      if (!isMounted) return;
-      setConnectionStatus("disconnected");
-      setIsRunning(false);
-      addLog("WebSocket encountered an error", "error");
-    };
+        // --- NODE_UPDATE LOGIC ---
+        if (data.type === "NODE_UPDATE") {
+          const { node, status, log, artifact, specialist_name, specialist_output, depth, owner } = data;
+          const livePlan = data.execution_plan ?? data.execution_queue;
+          if (Array.isArray(livePlan)) setExecutionPlan(livePlan);
 
-    ws.onmessage = (event) => {
-        if (!isMounted) return;
-        try {
-          const data = JSON.parse(event.data);
-
-          // --- REHYDRATION LOGIC ---
-          if (data.type === "REHYDRATE_STATE") {
-            const { values, timeline, pending_approval_nodes } = data;
-            if (Array.isArray(values?.execution_plan)) {
-              setExecutionPlan(values.execution_plan);
-            }
-
-            const pendingNodes = Array.isArray(pending_approval_nodes) ? pending_approval_nodes : [];
-            setPendingApprovalNodes(pendingNodes);
-            if (pendingNodes.length > 0) setIsRunning(true);
-
-            // FIX: this used to rebuild the timeline itself from `values`,
-            // guessing every specialist's depth (either lumping them all
-            // into one row, or — after an earlier fix — spreading them one
-            // per row). Neither guess reflects whether the run actually was
-            // parallel or sequential, which broke the parallel-batch
-            // visualization on reconnect. main.py now persists the
-            // orchestrator's real execution_plan and computes the true
-            // per-specialist depth from it server-side — the frontend just
-            // renders whatever `timeline` it's given instead of re-deriving it.
-            const rehydratedTimeline: AgentTimelineNode[] = Array.isArray(timeline)
-              ? timeline.map((node: any) => ({
-                  id: node.id,
-                  label: node.label ?? formatLabel(node.id),
-                  kind: (node.kind as AgentTimelineNode["kind"]) ?? getAgentKind(node.id),
-                  status: node.status ?? "completed",
-                  // @ts-ignore — depth is a display-only extension, see types.ts
-                  depth: node.depth,
-                }))
-              : [];
-
-            if (values) {
-              if (values.final_artifact) {
-                setFinalArtifact(values.final_artifact);
-                setIsFinalReady(true);
-              }
-              if (values.tokens !== undefined) setTokens(values.tokens);
-              if (values.latency_ms !== undefined) setLatencyMs(values.latency_ms);
-
-              if (values.specialist_name && values.specialist_output) {
-                const names = Array.isArray(values.specialist_name)
-                  ? values.specialist_name
-                  : [values.specialist_name];
-                const outputs = Array.isArray(values.specialist_output)
-                  ? values.specialist_output
-                  : [values.specialist_output];
-
-                setSpecialistResults(
-                  names.map((name: string, i: number) => ({
-                    id: name,
-                    label: formatLabel(name),
-                    output: outputs[i] || outputs[0] || "",
-                  }))
-                );
-              }
-            }
-
-            setAgentTimeline(rehydratedTimeline);
-            addLog("Rehydrated state from database checkpoint.", "success");
-            return;
+          if (log) {
+            const level =
+              status === "error"
+                ? "error"
+                : status === "completed"
+                ? "success"
+                : "info";
+            addLog(log, level);
           }
 
-          // --- NODE_UPDATE LOGIC ---
-          if (data.type === "NODE_UPDATE") {
-            const { node, status, log, artifact, specialist_name, specialist_output, depth, owner } = data;
-            const livePlan = data.execution_plan ?? data.execution_queue;
-            if (Array.isArray(livePlan)) setExecutionPlan(livePlan);
-
-            if (log) {
-              const level =
-                status === "error"
-                  ? "error"
-                  : status === "completed"
+          // MCP: one terminal line per tool call this agent made.
+          // (Tool-approval requests themselves already arrive as `log`
+          // text with status "pending", handled above.)
+          if (Array.isArray(data.tool_calls)) {
+            for (const call of data.tool_calls as ToolCallInfo[]) {
+              const args = JSON.stringify(call.arguments ?? {});
+              addLog(
+                `Tool ${call.tool} [${call.status}] ${call.ms ?? 0}ms ${
+                  args.length > 160 ? args.slice(0, 160) + "…" : args
+                }`,
+                call.status === "ok"
                   ? "success"
-                  : "info";
-              addLog(log, level);
-            }
-
-            // MCP: one terminal line per tool call this agent made.
-            // (Tool-approval requests themselves already arrive as `log`
-            // text with status "pending", handled above.)
-            if (Array.isArray(data.tool_calls)) {
-              for (const call of data.tool_calls as ToolCallInfo[]) {
-                const args = JSON.stringify(call.arguments ?? {});
-                addLog(
-                  `Tool ${call.tool} [${call.status}] ${call.ms ?? 0}ms ${
-                    args.length > 160 ? args.slice(0, 160) + "…" : args
-                  }`,
-                  call.status === "ok"
-                    ? "success"
-                    : call.status === "denied"
-                    ? "info"
-                    : "error"
-                );
-              }
-            }
-
-            // A node status of "error" never cleared isRunning, so the Run
-            // button stayed disabled forever after any backend exception
-            // until a manual refresh.
-            if (status === "error") {
-              setIsRunning(false);
-            }
-
-            if (status === "pending") {
-              setIsRunning(true);
-              setPendingApprovalNodes((prev) =>
-                prev.includes(node) ? prev : [...prev, node]
+                  : call.status === "denied"
+                  ? "info"
+                  : "error"
               );
-            } else if (status === "completed" || status === "error") {
-              setPendingApprovalNodes((prev) => prev.filter((name) => name !== node));
+            }
+          }
+
+          // A node status of "error" never cleared isRunning, so the Run
+          // button stayed disabled forever after any backend exception
+          // until a manual refresh.
+          if (status === "error") {
+            setIsRunning(false);
+          }
+
+          if (status === "pending") {
+            setIsRunning(true);
+            setPendingApprovalNodes((prev) =>
+              prev.includes(node) ? prev : [...prev, node]
+            );
+          } else if (status === "completed" || status === "error") {
+            setPendingApprovalNodes((prev) => prev.filter((name) => name !== node));
+          }
+
+          setAgentTimeline((prev) => {
+            const existingIndex = prev.findIndex((item) => item.id === node);
+
+            // Normal case: same node transitioning status (running -> completed / error).
+            if (existingIndex >= 0 && !(status === "running" && prev[existingIndex].status === "completed")) {
+              const updated = [...prev];
+              updated[existingIndex] = {
+                ...updated[existingIndex],
+                status: status,
+                owner: owner ?? updated[existingIndex].owner,
+                // @ts-ignore
+                depth: depth ?? updated[existingIndex].depth,
+              };
+              return updated;
             }
 
-            setAgentTimeline((prev) => {
-              const existingIndex = prev.findIndex((item) => item.id === node);
-
-              // Normal case: same node transitioning status (running -> completed / error).
-              if (existingIndex >= 0 && !(status === "running" && prev[existingIndex].status === "completed")) {
-                const updated = [...prev];
-                updated[existingIndex] = {
-                  ...updated[existingIndex],
-                  status: status,
-                  owner: owner ?? updated[existingIndex].owner,
-                  // @ts-ignore
-                  depth: depth ?? updated[existingIndex].depth,
-                };
-                return updated;
-              }
-
-              // Mitigation: if this node already exists and had already
-              // completed, and we're now seeing it go "running" again,
-              // that's a genuine repeat call to the same specialist within
-              // one run. The old code silently overwrote the first
-              // occurrence in place, losing its final status/output. Give
-              // repeat calls a distinct id so both show up.
-              if (existingIndex >= 0) {
-                const repeatCount = prev.filter(
-                  (item) => item.id === node || item.id.startsWith(`${node}__`)
-                ).length;
-                return [
-                  ...prev,
-                  {
-                    id: `${node}__${repeatCount}`,
-                    label: formatLabel(node),
-                    kind: getAgentKind(node),
-                    status: status,
-                    owner,
-                    // @ts-ignore
-                    depth,
-                  },
-                ];
-              }
-
+            // Mitigation: if this node already exists and had already
+            // completed, and we're now seeing it go "running" again,
+            // that's a genuine repeat call to the same specialist within
+            // one run. The old code silently overwrote the first
+            // occurrence in place, losing its final status/output. Give
+            // repeat calls a distinct id so both show up.
+            if (existingIndex >= 0) {
+              const repeatCount = prev.filter(
+                (item) => item.id === node || item.id.startsWith(`${node}__`)
+              ).length;
               return [
                 ...prev,
                 {
-                  id: node,
+                  id: `${node}__${repeatCount}`,
                   label: formatLabel(node),
                   kind: getAgentKind(node),
                   status: status,
@@ -366,74 +279,131 @@ export function useAgentSocket(workspaceId: string) {
                   depth,
                 },
               ];
-            });
+            }
 
-            if (
-              getAgentKind(node) === "specialist" &&
-              status === "completed" &&
-              artifact
-            ) {
-              setSpecialistResults((prev) => {
-                if (!prev.some((item) => item.id === node)) {
-                  return [
-                    ...prev,
-                    {
-                      id: node,
-                      label: formatLabel(node),
-                      output: artifact,
-                    },
-                  ];
-                }
-                const repeatCount = prev.filter(
-                  (item) => item.id === node || item.id.startsWith(`${node}__`)
-                ).length;
+            return [
+              ...prev,
+              {
+                id: node,
+                label: formatLabel(node),
+                kind: getAgentKind(node),
+                status: status,
+                owner,
+                // @ts-ignore
+                depth,
+              },
+            ];
+          });
+
+          if (
+            getAgentKind(node) === "specialist" &&
+            status === "completed" &&
+            artifact
+          ) {
+            setSpecialistResults((prev) => {
+              if (!prev.some((item) => item.id === node)) {
                 return [
                   ...prev,
                   {
-                    id: `${node}__${repeatCount}`,
-                    label: `${formatLabel(node)} (${repeatCount + 1})`,
+                    id: node,
+                    label: formatLabel(node),
                     output: artifact,
                   },
                 ];
+              }
+              const repeatCount = prev.filter(
+                (item) => item.id === node || item.id.startsWith(`${node}__`)
+              ).length;
+              return [
+                ...prev,
+                {
+                  id: `${node}__${repeatCount}`,
+                  label: `${formatLabel(node)} (${repeatCount + 1})`,
+                  output: artifact,
+                },
+              ];
+            });
+          }
+
+          if (node === "merger" && status === "completed") {
+            if (artifact) setFinalArtifact(artifact);
+            setIsFinalReady(true);
+            setIsRunning(false);
+
+            if (data.tokens !== undefined) setTokens(data.tokens);
+            if (data.latency_ms !== undefined) setLatencyMs(data.latency_ms);
+
+            if (specialist_name && specialist_output) {
+              const names = Array.isArray(specialist_name)
+                ? specialist_name
+                : specialist_name.split(",").map((s: string) => s.trim());
+
+              const outputs = Array.isArray(specialist_output)
+                ? specialist_output
+                : [specialist_output];
+
+              setSpecialistResults((prev) => {
+                if (prev.length > 0) return prev;
+                return names.map((name: string, i: number) => ({
+                  id: name,
+                  label: formatLabel(name),
+                  output: outputs[i] || outputs[0] || "",
+                }));
               });
             }
-
-            if (node === "merger" && status === "completed") {
-              if (artifact) setFinalArtifact(artifact);
-              setIsFinalReady(true);
-              setIsRunning(false);
-
-              if (data.tokens !== undefined) setTokens(data.tokens);
-              if (data.latency_ms !== undefined) setLatencyMs(data.latency_ms);
-
-              if (specialist_name && specialist_output) {
-                const names = Array.isArray(specialist_name)
-                  ? specialist_name
-                  : specialist_name.split(",").map((s: string) => s.trim());
-
-                const outputs = Array.isArray(specialist_output)
-                  ? specialist_output
-                  : [specialist_output];
-
-                setSpecialistResults((prev) => {
-                  if (prev.length > 0) return prev;
-                  return names.map((name: string, i: number) => ({
-                    id: name,
-                    label: formatLabel(name),
-                    output: outputs[i] || outputs[0] || "",
-                  }));
-                });
-              }
-            }
           }
-        } catch (err) {
-          console.error("Failed to parse websocket message:", err);
+        }
+      } catch (err) {
+        console.error("Failed to parse websocket message:", err);
+      }
+    };
+
+    const connect = () => {
+      if (!isMounted) return;
+      const ws = new WebSocket(`${WS_BASE_URL}/ws/${workspaceId}`);
+      socketRef.current = ws;
+      setConnectionStatus("connecting");
+
+      ws.onopen = () => {
+        if (!isMounted) return;
+        attempts = 0;
+        setConnectionStatus("connected");
+        addLog(`Connected to workspace [${workspaceId}]`, "info");
+      };
+
+      ws.onmessage = handleMessage;
+
+      // onclose always follows onerror, so reconnect logic lives there.
+      ws.onerror = () => {
+        if (!isMounted) return;
+        addLog("WebSocket encountered an error", "error");
+      };
+
+      ws.onclose = () => {
+        if (!isMounted || socketRef.current !== ws) return;
+        setIsRunning(false);
+        if (attempts < MAX_RECONNECT_ATTEMPTS) {
+          attempts += 1;
+          const delay = Math.min(1000 * 2 ** (attempts - 1), 10_000);
+          setConnectionStatus("connecting");
+          addLog(
+            `Disconnected from backend. Reconnecting in ${delay / 1000}s (attempt ${attempts}/${MAX_RECONNECT_ATTEMPTS})…`,
+            "error"
+          );
+          reconnectTimer = setTimeout(connect, delay);
+        } else {
+          setConnectionStatus("disconnected");
+          addLog("Disconnected from backend server. Refresh the page to retry.", "error");
         }
       };
+    };
+
+    connect();
 
     return () => {
       isMounted = false;
-      ws.close();
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      socketRef.current?.close();
     };
   }, [workspaceId, addLog, applyRehydratedState, stateLoaded]);
 
