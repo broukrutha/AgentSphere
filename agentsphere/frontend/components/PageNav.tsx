@@ -44,6 +44,12 @@ export default function PageNav() {
         return;
       }
 
+      // Keep the active tab in view when the tab row is scrollable.
+      const active = nav.querySelector<HTMLElement>('[data-active="true"]');
+      if (active && nav.scrollWidth > nav.clientWidth) {
+        nav.scrollLeft = Math.max(0, active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2);
+      }
+
       gsap.set(indicator, { opacity: 1, ...(lastIndicator ?? target) });
       const mm = gsap.matchMedia();
       mm.add(MOTION_OK, () => {
@@ -68,7 +74,7 @@ export default function PageNav() {
 
   return (
     <header data-reveal="down" className="glass-panel mb-6 flex h-14 w-full items-center gap-4 px-4 md:px-5">
-      <Link href="/" className="flex shrink-0 items-center gap-2.5">
+      <Link href="/" aria-label="AgentSphere home" className="flex shrink-0 items-center gap-2.5">
         <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-accent to-accent-dim shadow-glow">
           <Sparkles size={15} className="text-white" />
         </div>
@@ -77,7 +83,12 @@ export default function PageNav() {
         </div>
       </Link>
 
-      <nav ref={navRef} className="relative ml-2 flex items-center gap-1">
+      {/* Scrolls sideways on narrow screens so every tab stays reachable. */}
+      <nav
+        ref={navRef}
+        aria-label="Main"
+        className="relative ml-2 flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
         <span
           ref={indicatorRef}
           aria-hidden
@@ -91,7 +102,7 @@ export default function PageNav() {
               href={href}
               data-active={active}
               aria-current={active ? "page" : undefined}
-              className={`relative z-10 rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
+              className={`relative z-10 shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
                 active ? "text-accent" : "text-gray-500 hover:bg-white/60 hover:text-gray-800"
               }`}
             >

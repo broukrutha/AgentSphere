@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import PageNav from "@/components/PageNav";
 import NewWorkspaceModal from "@/components/NewWorkspaceModal";
-import { useReveal, useStaggerIn } from "@/hooks/useMotion";
+import { useStaggerIn } from "@/hooks/useMotion";
 import { makeWorkspaceId, saveWorkspaceName } from "@/lib/workspaceApi";
 
 type Workspace = {
@@ -35,7 +35,6 @@ export default function WorkspacesDashboard() {
   const [busy, setBusy] = useState<string | null>(null);
   const [nameModalOpen, setNameModalOpen] = useState(false);
   const pageRef = useRef<HTMLElement>(null);
-  useReveal(pageRef);
   useStaggerIn(pageRef, "tbody tr[data-stagger]", [workspaces]);
 
   const createNamed = async (name: string) => {

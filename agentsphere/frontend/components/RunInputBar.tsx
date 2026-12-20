@@ -81,7 +81,7 @@ export default function RunInputBar({ onRun, isRunning, disabled, refineTargets 
 
   return (
     <div className="pointer-events-none absolute inset-x-4 bottom-4 z-20 flex items-end gap-2">
-      <div className="glass-floating pointer-events-auto flex min-w-0 flex-1 items-end gap-2 p-2.5 md:p-3">
+      <div className="glass-floating pointer-events-auto flex min-w-0 flex-1 flex-wrap items-end gap-2 p-2.5 sm:flex-nowrap md:p-3">
       <textarea
         ref={textareaRef}
         value={value}
@@ -96,12 +96,12 @@ export default function RunInputBar({ onRun, isRunning, disabled, refineTargets 
         // UPDATED: max-h-48 (192px) + overflow-y-auto replaces the old fixed
         // max-h-28 cap; min-h-[42px] keeps the collapsed height matching the
         // Run Workflow button so the row doesn't jump on first render.
-        className="max-h-48 min-h-[42px] flex-1 resize-none overflow-y-auto rounded-lg border border-border bg-white/25 px-3 py-2.5 text-[13px] text-gray-800 placeholder-gray-600 outline-none focus:border-accent/60 focus:ring-1 focus:ring-accent/40"
+        className="max-h-48 min-h-[42px] w-full flex-1 basis-full resize-none sm:w-auto sm:basis-0 overflow-y-auto rounded-lg border border-border bg-white/25 px-3 py-2.5 text-[13px] text-gray-800 placeholder-gray-600 outline-none focus:border-accent/60 focus:ring-1 focus:ring-accent/40"
       />
       {/* Routing: Auto-Route lets the orchestrator plan a full run. Refine
           re-runs a single agent from the last run (backend "modifier" mode)
           and keeps every other generated file. */}
-      <div ref={menuRef} className="relative shrink-0">
+      <div ref={menuRef} className="relative ml-auto shrink-0 sm:ml-0">
         <button
           type="button"
           title={refineTargets.length ? "Choose how to route the next prompt" : "Finish a run to refine a single agent"}

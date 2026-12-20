@@ -42,19 +42,19 @@
   --status-running-dot: #7c3aed;
 
   --status-success-bg: #d7f5e9;
-  --status-success-fg: #059669;
+  --status-success-fg: #047857; /* >= 4.5:1 on its pill background (WCAG AA) */
   --status-success-dot: #10b981;
 
   --status-warning-bg: #fdecc8;
-  --status-warning-fg: #b45309;
+  --status-warning-fg: #92400e;
   --status-warning-dot: #d97706;
 
   --status-idle-bg: #eef0f4;
-  --status-idle-fg: #6b7280;
+  --status-idle-fg: #4b5563;
   --status-idle-dot: #9ca3af;
 
   --status-error-bg: #fde2e2;
-  --status-error-fg: #dc2626;
+  --status-error-fg: #b91c1c;
   --status-error-dot: #ef4444;
 
   /* Warm HITL / approval-needed banner gradient (cream -> peach), distinct
@@ -496,17 +496,72 @@ body {
    Motion (see lib/motion.ts and hooks/useMotion.ts)
    ------------------------------------------------------------------------ */
 
-/* html.motion is set by an inline script before first paint (only when the
-   user allows motion). Elements marked data-reveal stay hidden until GSAP
-   animates them in, so server-rendered content never flashes first. The
-   delayed fallback reveals them anyway if JavaScript never runs. */
-.motion [data-reveal]:not([data-revealed]) {
-  opacity: 0;
-  animation: reveal-fallback 0s linear 2.5s forwards;
+/* Page entrance, in CSS so it starts on the first paint instead of waiting
+   for JavaScript: content is never held back (better LCP on slow phones) and
+   the motion runs on the compositor while the app hydrates. html.motion is
+   set before first paint only when the user allows motion. Fill mode
+   "backwards" leaves nothing behind once the animation ends, so no lingering
+   transform traps fixed-position dialogs inside a revealed panel. */
+.motion [data-reveal] {
+  /* Content starts visible (40% opacity) rather than invisible: while an
+     opacity animation runs on the compositor, Chrome does not count text
+     faded in from 0 as painted, which held back LCP by ~0.5-1 s on phones.
+     The slide keeps its longer glide. */
+  animation:
+    reveal-opacity 0.35s ease-out backwards,
+    reveal-up 0.8s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
-@keyframes reveal-fallback {
-  to {
-    opacity: 1;
+.motion [data-reveal="down"] {
+  animation-name: reveal-opacity, reveal-down;
+}
+.motion [data-reveal="left"] {
+  animation-name: reveal-opacity, reveal-left;
+}
+.motion [data-reveal="right"] {
+  animation-name: reveal-opacity, reveal-right;
+}
+.motion [data-reveal="fade"] {
+  animation-name: reveal-opacity;
+}
+/* Stagger sibling blocks. */
+.motion [data-reveal] + [data-reveal] {
+  animation-delay: 60ms;
+}
+.motion [data-reveal] + [data-reveal] + [data-reveal] {
+  animation-delay: 120ms;
+}
+@keyframes reveal-opacity {
+  from {
+    opacity: 0.4;
+  }
+}
+@keyframes reveal-up {
+  from {
+    transform: translate3d(0, 18px, 0) scale(0.985);
+  }
+}
+@keyframes reveal-down {
+  from {
+    transform: translate3d(0, -18px, 0) scale(0.985);
+  }
+}
+@keyframes reveal-left {
+  from {
+    transform: translate3d(-24px, 0, 0);
+  }
+}
+@keyframes reveal-right {
+  from {
+    transform: translate3d(24px, 0, 0);
+  }
+}
+
+/* Graph zoom controls: large enough to tap on touch tablets (WCAG 2.5.8).
+   On phones they are hidden (see CenterCanvas). */
+@media (pointer: coarse) {
+  .react-flow__controls-button {
+    width: 36px;
+    height: 36px;
   }
 }
 
@@ -527,8 +582,7 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .motion [data-reveal]:not([data-revealed]) {
-    opacity: 1;
+  .motion [data-reveal] {
     animation: none;
   }
   *,

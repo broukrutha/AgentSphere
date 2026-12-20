@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import PageNav from "@/components/PageNav";
-import { useReveal, useStaggerIn } from "@/hooks/useMotion";
+import { useStaggerIn } from "@/hooks/useMotion";
 import { DEFAULT_PROVIDER, PROVIDERS, buildModel, getProvider, parseModel } from "@/lib/providers";
 
 interface AgentConfig {
@@ -43,7 +43,6 @@ export default function AgentRegistryPage() {
   const [status, setStatus] = useState("");
   const [mcpTools, setMcpTools] = useState<McpToolInfo[]>([]);
   const pageRef = useRef<HTMLElement>(null);
-  useReveal(pageRef);
   useStaggerIn(pageRef, "[data-stagger]", [agents.length]);
 
   useEffect(() => {

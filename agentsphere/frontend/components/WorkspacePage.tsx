@@ -10,7 +10,6 @@ import type { AgentRole, Workspace, WorkspaceEntry } from "@/lib/types";
 import { parseFinalArtifact } from "@/lib/inferFilename";
 import NewWorkspaceModal from "@/components/NewWorkspaceModal";
 import { saveWorkspaceName, fetchWorkspaceName } from "@/lib/workspaceApi";
-import { useReveal } from "@/hooks/useMotion";
 
 function makeWorkspaceId(): string {
   // crypto.randomUUID() closes off casual guessing/enumeration of another
@@ -119,7 +118,6 @@ export default function WorkspacePage({ initialWorkspaceId }: WorkspacePageProps
     // Runs once on mount only — this is specifically the client-only catch-up
     // step described above (resolving the placeholder id into a real one),
     // not meant to re-run on every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialWorkspaceId]);
 
 
@@ -134,8 +132,6 @@ export default function WorkspacePage({ initialWorkspaceId }: WorkspacePageProps
   const [isNameModalOpen, setIsNameModalOpen] = useState(false);
   const [outputSide, setOutputSide] = useState<"left" | "right">("right");
   const outputWrapRef = useRef<HTMLDivElement>(null);
-  const pageRef = useRef<HTMLElement>(null);
-  useReveal(pageRef);
 
   // Read the saved side after mount (not in useState) to avoid a hydration mismatch.
   useEffect(() => {
@@ -342,7 +338,7 @@ export default function WorkspacePage({ initialWorkspaceId }: WorkspacePageProps
   };
 
   return (
-    <main ref={pageRef} className="app-canvas relative h-screen overflow-hidden p-3 md:p-4 lg:p-5">
+    <main className="app-canvas relative h-screen overflow-hidden p-3 md:p-4 lg:p-5">
       {/* Top navigation */}
       <div data-reveal="down" className="absolute inset-x-3 top-3 z-30 md:inset-x-4 md:top-4 lg:inset-x-5 lg:top-5">
         <TopNav
@@ -463,6 +459,10 @@ export default function WorkspacePage({ initialWorkspaceId }: WorkspacePageProps
                 role="separator"
                 aria-label="Resize output panel"
                 aria-orientation="vertical"
+                aria-valuemin={280}
+                aria-valuemax={600}
+                aria-valuenow={Math.round(outputWidth ?? 420)}
+                aria-valuetext={outputWidth === null ? "Default width" : `${Math.round(outputWidth)} pixels`}
                 tabIndex={0}
                 onPointerDown={(event) => {
                   event.currentTarget.setPointerCapture(event.pointerId);

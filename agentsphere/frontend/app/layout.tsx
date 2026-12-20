@@ -40,8 +40,8 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <head>
-        {/* Runs before first paint: lets CSS hide [data-reveal] elements
-            until GSAP animates them in, but only for users who allow motion. */}
+        {/* Runs before first paint: enables the CSS page entrance
+            ([data-reveal]) only for users who allow motion. */}
         <script dangerouslySetInnerHTML={{ __html: MOTION_FLAG_SCRIPT }} />
       </head>
       <body className="font-sans bg-canvas text-gray-800 antialiased">{children}</body>

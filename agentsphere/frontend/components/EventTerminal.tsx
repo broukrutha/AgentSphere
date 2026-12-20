@@ -32,7 +32,13 @@ export default function EventTerminal({ logs }: { logs: LogEntry[] }) {
           <span className="text-[10px] text-gray-500">{logs.length} recorded</span>
         </div>
       </div>
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-3 py-2 font-mono text-xs leading-relaxed">
+      <div
+        ref={scrollRef}
+        role="log"
+        aria-label="System events and traces"
+        tabIndex={0}
+        className="flex-1 overflow-y-auto px-3 py-2 font-mono text-xs leading-relaxed focus:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
+      >
         {logs.length === 0 && (
           <p className="text-gray-500">Awaiting first workflow run…</p>
         )}

@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import PageNav from "@/components/PageNav";
-import { useReveal, useStaggerIn } from "@/hooks/useMotion";
+import { useStaggerIn } from "@/hooks/useMotion";
 
 interface McpServer {
   name: string;
@@ -71,7 +71,6 @@ export default function McpServersPage() {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState("");
   const pageRef = useRef<HTMLElement>(null);
-  useReveal(pageRef);
   useStaggerIn(pageRef, "[data-stagger]", [servers.length]);
 
   const load = useCallback(async () => {

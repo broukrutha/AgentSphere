@@ -80,7 +80,6 @@ function FlowInner({ nodes, edges }: FlowInnerProps) {
     // Re-fit whenever the *set* of nodes changes (added/removed), not on
     // every render — re-fitting on every status update would fight the
     // user if they've manually panned/zoomed mid-run.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nodes.length, fitView]);
 
   return (
@@ -96,7 +95,9 @@ function FlowInner({ nodes, edges }: FlowInnerProps) {
       maxZoom={1.5}
     >
       <Background variant={BackgroundVariant.Dots} gap={22} size={1} color="rgba(124,58,237,0.12)" />
-      <Controls showInteractive={false} />
+      {/* Hidden on phones: the prompt bar covers them there, and pinch-zoom
+          and drag do the same job on touch screens. */}
+      <Controls showInteractive={false} className="max-sm:!hidden" />
     </ReactFlow>
   );
 }
@@ -139,7 +140,7 @@ export default function CenterCanvas({
     // Resolve each node's depth (defaulting to its index so single-agent /
     // strictly sequential runs render exactly as before).
     const depths = hasPlan
-      ? timeline.map((agent, index) => {
+      ? timeline.map((agent) => {
           if (agent.id === "orchestrator") return 0;
           const plannedIndex = plannedIds.indexOf(agent.id);
           if (plannedIndex >= 0) {
@@ -274,7 +275,9 @@ export default function CenterCanvas({
     }
 
     return newEdges;
-  }, [agentTimeline]);
+    // executionPlan drives the planned edges above: without it here the graph
+    // kept stale edges when a plan arrived without a timeline change.
+  }, [agentTimeline, executionPlan]);
 
   return (
     <div className="relative flex h-full min-w-0 flex-col overflow-hidden rounded-[18px] bg-transparent ">
