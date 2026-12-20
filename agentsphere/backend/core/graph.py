@@ -11,13 +11,13 @@ try:
 except ImportError:  # older LangGraph versions
     from langgraph.errors import GraphInterrupt as GraphBubbleUp
 
+from core import events
 from core.state import WorkspaceState, RESET
 from core.common import AgentExecutionError
 from core.orchestrator import (
     run_orchestrator,
     VALID_AGENTS,
     build_modifier_queue,
-    MODEL_ID as ORCHESTRATOR_MODEL_ID,
 )
 from core.merger import run_merger
 from core.agents import AGENT_REGISTRY, AGENT_DEFAULTS, apply_boundary
@@ -88,9 +88,11 @@ async def orchestrator_node(state: WorkspaceState):
             "total_latency": (RESET, 0),
             "event_logs": [RESET, f"Orchestrator (modifier mode): {reasoning}"],
             "tool_calls": [RESET],
+            "agent_meta": [RESET],
         }
 
     started_at = time.perf_counter()
+    token = events.bind("orchestrator")
     try:
         enabled_agents = await load_enabled_agent_ids()
         agent_tools = await load_all_agent_tools()
@@ -108,12 +110,14 @@ async def orchestrator_node(state: WorkspaceState):
             error=str(exc), metadata={"mode": state.get("mode", "normal")},
         )
         raise _as_execution_error(exc, "orchestrator") from exc
+    finally:
+        events.unbind(token)
 
     await record_agent_result(
         agent_name="orchestrator", workspace_id=state.get("workspace_id"),
         thread_id=state.get("workspace_id"), success=True,
         latency_ms=result.latency_ms, tokens=result.tokens,
-        model=ORCHESTRATOR_MODEL_ID,
+        model=result.model,
         metadata={"mode": state.get("mode", "normal"), "queue": execution_queue},
     )
 
@@ -137,6 +141,8 @@ async def orchestrator_node(state: WorkspaceState):
         "total_latency": (RESET, result.latency_ms),
         "event_logs": logs,
         "tool_calls": [RESET],
+        "agent_meta": [RESET],
+        "orchestrator_model": result.model,
     }
 
 
@@ -175,6 +181,10 @@ def _make_specialist_node(agent_name: str, run_fn):
         model_name = None
         temperature = None
         started_at = time.perf_counter()
+        event_token = events.bind(agent_name)
+        # A node re-runs from the top after an approval pause: clear any text
+        # the UI kept from the first attempt.
+        events.emit({"kind": "reset", "reason": "start"})
         try:
             config = await load_agent_config(agent_name) or {}
             defaults = AGENT_DEFAULTS.get(agent_name, {})
@@ -206,6 +216,7 @@ def _make_specialist_node(agent_name: str, run_fn):
         finally:
             if config_token is not None:
                 reset_agent_config(config_token)
+            events.unbind(event_token)
 
         logs = [f"Specialist '{agent_name}' completed its task."]
         if result.truncated:
@@ -215,11 +226,13 @@ def _make_specialist_node(agent_name: str, run_fn):
             agent_name=agent_name, workspace_id=state.get("workspace_id"),
             thread_id=state.get("workspace_id"), success=True,
             latency_ms=result.latency_ms, tokens=result.tokens,
-            model=model_name,
+            model=result.model or model_name,
             metadata={
                 "truncated": result.truncated,
                 "temperature": temperature,
                 "tool_calls": result.tool_calls,
+                "configured_model": model_name,
+                "sources": len(result.sources or []),
             },
         )
 
@@ -230,6 +243,9 @@ def _make_specialist_node(agent_name: str, run_fn):
             "total_latency": result.latency_ms,
             "event_logs": logs,
             "tool_calls": result.tool_calls,
+            "agent_meta": [{"agent": agent_name, "model": result.model,
+                            "sources": result.sources or [], "latency_ms": result.latency_ms,
+                            "tokens": result.tokens}],
         }
 
     return _node

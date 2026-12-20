@@ -115,7 +115,7 @@ class McpManager:
     def list_tools(self) -> list[McpTool]:
         return list(self._tools.values())
 
-    def openai_specs(self, names: list[str]) -> list[dict]:
+    def tool_specs(self, names: list[str]) -> list[dict]:
         specs = []
         for n in names:
             t = self._tools.get(n)

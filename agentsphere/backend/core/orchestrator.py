@@ -1,19 +1,15 @@
-import asyncio
 import json
 import time
 from typing import Dict, List, Optional, Tuple, Union
 
-from core.common import (
-    AgentResult,
-    AgentExecutionError,
-    get_client,
-    require_token,
-    DEFAULT_FAST_MODEL,
-)
+from core import events
+from core.common import AgentResult, AgentExecutionError, require_llm
+from core.llm import ChatRequest, LLMError, chat, orchestrator_model
 
-# Planning is a short JSON answer: the fast default is plenty. Follows
-# DEFAULT_FAST_MODEL (and GROQ_MODEL_OVERRIDE) like the specialists do.
-MODEL_ID = DEFAULT_FAST_MODEL
+# Planning decides the whole run, so it uses the strong Groq model (a short
+# JSON answer: well under a second on Groq). ORCHESTRATOR_MODEL overrides it;
+# with both keys set it falls over to Gemini automatically.
+MODEL_ID = str(orchestrator_model())
 
 # Must exactly match the node keys registered in core/agents/__init__.py's
 # AGENT_REGISTRY. graph.py raises at import time if they diverge.
@@ -40,7 +36,7 @@ _LATE_AGENTS = ["qa_reviewer", "file_manager"]
 _EARLY_AGENT = "memory_archivist"
 
 AGENT_CAPABILITIES = {
-    "web_researcher": "gathers facts, context and references (uses live search tools when assigned). Output: research brief (prose).",
+    "web_researcher": "runs live Google-grounded web searches in parallel and writes a cited research brief. Use it for anything current, factual or comparative. Output: research brief with numbered sources (prose).",
     "coder": "writes complete code files: backend logic, scripts, configs. Output: code files only.",
     "data_analyst": "analyses data/metrics and produces findings and tables. Output: prose + tables.",
     "communications": "drafts emails, announcements, docs, README-style copy. Output: prose.",
@@ -289,13 +285,13 @@ def _format_agent_tools(agent_tools: Optional[Dict[str, List[str]]]) -> str:
     )
 
 
-def _call_orchestrator_sync(
+async def run_orchestrator(
     user_prompt: str,
     file_context: str,
     agent_tools: Optional[Dict[str, List[str]]] = None,
     allowed_agents: Optional[List[str]] = None,
 ) -> Tuple[AgentResult, List[Union[str, List[str]]], Dict[str, str], str]:
-    require_token()
+    require_llm()
     start = time.perf_counter()
 
     context = file_context or ""
@@ -307,25 +303,25 @@ def _call_orchestrator_sync(
         user_content += f"\n\nShared file context:\n{context}"
     user_content += _format_agent_tools(agent_tools)
 
+    events.activity("Planning the run", phase="plan")
     try:
-        completion = get_client().chat.completions.create(
-            model=MODEL_ID,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": user_content},
-            ],
-            max_tokens=4000,
-            temperature=0.0,  # deterministic routing
+        completion = await chat(
+            ChatRequest(
+                messages=[
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": user_content},
+                ],
+                max_tokens=2000,
+                temperature=0.0,  # deterministic routing
+                json_mode=True,
+            ),
+            MODEL_ID,
+            on_event=events.model_event,
         )
-    except Exception as exc:
+    except LLMError as exc:
         raise AgentExecutionError(str(exc)) from exc
 
-    latency_ms = int((time.perf_counter() - start) * 1000)
-    choice = completion.choices[0]
-    raw = choice.message.content or ""
-
-    truncated = getattr(choice, "finish_reason", None) == "length"
-
+    raw = completion.text or ""
     parsed = _parse_routing_json(raw)
     raw_queue = parsed.get("execution_queue", [])
     raw_tasks = parsed.get("agent_tasks", {})
@@ -336,22 +332,10 @@ def _call_orchestrator_sync(
     execution_queue, reasoning = _validate_queue(raw_queue, reasoning, allowed_agents)
     agent_tasks = _validate_agent_tasks(raw_tasks, execution_queue, user_prompt)
 
-    usage = getattr(completion, "usage", None)
-    if usage is not None and getattr(usage, "total_tokens", None):
-        tokens = usage.total_tokens
-    else:
-        tokens = len(raw.split()) + len(user_content.split())
-
-    result = AgentResult(artifact=raw, tokens=tokens, latency_ms=latency_ms, truncated=truncated)
-    return result, execution_queue, agent_tasks, reasoning
-
-
-async def run_orchestrator(
-    user_prompt: str,
-    file_context: str,
-    agent_tools: Optional[Dict[str, List[str]]] = None,
-    allowed_agents: Optional[List[str]] = None,
-) -> Tuple[AgentResult, List[Union[str, List[str]]], Dict[str, str], str]:
-    return await asyncio.to_thread(
-        _call_orchestrator_sync, user_prompt, file_context, agent_tools, allowed_agents
+    tokens = completion.usage.total_tokens or (len(raw.split()) + len(user_content.split()))
+    result = AgentResult(
+        artifact=raw, tokens=tokens,
+        latency_ms=int((time.perf_counter() - start) * 1000),
+        truncated=completion.truncated, model=str(completion.model),
     )
+    return result, execution_queue, agent_tasks, reasoning

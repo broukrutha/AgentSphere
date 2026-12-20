@@ -22,5 +22,5 @@ async def run_strategist(state: WorkspaceState) -> AgentResult:
         model=MODEL_ID,
         system_prompt=SYSTEM_PROMPT,
         temperature=0.6,
-        max_tokens=2000,
+        max_tokens=3000,
     )

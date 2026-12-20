@@ -1,12 +1,9 @@
-import asyncio
 import json
-import os
 from contextvars import ContextVar
 from typing import Any
 
 from psycopg_pool import AsyncConnectionPool
 
-from core.common import DEFAULT_FAST_MODEL, DEFAULT_STRONG_MODEL
 from core.mcp_client import get_mcp
 
 
@@ -14,43 +11,10 @@ _pool: AsyncConnectionPool | None = None
 _agent_config: ContextVar[dict[str, Any] | None] = ContextVar(
     "agent_config", default=None
 )
-_background_tasks: set[asyncio.Task] = set()
-
-# Agents that get DEFAULT_STRONG_MODEL; the rest get DEFAULT_FAST_MODEL.
-_STRONG_AGENTS = ["coder", "strategist", "designer_architect"]
-
-
-async def _migrate_to_groq(pool: AsyncConnectionPool) -> None:
-    """Idempotent: any registry row whose model is not a 'groq:' model (Qwen,
-    Ollama, Hugging Face, xAI, empty...) is rewritten to the Groq default.
-    Rows already on Groq are left alone, so your own Groq choices survive."""
-    try:
-        async with pool.connection() as conn:
-            async with conn.cursor() as cur:
-                await cur.execute(
-                    """
-                    UPDATE agent_registry
-                    SET model = CASE WHEN id = ANY(%s) THEN %s ELSE %s END,
-                        updated_at = NOW()
-                    WHERE model IS NULL OR model NOT LIKE 'groq:%%'
-                    """,
-                    (_STRONG_AGENTS, DEFAULT_STRONG_MODEL, DEFAULT_FAST_MODEL),
-                )
-    except Exception as exc:  # never block startup over a cosmetic migration
-        print(f"Warning: Groq model migration skipped ({exc})")
-
 
 def configure_registry(pool: AsyncConnectionPool) -> None:
     global _pool
     _pool = pool
-
-    if os.getenv("MIGRATE_LEGACY_MODELS", "true").lower() != "false":
-        try:
-            task = asyncio.get_running_loop().create_task(_migrate_to_groq(pool))
-            _background_tasks.add(task)
-            task.add_done_callback(_background_tasks.discard)
-        except RuntimeError:
-            pass  # no running loop; common.resolve_model still coerces to Groq
 
 
 def set_agent_config(config: dict[str, Any]):
