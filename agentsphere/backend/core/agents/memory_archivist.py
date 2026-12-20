@@ -67,7 +67,7 @@ def _write_file_context(conn: psycopg.Connection, workspace_id: str, file_contex
     text = (file_context or "").strip()[:MAX_STORED_CHARS]
     if not text:
         return 0
-    digest = hashlib.md5(text.encode("utf-8")).hexdigest()
+    digest = hashlib.md5(text.encode("utf-8"), usedforsecurity=False).hexdigest()  # dedupe key, not security
     conn.execute(
         """
         INSERT INTO agentsphere_memory_notes (workspace_id, source, content, content_hash)

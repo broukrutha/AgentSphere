@@ -5,6 +5,7 @@ import type {
   AgentTimelineNode,
   ConnectionStatus,
   LogEntry,
+  NodeStatus,
   SpecialistResult,
   ExecutionPlan,
 } from "@/lib/types";
@@ -21,6 +22,26 @@ interface ToolCallInfo {
   arguments?: unknown;
   status: string; // "ok" | "error" | "denied" | "tools_unsupported"
   ms?: number;
+}
+
+// REHYDRATE_STATE / GET /workspace/{id}/state (backend _workspace_state_payload).
+interface RehydratePayload {
+  values?: {
+    execution_plan?: ExecutionPlan;
+    final_artifact?: string;
+    tokens?: number;
+    latency_ms?: number;
+    specialist_name?: string | string[];
+    specialist_output?: string | string[];
+  } | null;
+  timeline?: Array<{
+    id: string;
+    label?: string;
+    kind?: AgentTimelineNode["kind"];
+    status?: NodeStatus;
+    depth?: number;
+  }>;
+  pending_approval_nodes?: string[];
 }
 
 function formatLabel(name: string): string {
@@ -69,7 +90,7 @@ export function useAgentSocket(workspaceId: string) {
   );
 
   const applyRehydratedState = useCallback(
-    (data: any) => {
+    (data: RehydratePayload) => {
       const { values, timeline, pending_approval_nodes } = data;
       if (Array.isArray(values?.execution_plan)) {
         setExecutionPlan(values.execution_plan);
@@ -81,12 +102,11 @@ export function useAgentSocket(workspaceId: string) {
       if (pendingNodes.length > 0) setIsRunning(true);
 
       const rehydratedTimeline: AgentTimelineNode[] = Array.isArray(timeline)
-        ? timeline.map((node: any) => ({
+        ? timeline.map((node) => ({
             id: node.id,
             label: node.label ?? formatLabel(node.id),
             kind: (node.kind as AgentTimelineNode["kind"]) ?? getAgentKind(node.id),
             status: node.status ?? "completed",
-            // @ts-ignore — depth is a display-only extension, see types.ts
             depth: node.depth,
           }))
         : [];
@@ -251,7 +271,6 @@ export function useAgentSocket(workspaceId: string) {
                 ...updated[existingIndex],
                 status: status,
                 owner: owner ?? updated[existingIndex].owner,
-                // @ts-ignore
                 depth: depth ?? updated[existingIndex].depth,
               };
               return updated;
@@ -275,7 +294,6 @@ export function useAgentSocket(workspaceId: string) {
                   kind: getAgentKind(node),
                   status: status,
                   owner,
-                  // @ts-ignore
                   depth,
                 },
               ];
@@ -289,7 +307,6 @@ export function useAgentSocket(workspaceId: string) {
                 kind: getAgentKind(node),
                 status: status,
                 owner,
-                // @ts-ignore
                 depth,
               },
             ];
@@ -456,7 +473,6 @@ export function useAgentSocket(workspaceId: string) {
             label: "Orchestrator",
             kind: "orchestrator",
             status: "pending",
-            // @ts-ignore
             depth: 0,
           },
         ]);
@@ -479,7 +495,6 @@ export function useAgentSocket(workspaceId: string) {
             label: "Orchestrator (Editing)",
             kind: "orchestrator",
             status: "pending",
-            // @ts-ignore
             depth: 0,
           };
 

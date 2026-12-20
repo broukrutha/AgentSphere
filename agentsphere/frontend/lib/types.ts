@@ -21,6 +21,7 @@ export interface AgentTimelineNode {
   description?: string; // short summary line shown on the card
   progress?: number; // 0-100, shown as a progress bar while status === "running"
   owner?: string; // shown on cards awaiting approval, e.g. "DB Admin"
+  depth?: number; // graph row: 0 = orchestrator, then one row per plan step
 }
 
 // Specialist Tab Data for OutputPanel

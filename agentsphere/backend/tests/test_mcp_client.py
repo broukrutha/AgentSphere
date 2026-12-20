@@ -4,7 +4,6 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 
 import core.mcp_client as mcp_client
 from core.mcp_client import McpManager, McpTool
