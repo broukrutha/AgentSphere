@@ -26,7 +26,7 @@ def test_real_stdio_server_lists_and_calls_tools():
             assert tools["echo__echo"].read_only is True
             assert tools["echo__write_note"].read_only is False  # unknown => needs approval
             assert await manager.call("echo__echo", {"text": "hello"}) == "hello"
-            specs = manager.openai_specs(["echo__echo", "missing__tool"])
+            specs = manager.tool_specs(["echo__echo", "missing__tool"])
             assert [s["function"]["name"] for s in specs] == ["echo__echo"]
         finally:
             await manager.disconnect("echo")
@@ -87,5 +87,5 @@ def test_call_prefixes_errors_and_truncates(monkeypatch):
 
 def test_openai_spec_description_is_capped():
     manager = _manager_with_fake_session(None)
-    spec = manager.openai_specs(["s__t"])[0]["function"]
+    spec = manager.tool_specs(["s__t"])[0]["function"]
     assert len(spec["description"]) == 1000

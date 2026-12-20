@@ -24,7 +24,7 @@ jobs:
           --health-cmd pg_isready --health-interval 5s
           --health-timeout 5s --health-retries 10
     env:
-      # Enables the integration suite; the LLM stays scripted (no Groq calls).
+      # Enables the integration suite; models stay scripted (no Groq or Gemini calls).
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/agentsphere_test
     defaults:
       run:
@@ -49,7 +49,7 @@ jobs:
           cache-dependency-path: agentsphere/backend/requirements*.txt
       - run: pip install -r requirements-dev.txt
       - run: ruff check .
-      - run: pytest --cov=core --cov=main --cov-report=term-missing
+      - run: pytest --cov=core --cov=main --cov-report=term-missing --cov-fail-under=90
 
   frontend:
     name: Frontend (typecheck + lint + vitest + build)

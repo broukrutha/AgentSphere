@@ -14,18 +14,35 @@ from core.agents import (
     boundary_for,
 )
 from core.agents import _base
-from core.common import DEFAULT_FAST_MODEL, DEFAULT_STRONG_MODEL
-from core.registry import _STRONG_AGENTS, reset_agent_config, set_agent_config
+from core.common import DEFAULT_FAST_MODEL, DEFAULT_GEMINI_MODEL, DEFAULT_STRONG_MODEL
+from core.registry import reset_agent_config, set_agent_config
 
 
 def test_defaults_cover_every_registered_agent():
     assert set(AGENT_DEFAULTS) == set(AGENT_REGISTRY)
 
 
+# Gemini where long context, grounding or big outputs matter; Groq where
+# speed matters most.
+EXPECTED_DEFAULTS = {
+    "web_researcher": DEFAULT_GEMINI_MODEL,
+    "coder": DEFAULT_GEMINI_MODEL,
+    "data_analyst": DEFAULT_GEMINI_MODEL,
+    "designer_architect": DEFAULT_GEMINI_MODEL,
+    "strategist": DEFAULT_STRONG_MODEL,
+    "communications": DEFAULT_STRONG_MODEL,
+    "qa_reviewer": DEFAULT_STRONG_MODEL,
+    "file_manager": DEFAULT_FAST_MODEL,
+    "memory_archivist": DEFAULT_FAST_MODEL,
+}
+
+
 @pytest.mark.parametrize("agent", sorted(AGENT_REGISTRY))
-def test_default_models_match_strong_and_fast_split(agent):
-    expected = DEFAULT_STRONG_MODEL if agent in _STRONG_AGENTS else DEFAULT_FAST_MODEL
-    assert AGENT_DEFAULTS[agent]["model"] == expected
+def test_default_models_are_groq_or_gemini(agent):
+    model = AGENT_DEFAULTS[agent]["model"]
+    assert model == EXPECTED_DEFAULTS[agent]
+    assert model.split(":", 1)[0] in {"groq", "gemini"}
+    assert "openai/" not in model
     assert 0 <= AGENT_DEFAULTS[agent]["temperature"] <= 2
 
 

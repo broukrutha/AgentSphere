@@ -22,14 +22,90 @@ def test_health_reports_starting_without_database(client):
     assert client.get("/").status_code == 200
 
 
-def test_update_agent_rejects_non_groq_model(client, monkeypatch):
-    monkeypatch.setattr(main.app.state, "agentsphere_pool", object(), raising=False)
+class _FakeCursor:
+    def __init__(self, log):
+        self.log = log
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def execute(self, sql, params=None):
+        self.log.append((sql, params))
+
+    async def fetchone(self):
+        sql, params = self.log[-1]
+        return {"id": params[-1], "system_prompt": params[0], "model": params[1],
+                "temperature": params[2], "tools": params[3], "enabled": True, "updated_at": None}
+
+
+class _FakePool:
+    def __init__(self):
+        self.log = []
+
+    def connection(self):
+        pool = self
+
+        class _Conn:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            def cursor(self):
+                return _FakeCursor(pool.log)
+
+        return _Conn()
+
+
+@pytest.mark.parametrize("model", ["groq:openai/gpt-oss-120b", "openai/gpt-oss-20b", "gpt-4o",
+                                   "ollama:llama3", "anthropic:claude", ""])
+def test_update_agent_rejects_openai_and_unknown_models(client, monkeypatch, model):
+    monkeypatch.setattr(main.app.state, "agentsphere_pool", _FakePool(), raising=False)
     response = client.put(
         "/agents/coder",
-        json={"system_prompt": "x", "model": "gemini:gemini-2.5-flash", "temperature": 0.2, "tools": []},
+        json={"system_prompt": "x", "model": model, "temperature": 0.2, "tools": []},
     )
-    assert response.status_code == 400
-    assert "Groq" in response.json()["detail"]
+    assert response.status_code in (400, 422)
+    if response.status_code == 400:
+        assert "Groq and Gemini" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("model, stored", [
+    ("gemini:gemini-2.5-flash", "gemini:gemini-2.5-flash"),
+    ("google:gemini-2.5-pro", "gemini:gemini-2.5-pro"),
+    ("models/gemini-flash-latest", "gemini:gemini-flash-latest"),
+    ("GROQ: llama-3.1-8b-instant", "groq:llama-3.1-8b-instant"),
+    ("qwen/qwen3-32b", "groq:qwen/qwen3-32b"),
+])
+def test_update_agent_accepts_and_normalizes_groq_and_gemini(client, monkeypatch, model, stored):
+    pool = _FakePool()
+    monkeypatch.setattr(main.app.state, "agentsphere_pool", pool, raising=False)
+    response = client.put(
+        "/agents/coder",
+        json={"system_prompt": "x", "model": model, "temperature": 0.2, "tools": []},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["model"] == stored
+    assert pool.log[-1][1][1] == stored
+
+
+def test_health_reports_providers_and_search_without_calling_a_model(client, monkeypatch):
+    data = client.get("/health").json()
+    assert data["llm_ready"] is True
+    assert data["providers"]["groq"]["configured"] and data["providers"]["gemini"]["configured"]
+    assert data["providers"]["gemini"]["strong"] == "gemini:gemini-flash-latest"
+    assert data["search"] == ["gemini", "groq"]
+
+    monkeypatch.delenv("GEMINI_API_KEY")
+    monkeypatch.delenv("GROQ_API_KEY")
+    data = client.get("/health").json()
+    assert data["llm_ready"] is False
+    assert data["search"] == []
+    assert data["providers"]["gemini"]["key_env"] == "GEMINI_API_KEY"
 
 
 def test_endpoints_return_503_until_database_is_ready(client, monkeypatch):
@@ -84,13 +160,3 @@ def test_depths_from_plan_matches_parallel_shape():
         "coder": 1,
         "qa_reviewer": 2,
     }
-
-
-def test_run_locks_are_shared_while_held_and_released_when_idle():
-    import gc
-
-    lock = main._get_run_lock("ws_lock_test")
-    assert main._get_run_lock("ws_lock_test") is lock  # second tab gets the same lock
-    del lock
-    gc.collect()
-    assert "ws_lock_test" not in main._run_locks

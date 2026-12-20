@@ -3,7 +3,7 @@ the registry, telemetry, workspaces, MCP server CRUD and memory_archivist.
 
 Skipped unless TEST_DATABASE_URL points at a throwaway database, e.g.
     TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/agentsphere_test pytest
-The LLM is still scripted; nothing is sent to Groq.
+Models are scripted fakes; nothing is sent to Groq or Gemini.
 """
 import asyncio
 import json
@@ -68,24 +68,63 @@ def run_prompt(client, workspace_id, prompt="Build it"):
     with client.websocket_connect(f"/ws/{workspace_id}") as ws:
         ws.receive_json()  # REHYDRATE_STATE
         ws.send_json({"prompt": prompt})
-        for _ in range(60):
+        for _ in range(2000):
             msg = ws.receive_json()
             messages.append(msg)
-            if msg.get("status") == "pending":
-                ws.send_json({"action": "approve"})
-            if msg.get("node") == "merger" and msg.get("status") == "completed":
+            if msg.get("type") == "RUN_STATUS" and msg.get("status") == "paused":
+                ws.send_json({"action": "approve"})   # one decision per paused step
+            if msg.get("type") == "RUN_STATUS" and msg.get("status") == "completed":
                 return messages
     raise AssertionError(f"run did not finish: {messages}")
 
 
-def test_startup_seeds_registry_with_groq_models(client):
+def test_startup_seeds_registry_with_groq_and_gemini_models(client):
     health = client.get("/health").json()
     assert health["status"] == "ok" and health["database"] is True
+    assert health["llm_ready"] is True
 
     agents = {a["id"]: a for a in client.get("/agents").json()["agents"]}
     assert len(agents) == 9
-    assert agents["coder"]["model"].startswith("groq:")
-    assert all(a["model"].startswith("groq:") for a in agents.values())
+    assert agents["coder"]["model"] == "gemini:gemini-flash-latest"
+    assert agents["web_researcher"]["model"] == "gemini:gemini-flash-latest"
+    assert agents["strategist"]["model"] == "groq:llama-3.3-70b-versatile"
+    assert all(a["model"].split(":", 1)[0] in {"groq", "gemini"} for a in agents.values())
+    assert not any("openai/" in a["model"] for a in agents.values())
+
+
+def test_startup_migration_moves_retired_models_and_keeps_groq_and_gemini(client):
+    import psycopg
+
+    import main
+
+    async def migrate():
+        async with await psycopg.AsyncConnection.connect(TEST_DATABASE_URL, autocommit=True) as conn:
+            async with conn.cursor() as cur:
+                rows = {"strategist": "groq:openai/gpt-oss-120b", "coder": "ollama:qwen2.5-coder",
+                        "communications": "gemini:gemini-2.5-pro", "qa_reviewer": "groq:qwen/qwen3-32b"}
+                for agent_id, model in rows.items():
+                    await cur.execute("UPDATE agent_registry SET model = %s WHERE id = %s", (model, agent_id))
+                await main._seed_registry(cur)
+                await cur.execute("SELECT id, model FROM agent_registry WHERE id = ANY(%s)", (list(rows),))
+                after = dict(await cur.fetchall())
+                for agent_id in rows:         # put the defaults back for the other tests
+                    await cur.execute("UPDATE agent_registry SET model = %s WHERE id = %s",
+                                      (main.AGENT_DEFAULTS[agent_id]["model"], agent_id))
+                return after
+
+    after = asyncio.run(migrate())
+    assert after == {
+        "strategist": "groq:llama-3.3-70b-versatile",      # OpenAI gpt-oss -> agent default
+        "coder": "gemini:gemini-flash-latest",              # retired provider -> agent default
+        "communications": "gemini:gemini-2.5-pro",          # user's Gemini choice kept
+        "qa_reviewer": "groq:qwen/qwen3-32b",               # user's Groq choice kept
+    }
+
+
+def test_registry_rejects_openai_models(client):
+    response = client.put("/agents/coder", json={"system_prompt": "x", "model": "groq:openai/gpt-oss-120b",
+                                                 "temperature": 0.2, "tools": []})
+    assert response.status_code == 400
 
 
 def test_registry_edit_reaches_the_llm_call(client, fake_llm):
@@ -117,12 +156,15 @@ def test_workspace_lifecycle(client, fake_llm):
     copy = client.post(f"/workspace/{wid}/duplicate").json()["workspace_id"]
     assert client.get(f"/workspace/{copy}/name").json()["name"] == "Lifecycle (copy)"
 
-    final = run_prompt(client, wid)[-1]
+    final = next(m for m in reversed(run_prompt(client, wid))
+                 if m.get("node") == "merger" and m.get("status") == "completed")
     assert "### app.py" in final["artifact"]
-    assert final["tokens"] == 40  # orchestrator + three specialists, 10 each
+    # 12 tokens per fake call: orchestrator, researcher (plan, search, gap
+    # check, write), coder and reviewer.
+    assert final["tokens"] == 12 * 7
 
     listed = {w["thread_id"]: w for w in client.get("/workspaces").json()["workspaces"]}
-    assert listed[wid]["status"] == "completed" and listed[wid]["tokens"] == 40
+    assert listed[wid]["status"] == "completed" and listed[wid]["tokens"] == 12 * 7
 
     state = client.get(f"/workspace/{wid}/state").json()
     assert "### app.py" in state["values"]["final_artifact"]

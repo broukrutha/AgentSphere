@@ -57,12 +57,18 @@ def test_parallel_batch_then_review_produces_merged_artifact(fake_llm):
     assert "### app.py" in artifact
     assert "### web_researcher.md" in artifact
     assert "### qa_reviewer.md" in artifact
-    assert final["total_tokens"] == 10 * len(calls)
+    assert final["total_tokens"] == 12 * len(calls)   # every model call is counted once
 
-    # Strong-model agents (coder) and fast-model agents get different defaults.
-    models = {system.split(" specialist")[0].split("the ")[-1]: model for model, system in calls}
-    assert models["Coder"] == "openai/gpt-oss-120b"
-    assert models["Web Researcher"] == "openai/gpt-oss-20b"
+    # Each call goes to the model its role calls for.
+    def model_for(marker):
+        return {model for model, system in calls if marker in system}
+
+    assert model_for("Coder specialist") == {"gemini-flash-latest"}
+    assert model_for("QA / Reviewer") == {"llama-3.3-70b-versatile"}
+    assert model_for("Orchestrator") == {"llama-3.3-70b-versatile"}
+    assert model_for("You plan web research") == {"llama-3.1-8b-instant"}        # fast planner
+    assert model_for("Answer the question using Google Search") == {"gemini-flash-latest"}
+    assert not any("gpt" in model or "openai" in model for model, _ in calls)
 
 
 def test_second_run_in_same_thread_resets_previous_outputs(fake_llm):
@@ -70,11 +76,11 @@ def test_second_run_in_same_thread_resets_previous_outputs(fake_llm):
     graph = compile_graph(checkpointer=MemorySaver(), interrupt_before=[])
     config = {"configurable": {"thread_id": "t2"}}
 
-    asyncio.run(graph.ainvoke(inputs("first"), config))
+    first = asyncio.run(graph.ainvoke(inputs("first"), config))
     second = asyncio.run(graph.ainvoke(inputs("second"), config))
 
     assert second["specialist_name"] == ["web_researcher"]
-    assert second["total_tokens"] == 20  # orchestrator + one specialist, not cumulative
+    assert second["total_tokens"] == first["total_tokens"] > 0   # per run, not cumulative
 
 
 def test_hitl_pauses_before_coder_and_resumes_on_approve(fake_llm):

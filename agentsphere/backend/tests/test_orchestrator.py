@@ -82,9 +82,60 @@ def test_modifier_queue_uses_target_or_falls_back():
     assert "not a valid agent" in reasoning
 
 
-def test_orchestrator_follows_the_fast_model_default():
+def test_orchestrator_plans_with_the_strong_default():
     import core.common as common
     import core.orchestrator as orchestrator
 
-    assert orchestrator.MODEL_ID == common.DEFAULT_FAST_MODEL
-    assert common.resolve_model(orchestrator.MODEL_ID) == ("groq", "openai/gpt-oss-20b")
+    assert orchestrator.MODEL_ID == common.DEFAULT_STRONG_MODEL
+    assert common.resolve_model(orchestrator.MODEL_ID) == ("groq", "llama-3.3-70b-versatile")
+
+
+def test_run_orchestrator_asks_for_json_and_validates_the_plan(fake_providers):
+    import asyncio
+    import json
+
+    from core.orchestrator import run_orchestrator
+
+    plan = {
+        "execution_queue": [["web_researcher", "coder"], "ghost", "qa_reviewer"],
+        "agent_tasks": {"web_researcher": "find facts", "coder": "build"},
+        "reasoning": "research and build in parallel",
+    }
+    fake_providers["groq"].script = lambda model_id, req: json.dumps(plan)
+    result, queue, tasks, reasoning = asyncio.run(run_orchestrator("Make a tracker", "", None, None))
+
+    model_id, request = fake_providers["groq"].calls[0]
+    assert model_id == "llama-3.3-70b-versatile"
+    assert request.json_mode is True and request.temperature == 0.0
+    assert queue == [["web_researcher", "coder"], "qa_reviewer"]
+    assert tasks["coder"] == "build" and "Make a tracker" in tasks["qa_reviewer"]
+    assert "Dropped" in reasoning
+    assert result.model == "groq:llama-3.3-70b-versatile"
+    assert result.tokens == 12
+
+
+def test_run_orchestrator_garbage_reply_falls_back_to_default_agent(fake_providers):
+    import asyncio
+
+    from core.orchestrator import run_orchestrator
+
+    fake_providers["groq"].script = lambda model_id, req: "I cannot plan this."
+    _, queue, tasks, _ = asyncio.run(run_orchestrator("hi", "", None, None))
+    assert queue == [DEFAULT_AGENT]
+    assert set(tasks) == {DEFAULT_AGENT}
+
+
+def test_run_orchestrator_failure_is_an_agent_error(fake_providers, monkeypatch):
+    import asyncio
+
+    import pytest
+
+    from core.common import AgentExecutionError
+    from core.llm import LLMError
+    from core.orchestrator import run_orchestrator
+
+    monkeypatch.setenv("LLM_MAX_RETRIES", "0")
+    for provider in fake_providers.values():
+        provider.script = lambda model_id, req: LLMError("bad key", kind="auth", status=401)
+    with pytest.raises(AgentExecutionError, match="Every model failed"):
+        asyncio.run(run_orchestrator("hi", "", None, None))
