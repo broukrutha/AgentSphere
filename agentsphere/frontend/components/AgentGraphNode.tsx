@@ -1,8 +1,10 @@
 "use client";
 
+import { useRef } from "react";
 import { Handle, Position } from "@xyflow/react";
 import { Zap, Cpu, GitMerge, User } from "lucide-react";
 import type { NodeStatus } from "@/lib/types";
+import { EASE, MOTION_OK, gsap, useGSAP } from "@/lib/motion";
 
 export interface AgentGraphNodeData {
   label: string;
@@ -85,8 +87,55 @@ export default function AgentGraphNode({
   const pill = getStatusPillProps(data);
   const codeName = data.codeName ?? deriveCodeName(id, data.kind);
 
+  // Motion: spring in on first mount, then a short status-specific cue
+  // (pop on success, shake on error, nudge when approval is needed). Only the
+  // inner card is animated; React Flow owns the outer wrapper's transform.
+  const cardRef = useRef<HTMLDivElement>(null);
+  const entered = useRef(false);
+  const prevStatus = useRef<NodeStatus>(data.status);
+
+  useGSAP(
+    () => {
+      const el = cardRef.current;
+      if (!el) return;
+      const previous = prevStatus.current;
+      prevStatus.current = data.status;
+
+      gsap.matchMedia().add(MOTION_OK, () => {
+        if (!entered.current) {
+          gsap.fromTo(
+            el,
+            { opacity: 0, y: 16, scale: 0.94 },
+            {
+              opacity: 1,
+              y: 0,
+              scale: 1,
+              duration: 0.6,
+              ease: EASE.spring,
+              clearProps: "transform,opacity",
+              onComplete: () => {
+                entered.current = true;
+              },
+            }
+          );
+          return;
+        }
+        if (previous === data.status) return;
+        if (data.status === "completed") {
+          gsap.fromTo(el, { scale: 1 }, { scale: 1.04, duration: 0.16, yoyo: true, repeat: 1, ease: "power2.out", clearProps: "transform" });
+        } else if (data.status === "error") {
+          gsap.fromTo(el, { x: 0 }, { keyframes: { x: [-6, 6, -4, 4, 0] }, duration: 0.45, ease: "power1.inOut", clearProps: "transform" });
+        } else if (data.status === "pending" && data.owner) {
+          gsap.fromTo(el, { y: 0 }, { y: -4, duration: 0.22, yoyo: true, repeat: 3, ease: "sine.inOut", clearProps: "transform" });
+        }
+      });
+    },
+    { dependencies: [data.status], scope: cardRef }
+  );
+
   return (
     <div
+      ref={cardRef}
       className={`node-card w-[240px] rounded-xl border px-4 py-3.5 transition-shadow duration-300 ${STATUS_RING[data.status]}`}
     >
       {!data.isFirst && (

@@ -1,8 +1,9 @@
 "use client";
 
 import { Search, ChevronLeft, ChevronRight} from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import PageNav from "@/components/PageNav";
+import { useReveal, useStaggerIn } from "@/hooks/useMotion";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 type Log = {
@@ -20,6 +21,9 @@ export default function LogsPage() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const pageRef = useRef<HTMLElement>(null);
+  useReveal(pageRef);
+  useStaggerIn(pageRef, "tbody tr[data-stagger]", [logs]);
 
   useEffect(() => {
     let cancelled = false;
@@ -44,11 +48,11 @@ export default function LogsPage() {
   };
 
     return (
-    <main className="app-canvas p-5 md:p-8">
+    <main ref={pageRef} className="app-canvas p-5 md:p-8">
       <div className="mx-auto max-w-7xl">
         <PageNav />
 
-        <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div data-reveal="up" className="mb-6 flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-accent">
               System telemetry
@@ -71,7 +75,7 @@ export default function LogsPage() {
           </form>
         </div>
 
-        <div className="glass-panel">
+        <div data-reveal="up" className="glass-panel">
           {error && (
             <div className="border-b border-status-error/20 bg-status-error/5 px-5 py-3 text-sm text-status-error">
               {error}
@@ -101,7 +105,7 @@ export default function LogsPage() {
                   </tr>
                 ) : (
                   logs.map((log) => (
-                    <tr key={log.id} className="hover:bg-white/50">
+                    <tr key={log.id} data-stagger className="hover:bg-white/50">
                       <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-gray-500">
                         {new Date(log.occurred_at).toLocaleString()}
                       </td>

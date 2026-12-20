@@ -251,13 +251,19 @@ body {
   font-size: 13px;
   font-weight: 600;
   box-shadow: 0 6px 16px -6px rgba(124, 58, 237, 0.55);
-  transition: filter 0.15s ease, transform 0.15s ease;
+  transition:
+    filter 0.2s ease,
+    transform 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.2s ease;
 }
 .btn-primary:hover {
   filter: brightness(1.06);
+  transform: translateY(-1px);
+  box-shadow: 0 10px 22px -8px rgba(124, 58, 237, 0.6);
 }
 .btn-primary:active {
-  transform: translateY(1px);
+  transform: translateY(0) scale(0.98);
+  box-shadow: 0 4px 10px -6px rgba(124, 58, 237, 0.5);
 }
 
 /* Ghost / secondary button — e.g. "Deny", "Figma" in the reference */
@@ -378,6 +384,17 @@ body {
   animation: fade-in 0.2s ease-out;
 }
 
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 @keyframes pulse-dot {
   0%,
   100% {
@@ -474,4 +491,51 @@ body {
 .field:focus {
   border-color: rgba(124, 58, 237, 0.55);
   box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.12);
+}
+/* ---------------------------------------------------------------------------
+   Motion (see lib/motion.ts and hooks/useMotion.ts)
+   ------------------------------------------------------------------------ */
+
+/* html.motion is set by an inline script before first paint (only when the
+   user allows motion). Elements marked data-reveal stay hidden until GSAP
+   animates them in, so server-rendered content never flashes first. The
+   delayed fallback reveals them anyway if JavaScript never runs. */
+.motion [data-reveal]:not([data-revealed]) {
+  opacity: 0;
+  animation: reveal-fallback 0s linear 2.5s forwards;
+}
+@keyframes reveal-fallback {
+  to {
+    opacity: 1;
+  }
+}
+
+/* Accessible focus ring for keyboard users on every interactive element. */
+:where(button, a, input, select, textarea, [role="separator"]):focus-visible {
+  outline: 2px solid rgba(124, 58, 237, 0.55);
+  outline-offset: 2px;
+}
+
+.btn-ghost:active {
+  transform: scale(0.98);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .motion [data-reveal]:not([data-revealed]) {
+    opacity: 1;
+    animation: none;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

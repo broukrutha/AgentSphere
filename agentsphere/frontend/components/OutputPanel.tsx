@@ -1,8 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { DURATION, EASE, MOTION_OK, gsap, useGSAP } from "@/lib/motion";
 import ReactMarkdown from "react-markdown";
-import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
+// Async-light build: same highlighting, but each language grammar is fetched
+// only when a file needs it instead of shipping all ~300 in the first load.
+import { PrismAsyncLight as SyntaxHighlighter } from "react-syntax-highlighter";
 import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
 import PreviewPane, { type PreviewFile } from "./PreviewPane";
 import {
@@ -207,6 +210,55 @@ export default function OutputPanel({
     ];
   }, [activeTab, artifactFiles, activeContent, finalArtifact]);
 
+  // Motion: crossfade the viewer when switching tab or Code/Preview, slide
+  // the approval banner in, and pop the export dialog in.
+  const panelRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const hitlRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useGSAP(
+    () => {
+      if (!contentRef.current) return;
+      gsap.matchMedia().add(MOTION_OK, () => {
+        gsap.fromTo(
+          contentRef.current,
+          { opacity: 0, y: 6 },
+          { opacity: 1, y: 0, duration: DURATION.fast + 0.1, ease: EASE.soft, clearProps: "transform,opacity" }
+        );
+      });
+    },
+    { dependencies: [activeTabId, viewMode], scope: panelRef }
+  );
+
+  useGSAP(
+    () => {
+      if (!showHitl || !hitlRef.current) return;
+      gsap.matchMedia().add(MOTION_OK, () => {
+        gsap.fromTo(
+          hitlRef.current,
+          { opacity: 0, y: -12 },
+          { opacity: 1, y: 0, duration: DURATION.base, ease: EASE.out, clearProps: "transform,opacity" }
+        );
+      });
+    },
+    { dependencies: [showHitl], scope: panelRef }
+  );
+
+  useGSAP(
+    () => {
+      if (!deployOpen || !dialogRef.current) return;
+      gsap.matchMedia().add(MOTION_OK, () => {
+        gsap.fromTo(
+          dialogRef.current,
+          { opacity: 0, y: 12, scale: 0.96 },
+          { opacity: 1, y: 0, scale: 1, duration: DURATION.base, ease: EASE.out, clearProps: "transform,opacity" }
+        );
+      });
+    },
+    { dependencies: [deployOpen], scope: panelRef }
+  );
+
   const handleCopy = async () => {
     if (!hasArtifact) return;
     await navigator.clipboard.writeText(activeContent);
@@ -215,11 +267,11 @@ export default function OutputPanel({
   };
 
   return (
-    <div className="relative flex h-full w-full flex-col gap-3 overflow-hidden bg-transparent">
+    <div ref={panelRef} className="relative flex h-full w-full flex-col gap-3 overflow-hidden bg-transparent">
       <div className=" glass-panel flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-white/40 bg-white/15 backdrop-blur-md">
 
         {showHitl && (
-          <div className="flex shrink-0 items-start gap-2 border-b border-status-pending/30 bg-status-pending/10 px-3.5 py-2.5">
+          <div ref={hitlRef} className="flex shrink-0 items-start gap-2 border-b border-status-pending/30 bg-status-pending/10 px-3.5 py-2.5">
             <AlertTriangle size={14} className="mt-0.5 shrink-0 text-status-pending" />
             <div className="flex-1 text-[11.5px] text-amber-800">
               <div className="flex items-center gap-2">
@@ -250,13 +302,13 @@ export default function OutputPanel({
           </div>
         )}
 
-        <div className="flex shrink-0 items-center justify-between border-b border-white/45 px-3.5 py-2.5">
-          <div className="flex items-center gap-1.5 text-[12px] font-medium text-gray-700">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/45 px-3.5 py-2.5">
+          <div className="flex items-center gap-1.5 whitespace-nowrap text-[12px] font-medium text-gray-700">
             <FileOutput size={13} className="text-gray-500" />
             Output Viewer
           </div>
-          <div className="flex items-center gap-1.5">
-            <div className="mr-1 hidden items-center gap-0.5 rounded-md border border-border bg-card p-0.5 sm:flex">
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            <div className="hidden items-center gap-0.5 rounded-md border border-border bg-card p-0.5 sm:flex">
               <button
                 onClick={() => setViewMode("code")}
                 title="Code view"
@@ -297,7 +349,7 @@ export default function OutputPanel({
             <button
               onClick={handleCopy}
               disabled={!hasArtifact}
-              className="flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] text-gray-500 transition-colors hover:text-gray-700 disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex items-center gap-1 whitespace-nowrap rounded-md border border-border bg-card px-2 py-1 text-[11px] text-gray-500 transition-colors hover:text-gray-700 disabled:cursor-not-allowed disabled:opacity-40"
             >
               {copied ? <Check size={12} className="text-status-stable" /> : <Copy size={12} />}
               {copied ? "Copied" : "Copy"}
@@ -305,7 +357,7 @@ export default function OutputPanel({
             <button
               onClick={openDeploy}
               disabled={!isFinalReady || artifactFiles.length === 0}
-              className="flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] text-gray-500 transition-colors hover:text-gray-700 disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex items-center gap-1 whitespace-nowrap rounded-md border border-border bg-card px-2 py-1 text-[11px] text-gray-500 transition-colors hover:text-gray-700 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Download size={12} />
               Export / Deploy
@@ -315,7 +367,7 @@ export default function OutputPanel({
 
         {deployOpen && (
           <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-900/30 p-5 backdrop-blur-sm">
-            <div className="w-full max-w-md rounded-xl border border-white/60 bg-white p-4 shadow-xl">
+            <div ref={dialogRef} className="w-full max-w-md rounded-xl border border-white/60 bg-white p-4 shadow-xl">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-gray-800">Deploy / Code Export</h3>
                 <button onClick={() => setDeployOpen(false)} className="text-lg text-gray-400" aria-label="Close">×</button>
@@ -374,6 +426,7 @@ export default function OutputPanel({
         </div>
 
         <div
+          ref={contentRef}
           className={`flex-1 ${
             viewMode === "preview" ? "overflow-hidden p-2" : "overflow-y-auto px-4 py-4"
           }`}

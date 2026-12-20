@@ -3,6 +3,7 @@
 import { ChevronDown, RefreshCcw, Search, Settings, Sparkles, Radio } from "lucide-react";
 import { useRouter } from "next/navigation";
 import type { ConnectionStatus } from "@/lib/types";
+import AnimatedNumber from "@/components/AnimatedNumber";
 
 interface TopNavProps {
   workspaceId: string;
@@ -24,7 +25,7 @@ function formatTokens(tokens: number | null | undefined): string {
   if (tokens === null || tokens === undefined) return "0";
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
   if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}K`;
-  return `${tokens}`;
+  return `${Math.round(tokens)}`;
 }
 
 export default function TopNav({
@@ -49,7 +50,7 @@ export default function TopNav({
           <div className="bg-gradient-to-r from-accent-soft to-accent bg-clip-text text-[14px] font-semibold tracking-tight text-transparent">
             AgentSphere
           </div>
-          <div className="text-[10px] text-gray-500">v4.2.8 · stable</div>
+          <div className="text-[10px] text-gray-500">Explainable AI workspace</div>
         </div>
       </div>
 
@@ -78,17 +79,13 @@ export default function TopNav({
       <div className="ml-auto flex shrink-0 items-center gap-4 text-[12px] text-gray-500">
         <div className="hidden items-center gap-1.5 lg:flex">
           <span className="h-1.5 w-1.5 rounded-full bg-status-stable" />
-          <span className="font-mono text-gray-700">{activeAgentCount ?? 0}</span>
+          <AnimatedNumber value={activeAgentCount ?? 0} className="font-mono text-gray-700" />
           <span>active</span>
         </div>
 
         <div className="hidden items-center gap-1.5 sm:flex">
-          <span className="font-mono text-gray-700">{formatTokens(tokens)}</span>
+          <AnimatedNumber value={tokens ?? 0} format={formatTokens} className="font-mono text-gray-700" />
           <span>tok</span>
-        </div>
-
-        <div className="hidden items-center gap-1.5 sm:flex">
-          <span className="font-mono text-gray-700">$0.00</span>
         </div>
 
         <div className="flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1">
@@ -100,14 +97,16 @@ export default function TopNav({
         <div className="hidden items-center gap-1 sm:flex">
           <button
             aria-label="Refresh"
-            title="Refresh"
+            title="Reload workspace state"
+            onClick={() => window.location.reload()}
             className="rounded-md p-1.5 text-gray-500 transition-colors hover:bg-card hover:text-gray-700"
           >
             <RefreshCcw size={14} />
           </button>
           <button
             aria-label="Settings"
-            title="Settings"
+            title="Agent settings"
+            onClick={() => router.push("/agents")}
             className="rounded-md p-1.5 text-gray-500 transition-colors hover:bg-card hover:text-gray-700"
           >
             <Settings size={14} />
