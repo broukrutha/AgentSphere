@@ -1,8 +1,9 @@
 """memory_archivist: workspace history retrieval with NO embedding provider.
 
-xAI offers no embeddings API, so instead of Hugging Face vectors this uses
-Postgres full-text search on the same Neon database (DATABASE_URL). Nothing
-extra to configure: the table and index are created on first use.
+Groq offers no embeddings API, so instead of vector search this uses
+Postgres full-text search on the same database (DATABASE_URL). Nothing
+extra to configure: the table and index are created on first use, and no
+language model is called.
 """
 import asyncio
 import hashlib

@@ -1,6 +1,7 @@
 import os
 import json
 import time
+import weakref
 import traceback
 from uuid import uuid4
 import io
@@ -19,6 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.types import Command
 
+from core.common import normalize_groq_model
 from core.mcp_client import get_mcp
 from core.graph import compile_graph, HITL_NODES
 from core.agents import AGENT_DEFAULTS, AGENT_REGISTRY
@@ -182,7 +184,9 @@ async def lifespan(app: FastAPI):
         await pool.close()
 
 
-app = FastAPI(title="AgentSphere MVP", version="0.6", lifespan=lifespan)
+APP_VERSION = "0.7.0"
+
+app = FastAPI(title="AgentSphere", version=APP_VERSION, lifespan=lifespan)
 
 _allowed_origins = [
     o.strip()
@@ -211,6 +215,24 @@ def _database_pool() -> AsyncConnectionPool:
     if pool is None:
         raise HTTPException(status_code=503, detail="Database not ready yet.")
     return pool
+
+
+@app.get("/")
+@app.get("/health")
+async def health():
+    """Liveness/readiness probe: reports whether the database pool, the
+    compiled graph and each MCP server are up. Never touches the LLM."""
+    pool = getattr(app.state, "agentsphere_pool", None)
+    graph = getattr(app.state, "agentsphere_graph", None)
+    return {
+        "service": "agentsphere",
+        "version": APP_VERSION,
+        "status": "ok" if pool is not None and graph is not None else "starting",
+        "database": pool is not None,
+        "graph": graph is not None,
+        "agents": sorted(AGENT_REGISTRY),
+        "mcp_servers": dict(get_mcp().status),
+    }
 
 
 class WorkspaceName(BaseModel):
@@ -350,8 +372,14 @@ async def duplicate_workspace(workspace_id: str):
     new_id = f"ws_{uuid4()}"
     async with pool.connection() as conn:
         async with conn.cursor() as cur:
-            await cur.execute("SELECT 1 FROM checkpoints WHERE thread_id = %s LIMIT 1", (workspace_id,))
-            if await cur.fetchone() is None:
+            # A workspace exists once it has run (checkpoints) or been named
+            # (workspace_meta); a freshly named one has no checkpoints yet.
+            await cur.execute(
+                """SELECT EXISTS (SELECT 1 FROM checkpoints WHERE thread_id = %s)
+                       OR EXISTS (SELECT 1 FROM workspace_meta WHERE workspace_id = %s) AS found""",
+                (workspace_id, workspace_id),
+            )
+            if not (await cur.fetchone())["found"]:
                 raise HTTPException(status_code=404, detail="Workspace not found.")
             await cur.execute(
                 """
@@ -490,9 +518,7 @@ async def deploy_export(payload: DeploymentRequest):
 
 @app.get("/agents")
 async def list_agents():
-    pool = getattr(app.state, "agentsphere_pool", None)
-    if pool is None:
-        raise HTTPException(status_code=503, detail="Database not ready yet.")
+    pool = _database_pool()
     async with pool.connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
@@ -506,9 +532,20 @@ async def list_agents():
 
 @app.put("/agents/{agent_id}")
 async def update_agent(agent_id: str, payload: AgentUpdate):
-    pool = getattr(app.state, "agentsphere_pool", None)
-    if pool is None:
-        raise HTTPException(status_code=503, detail="Database not ready yet.")
+    pool = _database_pool()
+
+    # Groq is the only provider. Reject anything else up front: previously a
+    # non-Groq model (e.g. "gemini:...") was saved, then silently replaced by
+    # the default Groq model at run time and rewritten again on next startup.
+    model = normalize_groq_model(payload.model)
+    if model is None:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Unsupported model {payload.model!r}: AgentSphere runs on Groq only. "
+                "Use a Groq model id such as 'groq:openai/gpt-oss-20b'."
+            ),
+        )
 
     # Only allow tools that are actually exposed by a connected MCP server.
     unknown = [t for t in payload.tools if get_mcp().get(t) is None]
@@ -528,7 +565,7 @@ async def update_agent(agent_id: str, payload: AgentUpdate):
                 WHERE id = %s AND enabled = TRUE
                 RETURNING id, system_prompt, model, temperature, tools, enabled, updated_at
                 """,
-                (payload.system_prompt, payload.model, payload.temperature,
+                (payload.system_prompt, model, payload.temperature,
                  json.dumps(payload.tools), agent_id),
             )
             row = await cur.fetchone()
@@ -674,6 +711,14 @@ async def delete_workspace(workspace_id: str):
                     "DELETE FROM workspace_meta WHERE workspace_id = %s",
                     (workspace_id,),
                 )
+                # memory_archivist stores uploaded file text here; the table
+                # only exists once that agent has run.
+                await cur.execute("SELECT to_regclass('agentsphere_memory_notes') AS t")
+                if (await cur.fetchone())["t"] is not None:
+                    await cur.execute(
+                        "DELETE FROM agentsphere_memory_notes WHERE workspace_id = %s",
+                        (workspace_id,),
+                    )
     except Exception as e:
         print(f"Failed to delete workspace {workspace_id}: {traceback.format_exc()}")
         raise HTTPException(
@@ -717,7 +762,9 @@ def _tool_interrupts(snapshot) -> dict:
             out[task.name] = it.value
     return out
 
-_run_locks: dict[str, asyncio.Lock] = {}
+# Weak values: a workspace's lock lives only while a socket handler still
+# references it, so the map doesn't grow with every workspace ever opened.
+_run_locks: "weakref.WeakValueDictionary[str, asyncio.Lock]" = weakref.WeakValueDictionary()
 
 
 def _get_run_lock(workspace_id: str) -> asyncio.Lock:
@@ -940,13 +987,9 @@ async def workspace_socket(websocket: WebSocket, workspace_id: str):
 
                 elif node_name in AGENT_REGISTRY:
                     specialist_artifact = (node_state.get("specialist_output") or [""])[-1]
-                    if node_name not in run_state["collected_names"]:
-                        run_state["collected_names"].append(node_name)
-                        run_state["collected_outputs"].append(specialist_artifact)
-                    else:
-                        # Preserve repeat executions as distinct artifacts.
-                        run_state["collected_names"].append(node_name)
-                        run_state["collected_outputs"].append(specialist_artifact)
+                    # Repeat executions are kept as distinct artifacts.
+                    run_state["collected_names"].append(node_name)
+                    run_state["collected_outputs"].append(specialist_artifact)
 
                     await safe_send({
                         "type": "NODE_UPDATE",
@@ -961,6 +1004,9 @@ async def workspace_socket(websocket: WebSocket, workspace_id: str):
                     wall_latency_ms = int(
                         (time.perf_counter() - run_state["run_start"]) * 1000
                     )
+                    # The update holds only the merger's own delta (0 tokens: it is
+                    # programmatic). The run totals live in the checkpoint.
+                    totals = (await graph.aget_state(run_config)).values
                     await safe_send({
                         "type": "NODE_UPDATE",
                         "node": "merger",
@@ -969,9 +1015,9 @@ async def workspace_socket(websocket: WebSocket, workspace_id: str):
                         "artifact": node_state.get("final_artifact", ""),
                         "specialist_output": run_state["collected_outputs"],
                         "specialist_name": run_state["collected_names"],
-                        "tokens": node_state.get("total_tokens", 0),
+                        "tokens": totals.get("total_tokens", 0),
                         "latency_ms": wall_latency_ms,
-                        "compute_ms": node_state.get("total_latency", 0),
+                        "compute_ms": totals.get("total_latency", 0),
                     })
 
     async def _check_for_interrupt() -> bool:
@@ -1014,6 +1060,12 @@ async def workspace_socket(websocket: WebSocket, workspace_id: str):
                 break
             except Exception as e:
                 print(f"Workspace {workspace_id}: failed to parse incoming message: {e}")
+                continue
+
+            # Valid JSON that is not an object (e.g. a list or a string) used
+            # to raise AttributeError on data.get(...) and kill the socket.
+            if not isinstance(data, dict):
+                print(f"Workspace {workspace_id}: ignored non-object message {str(data)[:120]!r}")
                 continue
 
             # --------------------------------------------------------

@@ -8,10 +8,12 @@ from core.common import (
     AgentExecutionError,
     get_client,
     require_token,
-    DEFAULT_STRONG_MODEL,
+    DEFAULT_FAST_MODEL,
 )
 
-MODEL_ID = "openai/gpt-oss-20b"
+# Planning is a short JSON answer: the fast default is plenty. Follows
+# DEFAULT_FAST_MODEL (and GROQ_MODEL_OVERRIDE) like the specialists do.
+MODEL_ID = DEFAULT_FAST_MODEL
 
 # Must exactly match the node keys registered in core/agents/__init__.py's
 # AGENT_REGISTRY. graph.py raises at import time if they diverge.
