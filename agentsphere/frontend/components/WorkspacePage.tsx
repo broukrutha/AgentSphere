@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import TopNav from "@/components/TopNav";
 import LeftDrawer from "@/components/LeftDrawer";
 import CenterCanvas from "@/components/CenterCanvas";
@@ -10,6 +10,7 @@ import type { AgentRole, Workspace, WorkspaceEntry } from "@/lib/types";
 import { parseFinalArtifact } from "@/lib/inferFilename";
 import NewWorkspaceModal from "@/components/NewWorkspaceModal";
 import { saveWorkspaceName, fetchWorkspaceName } from "@/lib/workspaceApi";
+import { useReveal } from "@/hooks/useMotion";
 
 function makeWorkspaceId(): string {
   // crypto.randomUUID() closes off casual guessing/enumeration of another
@@ -133,6 +134,8 @@ export default function WorkspacePage({ initialWorkspaceId }: WorkspacePageProps
   const [isNameModalOpen, setIsNameModalOpen] = useState(false);
   const [outputSide, setOutputSide] = useState<"left" | "right">("right");
   const outputWrapRef = useRef<HTMLDivElement>(null);
+  const pageRef = useRef<HTMLElement>(null);
+  useReveal(pageRef);
 
   // Read the saved side after mount (not in useState) to avoid a hydration mismatch.
   useEffect(() => {
@@ -178,6 +181,16 @@ export default function WorkspacePage({ initialWorkspaceId }: WorkspacePageProps
     pendingApprovalNodes,
     executionPlan,
   } = useAgentSocket(activeWorkspaceId);
+
+  // Agents from the finished run that can be refined one at a time
+  // (repeat runs show up as "coder__1"; refine targets the agent itself).
+  const refineTargets = useMemo(
+    () =>
+      isFinalReady && !isRunning
+        ? Array.from(new Set(specialistResults.map((r) => r.id.split("__")[0])))
+        : [],
+    [isFinalReady, isRunning, specialistResults]
+  );
 
   useEffect(() => {
     if (!isFinalReady || !finalArtifact.trim()) return;
@@ -247,27 +260,21 @@ export default function WorkspacePage({ initialWorkspaceId }: WorkspacePageProps
       return next;
     });
 
-    setWorkspaces((prev) => {
-      const filtered = prev.filter((ws) => ws.id !== idToDelete);
-
-      if (activeWorkspaceId === idToDelete) {
-        const nextActive =
-          filtered.length > 0 ? filtered[0].id : makeWorkspaceId();
-
-        if (filtered.length === 0) {
-          filtered.push({
-            id: nextActive,
-            name: "Untitled Workspace",
-            createdAt: Date.now(),
-          });
-        }
-
-        setActiveWorkspaceId(nextActive);
-        localStorage.setItem("agentsphere_active_workspace", nextActive);
-      }
-
-      return filtered;
-    });
+    // Compute the next list and active id outside the state updater: updaters
+    // must be pure (React StrictMode runs them twice), so they must not call
+    // other setters or touch localStorage.
+    const remaining = workspaces.filter((ws) => ws.id !== idToDelete);
+    if (activeWorkspaceId === idToDelete) {
+      const fallback: Workspace = remaining[0] ?? {
+        id: makeWorkspaceId(),
+        name: "Untitled Workspace",
+        createdAt: Date.now(),
+      };
+      if (remaining.length === 0) remaining.push(fallback);
+      setActiveWorkspaceId(fallback.id);
+      localStorage.setItem("agentsphere_active_workspace", fallback.id);
+    }
+    setWorkspaces(remaining);
   };
 
   const handleToggleFilter = (role: AgentRole) => {
@@ -335,9 +342,9 @@ export default function WorkspacePage({ initialWorkspaceId }: WorkspacePageProps
   };
 
   return (
-    <main className="app-canvas relative h-screen overflow-hidden p-3 md:p-4 lg:p-5">
+    <main ref={pageRef} className="app-canvas relative h-screen overflow-hidden p-3 md:p-4 lg:p-5">
       {/* Top navigation */}
-      <div className="absolute inset-x-3 top-3 z-30 md:inset-x-4 md:top-4 lg:inset-x-5 lg:top-5">
+      <div data-reveal="down" className="absolute inset-x-3 top-3 z-30 md:inset-x-4 md:top-4 lg:inset-x-5 lg:top-5">
         <TopNav
           workspaceId={activeWorkspaceId}
           connectionStatus={connectionStatus}
@@ -354,7 +361,7 @@ export default function WorkspacePage({ initialWorkspaceId }: WorkspacePageProps
       {/* Main layout */}
       <div className="flex h-full min-h-0 gap-0 pt-[68px] md:pt-[72px] lg:pt-[76px]">
         {/* Left drawer */}
-        <div className="hidden min-h-0 shrink-0 md:block md:w-[210px] lg:w-[220px] xl:w-[235px]">
+        <div data-reveal="left" className="hidden min-h-0 shrink-0 md:block md:w-[210px] lg:w-[220px] xl:w-[235px]">
           <div className="glass-panel h-full w-full">
             <LeftDrawer
               workspaces={workspaces}
@@ -379,7 +386,8 @@ export default function WorkspacePage({ initialWorkspaceId }: WorkspacePageProps
 
         {/* Center canvas */}
         <div
-          className="min-w-0 flex-1 transition-all duration-300"
+          data-reveal="up"
+          className="min-w-0 flex-1"
           style={{ order: outputSide === "left" ? 2 : 1 }}
         >
           <CenterCanvas
@@ -388,15 +396,14 @@ export default function WorkspacePage({ initialWorkspaceId }: WorkspacePageProps
             isRunning={isRunning}
             connected={connectionStatus === "connected"}
             onAction={sendAction}
-            onRun={(prompt) => {
+            refineTargets={refineTargets}
+            onRun={(prompt, rerunTarget) => {
               const files = workspaceEntries[activeWorkspaceId] || [];
 
               // Extract and format uploaded file content
               let fileContext = files
-                // @ts-ignore
                 .filter((f) => f.content)
-                // @ts-ignore
-                .map((f) => `--- ${f.name} ---\n${f.content}`)
+                .map((f) => `--- ${f.path || f.name} ---\n${f.content}`)
                 .join("\n\n");
 
               // FIX: guard against an unbounded fileContext blowing past the
@@ -408,7 +415,12 @@ export default function WorkspacePage({ initialWorkspaceId }: WorkspacePageProps
                   "\n\n[...file context truncated: uploaded files exceeded the size limit for this request...]";
               }
 
-              sendPrompt(prompt, fileContext);
+              sendPrompt(
+                prompt,
+                fileContext,
+                rerunTarget ? "modifier" : "creator",
+                rerunTarget ?? ""
+              );
             }}
           />
         </div>
@@ -416,6 +428,7 @@ export default function WorkspacePage({ initialWorkspaceId }: WorkspacePageProps
         {/* Output Viewer (left or right) */}
         <div
           ref={outputWrapRef}
+          data-reveal="right"
           className="relative hidden min-h-0 shrink-0 transition-[width] duration-300 ease-in-out lg:block bg-transparent"
           style={{
             order: outputSide === "left" ? 1 : 2,

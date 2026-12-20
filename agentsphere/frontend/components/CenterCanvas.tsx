@@ -43,7 +43,8 @@ interface CenterCanvasProps {
   executionPlan: ExecutionPlan;
   isRunning: boolean;
   connected: boolean;
-  onRun: (prompt: string) => void;
+  onRun: (prompt: string, rerunTarget?: string) => void;
+  refineTargets?: string[];
   onAction: (action: "approve" | "deny") => void;
 }
 
@@ -106,6 +107,7 @@ export default function CenterCanvas({
   isRunning,
   connected,
   onRun,
+  refineTargets,
   onAction,
 }: CenterCanvasProps) {
   const nodes: Node<AgentGraphNodeData>[] = useMemo(() => {
@@ -192,11 +194,14 @@ export default function CenterCanvas({
           description: agent.description,
           progress: agent.progress,
           owner: agent.owner,
+          // The node card renders Approve/Deny while awaiting approval; this
+          // callback was never passed before, so those buttons did nothing.
+          onAction,
         },
         draggable: true,
       };
     });
-  }, [agentTimeline, executionPlan]);
+  }, [agentTimeline, executionPlan, onAction]);
 
   const edges: Edge[] = useMemo(() => {
     const timelineById = new Map(agentTimeline.map((agent) => [agent.id, agent]));
@@ -279,7 +284,7 @@ export default function CenterCanvas({
         </ReactFlowProvider>
       </div>
 
-      <RunInputBar onRun={onRun} isRunning={isRunning} disabled={!connected} />
+      <RunInputBar onRun={onRun} isRunning={isRunning} disabled={!connected} refineTargets={refineTargets} />
     </div>
   );
 }
