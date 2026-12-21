@@ -3,6 +3,7 @@ import os
 import pytest
 
 # Never let a developer's real .env leak into tests.
+os.environ["AGENTSPHERE_NO_DOTENV"] = "1"
 for _name in (
     "AGENTSPHERE_API_KEY",
     "MCP_ALLOW_STDIO",

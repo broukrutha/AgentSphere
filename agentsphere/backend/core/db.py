@@ -11,6 +11,8 @@ import os
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
+from core.config import env_int
+
 _pool: AsyncConnectionPool | None = None
 
 
@@ -28,7 +30,7 @@ def build_pool(database_url: str) -> AsyncConnectionPool:
     return AsyncConnectionPool(
         conninfo=database_url,
         min_size=1,
-        max_size=int(os.getenv("DB_POOL_MAX_SIZE", "10")),
+        max_size=env_int("DB_POOL_MAX_SIZE", 10, minimum=2),
         open=False,
         check=AsyncConnectionPool.check_connection,
         kwargs={

@@ -12,7 +12,10 @@ import os
 
 from dotenv import load_dotenv
 
-load_dotenv()
+# Tests set AGENTSPHERE_NO_DOTENV=1 so a developer's backend/.env (API keys,
+# auth settings) can never change test behaviour or reach a test run.
+if os.getenv("AGENTSPHERE_NO_DOTENV", "").strip().lower() not in {"1", "true", "yes"}:
+    load_dotenv()
 
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}

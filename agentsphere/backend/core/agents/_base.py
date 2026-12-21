@@ -7,14 +7,14 @@ state, so many specialists can safely run in parallel.
 """
 
 import json
-import os
 
 from core.common import AgentResult, run_with_tools
+from core.config import env_int
 from core.registry import current_agent_config
 from core.state import WorkspaceState
 
 # Hard cap on how much earlier-step output is fed to a later agent.
-MAX_PREVIOUS_CHARS = int(os.getenv("MAX_PREVIOUS_OUTPUT_CHARS", "24000"))
+MAX_PREVIOUS_CHARS = env_int("MAX_PREVIOUS_OUTPUT_CHARS", 24000, minimum=0)
 _SKIPPED_PREFIX = "[Skipped"
 
 
@@ -74,7 +74,7 @@ async def run_specialist(
         except json.JSONDecodeError:
             tools = []
 
-    limit = int(os.getenv(f"MAX_TOKENS_{agent_key.upper()}", max_tokens))
+    limit = env_int(f"MAX_TOKENS_{agent_key.upper()}", max_tokens, minimum=1)
 
     return await run_with_tools(
         system_prompt=config["system_prompt"],

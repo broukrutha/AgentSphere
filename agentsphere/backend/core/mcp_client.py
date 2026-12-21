@@ -18,6 +18,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from core import config
+from core.config import env_float, env_int
 from core.logs import get_logger
 from core.security import mcp_config_problems
 
@@ -37,9 +38,9 @@ except ImportError:  # MCP SDK 1.x
 log = get_logger("mcp")
 
 SEP = "__"  # qualified tool name: <server>__<tool>
-CONNECT_TIMEOUT = float(os.getenv("MCP_CONNECT_TIMEOUT", "30"))
-TOOL_TIMEOUT = float(os.getenv("MCP_TOOL_TIMEOUT", "60"))
-MAX_TOOL_OUTPUT = int(os.getenv("MCP_MAX_TOOL_OUTPUT", "8000"))
+CONNECT_TIMEOUT = env_float("MCP_CONNECT_TIMEOUT", 30.0)
+TOOL_TIMEOUT = env_float("MCP_TOOL_TIMEOUT", 60.0)
+MAX_TOOL_OUTPUT = env_int("MCP_MAX_TOOL_OUTPUT", 8000, minimum=100)
 MAX_STATUS_CHARS = 300
 
 
