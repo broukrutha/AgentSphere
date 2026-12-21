@@ -1,0 +1,42 @@
+[project]
+name = "agentsphere-backend"
+version = "0.7.0"
+description = "AgentSphere multi-agent workspace backend (FastAPI + LangGraph)"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+extend-exclude = [".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC"]
+ignore = [
+    "E501",   # long strings in prompts are intentional
+    "B008",   # FastAPI Depends()/Path() in defaults is idiomatic
+    "S101",   # assert is fine in tests
+    "UP007",  # Optional[...] kept in older modules for readability
+    "UP045",
+    "UP035",
+    "UP006",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "B"]
+# Constant-only SQL fragments; all user input is bound as parameters.
+"api/logs.py" = ["S608"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["api", "core", "main"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = [
+    "postgres: needs a real PostgreSQL (set TEST_DATABASE_URL)",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]
