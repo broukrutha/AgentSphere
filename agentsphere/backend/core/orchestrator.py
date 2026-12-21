@@ -1,17 +1,22 @@
-import asyncio
 import json
+import os
+import re
 import time
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
+
+from pydantic import BaseModel, Field, ValidationError
 
 from core.common import (
-    AgentResult,
+    DEFAULT_FAST_MODEL,
     AgentExecutionError,
-    get_client,
-    require_token,
-    DEFAULT_STRONG_MODEL,
+    AgentResult,
+    complete,
+    llm_ready,
 )
 
-MODEL_ID = "openai/gpt-oss-20b"
+# Planning is a short, structured call: the fast model is enough. Override
+# with ORCHESTRATOR_MODEL (any Groq model id, optionally "groq:"-prefixed).
+MODEL_ID = os.getenv("ORCHESTRATOR_MODEL") or DEFAULT_FAST_MODEL
 
 # Must exactly match the node keys registered in core/agents/__init__.py's
 # AGENT_REGISTRY. graph.py raises at import time if they diverge.
@@ -58,13 +63,11 @@ SYSTEM_PROMPT = (
     "You are the Orchestrator (Supervisor) in AgentSphere, a multi-agent system.\n"
     "Read the user's objective and any shared file context, then plan the execution queue "
     "of specialist agents required to fully accomplish it.\n\n"
-    "AVAILABLE SPECIALISTS:\n"
-    + _capabilities_block()
-    + "\n\n"
+    "AVAILABLE SPECIALISTS:\n" + _capabilities_block() + "\n\n"
     "EXECUTION RULES:\n"
     "1. Parallel Execution (PREFERRED): agents that do not need each other's output MUST be "
     "grouped together in one sub-list so they run simultaneously, e.g. "
-    "[\"web_researcher\", \"designer_architect\", \"coder\"]. Only separate agents into "
+    '["web_researcher", "designer_architect", "coder"]. Only separate agents into '
     "sequential steps when one genuinely needs the other's output.\n"
     "2. Sequential Execution: if an agent depends on a previous agent's output, put it in a "
     "later step. Typical pipeline: parallel producers -> qa_reviewer -> file_manager. If the "
@@ -88,11 +91,11 @@ SYSTEM_PROMPT = (
     "tool. Specialists not listed have no tools and can only reason over text.\n\n"
     f"Valid agent keys are EXACTLY: {', '.join(VALID_AGENTS)}.\n\n"
     "Examples of valid 'execution_queue' formats:\n"
-    "- Single step: [\"coder\"]\n"
-    "- Strict sequential: [\"strategist\", \"coder\", \"qa_reviewer\"]\n"
-    "- Parallel batch followed by sequential: [[\"web_researcher\", \"data_analyst\"], \"strategist\"]\n"
-    "- Parallel producers then review: [[\"designer_architect\", \"coder\"], \"qa_reviewer\", \"file_manager\"]\n\n"
-    "INVALID (do not do this): [\"communications\", \"communications\", \"communications\"]\n\n"
+    '- Single step: ["coder"]\n'
+    '- Strict sequential: ["strategist", "coder", "qa_reviewer"]\n'
+    '- Parallel batch followed by sequential: [["web_researcher", "data_analyst"], "strategist"]\n'
+    '- Parallel producers then review: [["designer_architect", "coder"], "qa_reviewer", "file_manager"]\n\n'
+    'INVALID (do not do this): ["communications", "communications", "communications"]\n\n'
     "Respond with ONLY a single JSON object — no markdown code fences, no prose before or after it. "
     "The object must have exactly this shape:\n"
     '{"execution_queue": [ ... ], "agent_tasks": {"agent_key": "isolated task instructions"}, '
@@ -100,9 +103,7 @@ SYSTEM_PROMPT = (
 )
 
 
-def build_modifier_queue(
-    rerun_target: str, user_prompt: str = ""
-) -> Tuple[List[str], Dict[str, str], str]:
+def build_modifier_queue(rerun_target: str, user_prompt: str = "") -> Tuple[List[str], Dict[str, str], str]:
     """Modifier mode: single-agent queue straight from the user's chosen
     rerun_target, with NO planning LLM call. The user's actual change request
     is embedded in the task so the specialist knows what to do."""
@@ -126,13 +127,25 @@ def build_modifier_queue(
     return [target], {target: task}, reasoning
 
 
+class RoutingPlan(BaseModel):
+    """Shape the planner must return. Individual queue entries are checked
+    (and invalid ones dropped with an explanation) by ``_validate_queue``."""
+
+    execution_queue: List[Any] = Field(default_factory=list)
+    agent_tasks: Dict[str, str] = Field(default_factory=dict)
+    reasoning: str = ""
+
+
+_FENCE_RE = re.compile(r"^\s*```[A-Za-z0-9_-]*\s*\n(?P<body>.*?)\n?\s*```\s*$", re.DOTALL)
+
+
 def _parse_routing_json(raw: str) -> dict:
     """Best-effort extraction of the JSON object from the model's response."""
-    text = raw.strip()
+    text = (raw or "").strip()
 
-    if text.startswith("```"):
-        text = text.strip("`")
-        text = text.replace("json\n", "", 1).replace("json", "", 1).strip()
+    fenced = _FENCE_RE.match(text)
+    if fenced:
+        text = fenced.group("body").strip()
 
     try:
         parsed = json.loads(text)
@@ -148,9 +161,27 @@ def _parse_routing_json(raw: str) -> dict:
     return {}
 
 
-def _dedupe_consecutive_steps(
-    queue: List[Union[str, List[str]]]
-) -> Tuple[List[Union[str, List[str]]], List]:
+def parse_routing_plan(raw: str) -> RoutingPlan:
+    """Parse the planner output into a RoutingPlan. Wrong types degrade to
+    empty values, never to an exception: the queue validator then explains
+    what was dropped and falls back to a safe default agent."""
+    data = _parse_routing_json(raw)
+    queue = data.get("execution_queue")
+    tasks = data.get("agent_tasks")
+    reasoning = data.get("reasoning")
+    try:
+        return RoutingPlan(
+            execution_queue=queue if isinstance(queue, list) else [],
+            agent_tasks={k: v for k, v in tasks.items() if isinstance(k, str) and isinstance(v, str)}
+            if isinstance(tasks, dict)
+            else {},
+            reasoning=reasoning if isinstance(reasoning, str) else "",
+        )
+    except ValidationError:  # pragma: no cover - fields are pre-sanitised above
+        return RoutingPlan()
+
+
+def _dedupe_consecutive_steps(queue: List[Union[str, List[str]]]) -> Tuple[List[Union[str, List[str]]], List]:
     """Collapses consecutive identical top-level steps."""
     deduped: List[Union[str, List[str]]] = []
     dropped: List[Union[str, List[str]]] = []
@@ -164,9 +195,7 @@ def _dedupe_consecutive_steps(
     return deduped, dropped
 
 
-def _enforce_dependencies(
-    queue: List[Union[str, List[str]]]
-) -> Tuple[List[Union[str, List[str]]], bool]:
+def _enforce_dependencies(queue: List[Union[str, List[str]]]) -> Tuple[List[Union[str, List[str]]], bool]:
     """Inside a parallel batch, pull memory_archivist out in front and
     qa_reviewer / file_manager out behind, so a reviewer never runs
     simultaneously with the work it is supposed to review."""
@@ -223,8 +252,7 @@ def _validate_queue(
 
     if not valid_queue:
         return [fallback], (
-            f"No valid agents in execution_queue ({raw_queue!r}); "
-            f"defaulted to ['{fallback}']. {reasoning}"
+            f"No valid agents in execution_queue ({raw_queue!r}); defaulted to ['{fallback}']. {reasoning}"
         ).strip()
 
     valid_queue, reordered = _enforce_dependencies(valid_queue)
@@ -282,18 +310,22 @@ def _format_agent_tools(agent_tools: Optional[Dict[str, List[str]]]) -> str:
     return (
         "\n\nLive tool access (route tasks that need these real-world "
         "capabilities - searching, reading/writing files, repos, email - to the "
-        "specialist that has the matching tool; specialists not listed have no tools):\n"
-        + "\n".join(lines)
+        "specialist that has the matching tool; specialists not listed have no tools):\n" + "\n".join(lines)
     )
 
 
-def _call_orchestrator_sync(
+def _is_response_format_rejected(exc: Exception) -> bool:
+    text = str(exc).lower()
+    return "response_format" in text or "json_object" in text or "json mode" in text
+
+
+async def run_orchestrator(
     user_prompt: str,
     file_context: str,
     agent_tools: Optional[Dict[str, List[str]]] = None,
     allowed_agents: Optional[List[str]] = None,
 ) -> Tuple[AgentResult, List[Union[str, List[str]]], Dict[str, str], str]:
-    require_token()
+    llm_ready()
     start = time.perf_counter()
 
     context = file_context or ""
@@ -305,51 +337,44 @@ def _call_orchestrator_sync(
         user_content += f"\n\nShared file context:\n{context}"
     user_content += _format_agent_tools(agent_tools)
 
+    request = dict(
+        model=MODEL_ID,
+        messages=[
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": user_content},
+        ],
+        max_tokens=4000,
+        temperature=0.0,  # deterministic routing
+        # JSON mode: the provider guarantees syntactically valid JSON; the
+        # schema is still validated below.
+        response_format={"type": "json_object"},
+    )
     try:
-        completion = get_client().chat.completions.create(
-            model=MODEL_ID,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": user_content},
-            ],
-            max_tokens=4000,
-            temperature=0.0,  # deterministic routing
-        )
-    except Exception as exc:
-        raise AgentExecutionError(str(exc)) from exc
+        response = await complete(request)
+    except AgentExecutionError as exc:
+        if not _is_response_format_rejected(exc):
+            raise
+        request.pop("response_format")
+        response = await complete(request)
 
     latency_ms = int((time.perf_counter() - start) * 1000)
-    choice = completion.choices[0]
-    raw = choice.message.content or ""
+    raw = response["content"]
+    truncated = response["finish_reason"] == "length"
 
-    truncated = getattr(choice, "finish_reason", None) == "length"
+    plan = parse_routing_plan(raw)
+    execution_queue, reasoning = _validate_queue(plan.execution_queue, plan.reasoning, allowed_agents)
+    agent_tasks = _validate_agent_tasks(plan.agent_tasks, execution_queue, user_prompt)
 
-    parsed = _parse_routing_json(raw)
-    raw_queue = parsed.get("execution_queue", [])
-    raw_tasks = parsed.get("agent_tasks", {})
-    reasoning = parsed.get("reasoning", "")
-    if not isinstance(reasoning, str):
-        reasoning = ""
-
-    execution_queue, reasoning = _validate_queue(raw_queue, reasoning, allowed_agents)
-    agent_tasks = _validate_agent_tasks(raw_tasks, execution_queue, user_prompt)
-
-    usage = getattr(completion, "usage", None)
-    if usage is not None and getattr(usage, "total_tokens", None):
-        tokens = usage.total_tokens
-    else:
+    tokens = response["total_tokens"]
+    estimated = not tokens
+    if estimated:
         tokens = len(raw.split()) + len(user_content.split())
 
-    result = AgentResult(artifact=raw, tokens=tokens, latency_ms=latency_ms, truncated=truncated)
-    return result, execution_queue, agent_tasks, reasoning
-
-
-async def run_orchestrator(
-    user_prompt: str,
-    file_context: str,
-    agent_tools: Optional[Dict[str, List[str]]] = None,
-    allowed_agents: Optional[List[str]] = None,
-) -> Tuple[AgentResult, List[Union[str, List[str]]], Dict[str, str], str]:
-    return await asyncio.to_thread(
-        _call_orchestrator_sync, user_prompt, file_context, agent_tools, allowed_agents
+    result = AgentResult(
+        artifact=raw,
+        tokens=tokens,
+        latency_ms=latency_ms,
+        truncated=truncated,
+        tokens_estimated=estimated,
     )
+    return result, execution_queue, agent_tasks, reasoning

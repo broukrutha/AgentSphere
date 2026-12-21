@@ -1,13 +1,19 @@
 """Durable, checkpoint-independent agent execution telemetry."""
+
 import json
 from typing import Any, Optional
 
-_pool = None
+from core.db import get_pool
+from core.logs import get_logger
+
+log = get_logger("telemetry")
+MAX_ERROR_CHARS = 2000
 
 
-def configure(pool) -> None:
-    global _pool
-    _pool = pool
+def agent_type_for(agent_name: str) -> str:
+    if agent_name in ("orchestrator", "merger"):
+        return agent_name
+    return "specialist"
 
 
 async def record_agent_result(
@@ -23,10 +29,11 @@ async def record_agent_result(
     metadata: Optional[dict[str, Any]] = None,
 ) -> None:
     """Write one event without allowing telemetry failure to fail a graph run."""
-    if _pool is None:
+    pool = get_pool()
+    if pool is None:
         return
     try:
-        async with _pool.connection() as conn:
+        async with pool.connection() as conn:
             await conn.execute(
                 """
                 INSERT INTO agent_telemetry
@@ -36,17 +43,16 @@ async def record_agent_result(
                 """,
                 (
                     agent_name,
-                    "orchestrator" if agent_name == "orchestrator" else
-                    "merger" if agent_name == "merger" else "specialist",
+                    agent_type_for(agent_name),
                     workspace_id,
                     thread_id,
                     success,
                     max(0, int(latency_ms or 0)),
                     max(0, int(tokens or 0)),
-                    error,
+                    str(error)[:MAX_ERROR_CHARS] if error else None,
                     model,
-                    json.dumps(metadata or {}),
+                    json.dumps(metadata or {}, default=str),
                 ),
             )
     except Exception as exc:
-        print(f"Warning: failed to persist telemetry for {agent_name}: {exc}")
+        log.warning("Failed to persist telemetry for %s (%s)", agent_name, type(exc).__name__)

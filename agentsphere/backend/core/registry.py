@@ -7,17 +7,17 @@ from typing import Any
 from psycopg_pool import AsyncConnectionPool
 
 from core.common import DEFAULT_FAST_MODEL, DEFAULT_STRONG_MODEL
+from core.db import get_pool
+from core.logs import get_logger
 from core.mcp_client import get_mcp
 
+log = get_logger("registry")
 
-_pool: AsyncConnectionPool | None = None
-_agent_config: ContextVar[dict[str, Any] | None] = ContextVar(
-    "agent_config", default=None
-)
+_agent_config: ContextVar[dict[str, Any] | None] = ContextVar("agent_config", default=None)
 _background_tasks: set[asyncio.Task] = set()
 
 # Agents that get DEFAULT_STRONG_MODEL; the rest get DEFAULT_FAST_MODEL.
-_STRONG_AGENTS = ["coder", "strategist", "designer_architect"]
+STRONG_AGENTS = ["coder", "strategist", "designer_architect"]
 
 
 async def _migrate_to_groq(pool: AsyncConnectionPool) -> None:
@@ -26,24 +26,20 @@ async def _migrate_to_groq(pool: AsyncConnectionPool) -> None:
     Rows already on Groq are left alone, so your own Groq choices survive."""
     try:
         async with pool.connection() as conn:
-            async with conn.cursor() as cur:
-                await cur.execute(
-                    """
-                    UPDATE agent_registry
-                    SET model = CASE WHEN id = ANY(%s) THEN %s ELSE %s END,
-                        updated_at = NOW()
-                    WHERE model IS NULL OR model NOT LIKE 'groq:%%'
-                    """,
-                    (_STRONG_AGENTS, DEFAULT_STRONG_MODEL, DEFAULT_FAST_MODEL),
-                )
+            await conn.execute(
+                """
+                UPDATE agent_registry
+                SET model = CASE WHEN id = ANY(%s) THEN %s ELSE %s END,
+                    updated_at = NOW()
+                WHERE model IS NULL OR model NOT LIKE 'groq:%%'
+                """,
+                (STRONG_AGENTS, DEFAULT_STRONG_MODEL, DEFAULT_FAST_MODEL),
+            )
     except Exception as exc:  # never block startup over a cosmetic migration
-        print(f"Warning: Groq model migration skipped ({exc})")
+        log.warning("Groq model migration skipped (%s)", type(exc).__name__)
 
 
 def configure_registry(pool: AsyncConnectionPool) -> None:
-    global _pool
-    _pool = pool
-
     if os.getenv("MIGRATE_LEGACY_MODELS", "true").lower() != "false":
         try:
             task = asyncio.get_running_loop().create_task(_migrate_to_groq(pool))
@@ -65,38 +61,50 @@ def current_agent_config(defaults: dict[str, Any]) -> dict[str, Any]:
     return {**defaults, **(_agent_config.get() or {})}
 
 
+def parse_tools(value: Any) -> list[str]:
+    """`tools` is JSONB, but rows written by older code may hold a JSON string."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            return []
+    if not isinstance(value, list):
+        return []
+    return [str(t) for t in value]
+
+
 async def load_agent_config(agent_id: str) -> dict[str, Any] | None:
-    if _pool is None:
+    pool = get_pool()
+    if pool is None:
         return None
 
-    async with _pool.connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute(
-                """
-                SELECT id, system_prompt, model, temperature, tools
-                FROM agent_registry
-                WHERE id = %s AND enabled = TRUE
-                """,
-                (agent_id,),
-            )
-            row = await cur.fetchone()
-            return dict(row) if row else None
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            """
+            SELECT id, system_prompt, model, temperature, tools
+            FROM agent_registry
+            WHERE id = %s AND enabled = TRUE
+            """,
+            (agent_id,),
+        )
+        row = await cur.fetchone()
+        return dict(row) if row else None
 
 
 async def load_enabled_agent_ids() -> list[str] | None:
     """Ids of enabled agents, or None when the registry can't be read
     (the orchestrator then falls back to every known agent)."""
-    if _pool is None:
+    pool = get_pool()
+    if pool is None:
         return None
     try:
-        async with _pool.connection() as conn:
-            async with conn.cursor() as cur:
-                await cur.execute("SELECT id FROM agent_registry WHERE enabled = TRUE")
-                rows = await cur.fetchall()
+        async with pool.connection() as conn:
+            cur = await conn.execute("SELECT id FROM agent_registry WHERE enabled = TRUE")
+            rows = await cur.fetchall()
         ids = [r["id"] for r in rows]
         return ids or None
     except Exception as exc:
-        print(f"Warning: could not load enabled agents ({exc})")
+        log.warning("Could not load enabled agents (%s)", type(exc).__name__)
         return None
 
 
@@ -104,29 +112,21 @@ async def load_all_agent_tools() -> dict[str, list[str]]:
     """agent id -> assigned MCP tool names that are currently connected.
     Used by the orchestrator so it only routes tool-needing work to agents
     that really have live tools."""
-    if _pool is None:
+    pool = get_pool()
+    if pool is None:
         return {}
     try:
-        async with _pool.connection() as conn:
-            async with conn.cursor() as cur:
-                await cur.execute(
-                    "SELECT id, tools FROM agent_registry WHERE enabled = TRUE"
-                )
-                rows = await cur.fetchall()
+        async with pool.connection() as conn:
+            cur = await conn.execute("SELECT id, tools FROM agent_registry WHERE enabled = TRUE")
+            rows = await cur.fetchall()
     except Exception as exc:
-        print(f"Warning: could not load agent tools ({exc})")
+        log.warning("Could not load agent tools (%s)", type(exc).__name__)
         return {}
 
     mcp = get_mcp()
     out: dict[str, list[str]] = {}
     for row in rows:
-        tools = row.get("tools") or []
-        if isinstance(tools, str):
-            try:
-                tools = json.loads(tools)
-            except json.JSONDecodeError:
-                tools = []
-        connected = [str(t) for t in tools if mcp.get(str(t)) is not None]
+        connected = [t for t in parse_tools(row.get("tools")) if mcp.get(t) is not None]
         if connected:
             out[row["id"]] = connected
     return out

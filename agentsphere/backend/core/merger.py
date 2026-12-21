@@ -8,12 +8,14 @@ exact format the frontend regex expects:
     <complete file content>
 ```
 """
+
 import re
 import time
 from dataclasses import dataclass
 from typing import Optional
 
 from core.common import AgentResult
+from core.security import safe_relative_path
 from core.state import WorkspaceState
 
 # Agents whose output is real files. Everything else is saved as <agent>.md.
@@ -22,32 +24,63 @@ CODE_AGENTS = {"coder", "designer_architect"}
 CONTEXT_ONLY_AGENTS = {"memory_archivist"}
 
 _FENCE_RE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})([^`\n]*)$")
-_HEADING_RE = re.compile(
-    r"^[ \t]{0,3}#{1,6}[ \t]+`?([^\s`#]+\.[A-Za-z][A-Za-z0-9]*)`?[ \t]*:?[ \t]*$"
-)
+_HEADING_RE = re.compile(r"^[ \t]{0,3}#{1,6}[ \t]+`?([^\s`#]+\.[A-Za-z][A-Za-z0-9]*)`?[ \t]*:?[ \t]*$")
 
 _EXT_LANG = {
-    "py": "python", "js": "javascript", "mjs": "javascript", "jsx": "jsx",
-    "ts": "typescript", "tsx": "tsx", "html": "html", "htm": "html",
-    "css": "css", "scss": "scss", "json": "json", "sql": "sql",
-    "sh": "bash", "bash": "bash", "md": "markdown", "markdown": "markdown",
-    "yml": "yaml", "yaml": "yaml", "toml": "toml", "txt": "text",
-    "java": "java", "go": "go", "rs": "rust", "rb": "ruby", "php": "php",
-    "c": "c", "cpp": "cpp", "h": "c", "cs": "csharp", "xml": "xml",
-    "env": "bash", "dockerfile": "dockerfile",
+    "py": "python",
+    "js": "javascript",
+    "mjs": "javascript",
+    "jsx": "jsx",
+    "ts": "typescript",
+    "tsx": "tsx",
+    "html": "html",
+    "htm": "html",
+    "css": "css",
+    "scss": "scss",
+    "json": "json",
+    "sql": "sql",
+    "sh": "bash",
+    "bash": "bash",
+    "md": "markdown",
+    "markdown": "markdown",
+    "yml": "yaml",
+    "yaml": "yaml",
+    "toml": "toml",
+    "txt": "text",
+    "java": "java",
+    "go": "go",
+    "rs": "rust",
+    "rb": "ruby",
+    "php": "php",
+    "c": "c",
+    "cpp": "cpp",
+    "h": "c",
+    "cs": "csharp",
+    "xml": "xml",
+    "env": "bash",
+    "dockerfile": "dockerfile",
 }
 
 # Filename guesses for unlabeled fenced blocks (keyed by fence language).
 _GUESS_NAMES = {
-    "python": "main.py", "py": "main.py",
-    "javascript": "script.js", "js": "script.js",
-    "typescript": "index.ts", "ts": "index.ts",
-    "jsx": "App.jsx", "tsx": "App.tsx",
-    "html": "index.html", "css": "styles.css",
-    "json": "data.json", "sql": "schema.sql",
-    "bash": "script.sh", "sh": "script.sh",
-    "markdown": "notes.md", "md": "notes.md",
-    "yaml": "config.yaml", "yml": "config.yaml",
+    "python": "main.py",
+    "py": "main.py",
+    "javascript": "script.js",
+    "js": "script.js",
+    "typescript": "index.ts",
+    "ts": "index.ts",
+    "jsx": "App.jsx",
+    "tsx": "App.tsx",
+    "html": "index.html",
+    "css": "styles.css",
+    "json": "data.json",
+    "sql": "schema.sql",
+    "bash": "script.sh",
+    "sh": "script.sh",
+    "markdown": "notes.md",
+    "md": "notes.md",
+    "yaml": "config.yaml",
+    "yml": "config.yaml",
 }
 
 
@@ -95,9 +128,9 @@ def _parse_blocks(text: str) -> list:
             m = _FENCE_RE.match(cur)
             if m and m.group(1)[0] == ch and len(m.group(1)) >= size:
                 if m.group(2).strip():
-                    depth += 1          # nested opener
+                    depth += 1  # nested opener
                 elif depth > 0:
-                    depth -= 1          # nested closer
+                    depth -= 1  # nested closer
                 else:
                     closed = True
                     i += 1
@@ -112,12 +145,15 @@ def _parse_blocks(text: str) -> list:
 
 
 def _clean_name(name: Optional[str]) -> Optional[str]:
+    """Model-chosen filenames are untrusted: the same validator as the ZIP
+    export rejects traversal, absolute paths and device names, so the
+    artifact can never name a file the export would refuse (or worse)."""
     if not name:
         return None
-    parts = [p for p in name.replace("\\", "/").strip().split("/") if p not in ("", ".")]
-    if not parts or any(p == ".." for p in parts):
+    try:
+        return safe_relative_path(name)
+    except ValueError:
         return None
-    return "/".join(parts)
 
 
 def _lang_for(name: str, block_lang: str) -> str:
@@ -182,8 +218,8 @@ async def run_merger(state: WorkspaceState) -> AgentResult:
     names = state.get("specialist_name", []) or []
     outputs = state.get("specialist_output", []) or []
 
-    files: list = []   # [name, lang, content]
-    index: dict = {}   # lower-case name -> position in files
+    files: list = []  # [name, lang, content]
+    index: dict = {}  # lower-case name -> position in files
 
     def _add(name: str, lang: str, content: str) -> None:
         index[name.lower()] = len(files)
@@ -199,7 +235,7 @@ async def run_merger(state: WorkspaceState) -> AgentResult:
     produced: set = set()
     truncated = False
 
-    for agent, output in zip(names, outputs):
+    for agent, output in zip(names, outputs, strict=False):
         if agent in CONTEXT_ONLY_AGENTS:
             continue
         items, cut = _deliverables(agent, output or "")
@@ -226,6 +262,6 @@ async def run_merger(state: WorkspaceState) -> AgentResult:
     if not files:
         files.append(["output.md", "markdown", "No deliverables were produced by the specialists."])
 
-    artifact = "\n\n".join(_render(n, l, c) for n, l, c in files)
+    artifact = "\n\n".join(_render(name, lang, content) for name, lang, content in files)
     latency_ms = int((time.perf_counter() - start) * 1000)
     return AgentResult(artifact=artifact, tokens=0, latency_ms=latency_ms, truncated=truncated)

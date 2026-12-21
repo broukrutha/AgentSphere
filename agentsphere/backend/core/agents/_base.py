@@ -5,6 +5,7 @@ tools assigned to it in the registry. With no tools assigned it behaves like
 a plain single completion. It is fully async and keeps no shared mutable
 state, so many specialists can safely run in parallel.
 """
+
 import json
 import os
 
@@ -82,4 +83,5 @@ async def run_specialist(
         temperature=float(config["temperature"]),
         max_tokens=limit,
         tool_names=[str(t) for t in tools],
+        agent_name=agent_key,
     )

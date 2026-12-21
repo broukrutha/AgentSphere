@@ -1,8 +1,8 @@
 from core.agents._base import run_specialist
-from core.common import AgentResult, DEFAULT_FAST_MODEL
+from core.common import DEFAULT_FAST_MODEL, AgentResult
 from core.state import WorkspaceState
 
-MODEL_ID = "openai/gpt-oss-20b"
+MODEL_ID = DEFAULT_FAST_MODEL
 SYSTEM_PROMPT = (
     "You are the QA / Reviewer specialist in AgentSphere. "
     "Read the user's objective and any shared file context (which may include code "
