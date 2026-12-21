@@ -138,7 +138,9 @@ export default function PreviewPane({ files }: { files: PreviewFile[] }) {
 
         {kind === "svg" && (
           <div className="flex h-full items-center justify-center overflow-auto rounded-lg border border-border bg-white p-4">
-            {/* <img> never executes scripts inside the SVG */}
+            {/* <img> never executes scripts inside the SVG; next/image cannot
+                optimise a generated data: URL, so a plain <img> is intended. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               alt={current.path}
               src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(current.content)}`}
