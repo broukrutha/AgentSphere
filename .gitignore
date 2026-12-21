@@ -1,7 +1,7 @@
 # Dependencies
 node_modules/
 
-# Environment / secrets
+# Environment / secrets (only the checked-in examples are tracked)
 .env
 .env.*
 !.env.example
@@ -11,12 +11,19 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
 
 # Next.js / build output
 .next/
 out/
 *.tsbuildinfo
 next-env.d.ts
+coverage/
 
 # Runtime data
 agentsphere/backend/uploads/
