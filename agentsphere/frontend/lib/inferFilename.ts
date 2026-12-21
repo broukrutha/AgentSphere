@@ -50,6 +50,21 @@ export interface ArtifactFile {
   language: string;
 }
 
+// Same rules as the backend's safe_relative_path(): the export endpoint
+// refuses anything else, so such files are never offered for export.
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+export function isSafeRelativePath(path: string): boolean {
+  if (!path || path.startsWith("/") || path.includes(":") || CONTROL_CHARS.test(path)) return false;
+  const parts = path.split("/").filter((part) => part !== "" && part !== ".");
+  if (parts.length === 0 || parts.length > 16 || parts.join("/").length > 240) return false;
+  return parts.every(
+    (part) => part !== ".." && !WINDOWS_RESERVED.test(part.split(".")[0]) && part === part.replace(/[ .]+$/, "")
+  );
+}
+
 /** Parse the strict ### filename + fenced block format emitted by the merger. */
 export function parseFinalArtifact(artifact: string): ArtifactFile[] {
   const files: ArtifactFile[] = [];
@@ -57,7 +72,7 @@ export function parseFinalArtifact(artifact: string): ArtifactFile[] {
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(artifact)) !== null) {
     const path = match[1].trim().replace(/\\/g, "/");
-    if (!path || path.startsWith("/") || path.split("/").some((part) => part === "..")) continue;
+    if (!isSafeRelativePath(path)) continue;
     files.push({ path, content: match[3], language: match[2].trim() || "text" });
   }
   return files;

@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ChevronDown, Play, Loader2, Waypoints } from "lucide-react";
+import { ChevronDown, Play, Loader2, Square, Waypoints } from "lucide-react";
 
 interface RunInputBarProps {
   onRun: (prompt: string) => void;
+  /** Shown as a Stop button while a run is in progress. */
+  onStop?: () => void;
   isRunning: boolean;
   disabled: boolean;
 }
@@ -13,7 +15,7 @@ interface RunInputBarProps {
 // the JS-computed scrollHeight cap and the CSS cap agree exactly.
 const MAX_HEIGHT_PX = 192; // 48 * 4px
 
-export default function RunInputBar({ onRun, isRunning, disabled }: RunInputBarProps) {
+export default function RunInputBar({ onRun, onStop, isRunning, disabled }: RunInputBarProps) {
   const [value, setValue] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -74,6 +76,18 @@ export default function RunInputBar({ onRun, isRunning, disabled }: RunInputBarP
         Auto-Route
         <ChevronDown size={12} className="text-gray-500" />
       </button>
+      {isRunning && onStop && (
+        <button
+          type="button"
+          onClick={onStop}
+          disabled={disabled}
+          title="Stop the running workflow"
+          className="flex h-[42px] shrink-0 items-center gap-1.5 rounded-lg border border-status-error/40 bg-status-error/10 px-3 text-[13px] font-medium text-status-error transition-colors hover:bg-status-error/20 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <Square size={13} />
+          Stop
+        </button>
+      )}
       <button
         onClick={submit}
         disabled={isRunning || disabled || !value.trim()}

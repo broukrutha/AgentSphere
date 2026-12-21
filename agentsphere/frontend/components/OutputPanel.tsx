@@ -18,7 +18,8 @@ import {
   PanelLeftClose,
   PanelRightClose,
 } from "lucide-react";
-import type { LogEntry, SpecialistResult, WorkspaceEntry } from "@/lib/types";
+import type { LogEntry, PendingApproval, SpecialistResult, WorkspaceEntry } from "@/lib/types";
+import { apiFetch, errorText } from "@/lib/api";
 import { inferFilename, stripCodeFence, parseFinalArtifact } from "@/lib/inferFilename";
 import EventTerminal from "./EventTerminal";
 
@@ -34,7 +35,9 @@ interface OutputPanelProps {
   onToggle: () => void;
   logs?: LogEntry[];
   pendingApprovalNodes?: string[];
-  onAction?: (action: "approve" | "deny") => void;
+  /** Full approval requests (what will run), when the backend sent them. */
+  pendingApprovals?: PendingApproval[];
+  onAction?: (action: "approve" | "deny", node?: string) => void;
   workspaceId: string;
   openDeploymentRequest?: number;
   previousDrafts?: string[];
@@ -55,6 +58,7 @@ export default function OutputPanel({
   onToggle,
   logs = [],
   pendingApprovalNodes = [],
+  pendingApprovals = [],
   onAction,
   workspaceId,
   openDeploymentRequest = 0,
@@ -89,18 +93,12 @@ export default function OutputPanel({
     setDeploying(true);
     setDeployMessage("");
     try {
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}/deploy/export`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ workspace_id: workspaceId, destination, files }),
-        }
-      );
-      if (!response.ok) {
-        const detail = await response.text();
-        throw new Error(detail || `Export failed (HTTP ${response.status})`);
-      }
+      const response = await apiFetch("/deploy/export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workspace_id: workspaceId, destination, files }),
+      });
+      if (!response.ok) throw new Error(await errorText(response));
       const contentType = response.headers.get("content-type") || "";
       if (contentType.includes("application/json")) {
         const result = await response.json();
@@ -111,8 +109,11 @@ export default function OutputPanel({
         const link = document.createElement("a");
         link.href = url;
         link.download = `agentsphere-${destination}.zip`;
+        document.body.appendChild(link);
         link.click();
-        URL.revokeObjectURL(url);
+        link.remove();
+        // Revoking synchronously can cancel the download in some browsers.
+        setTimeout(() => URL.revokeObjectURL(url), 30_000);
         setDeployMessage("Package downloaded.");
       }
     } catch (error) {
@@ -182,7 +183,19 @@ export default function OutputPanel({
   }
 
   const hasArtifact = activeContent.trim().length > 0;
-  const showHitl = pendingApprovalNodes.length > 0;
+  // Prefer the full requests (they say exactly what will run); fall back to
+  // bare node names from older state payloads.
+  const approvalItems = useMemo(() => {
+    if (pendingApprovals.length > 0) {
+      return pendingApprovals.map((a) => {
+        let detail = a.kind === "tool" ? JSON.stringify(a.arguments ?? {}, null, 2) : a.task ?? "";
+        if (detail.length > 1500) detail = `${detail.slice(0, 1500)}…`;
+        return { key: a.interrupt_id, node: a.node, tool: a.kind === "tool" ? a.tool ?? "tool" : null, detail };
+      });
+    }
+    return pendingApprovalNodes.map((node) => ({ key: node, node, tool: null, detail: "" }));
+  }, [pendingApprovals, pendingApprovalNodes]);
+  const showHitl = approvalItems.length > 0;
 
   // Files handed to the Preview pane. The Final Result tab exposes every
   // file the merger produced; other tabs expose just their own content.
@@ -219,34 +232,65 @@ export default function OutputPanel({
       <div className=" glass-panel flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-white/40 bg-white/15 backdrop-blur-md">
 
         {showHitl && (
-          <div className="flex shrink-0 items-start gap-2 border-b border-status-pending/30 bg-status-pending/10 px-3.5 py-2.5">
-            <AlertTriangle size={14} className="mt-0.5 shrink-0 text-status-pending" />
-            <div className="flex-1 text-[11.5px] text-amber-800">
-              <div className="flex items-center gap-2">
-                <p className="font-medium text-status-pending">Human approval required</p>
-                <span className="rounded border border-status-pending/40 bg-status-pending/10 px-1.5 py-0.5 text-[9.5px] font-medium uppercase tracking-wide text-status-pending">
-                  HITL required
-                </span>
+          <div className="flex max-h-[45%] shrink-0 flex-col gap-2 overflow-y-auto border-b border-status-pending/30 bg-status-pending/10 px-3.5 py-2.5">
+            <div className="flex items-center gap-2 text-[11.5px]">
+              <AlertTriangle size={14} className="shrink-0 text-status-pending" />
+              <p className="font-medium text-status-pending">Human approval required</p>
+              <span className="rounded border border-status-pending/40 bg-status-pending/10 px-1.5 py-0.5 text-[9.5px] font-medium uppercase tracking-wide text-status-pending">
+                HITL
+              </span>
+              {approvalItems.length > 1 && (
+                <div className="ml-auto flex gap-1.5">
+                  <button
+                    onClick={() => onAction?.("deny")}
+                    className="rounded-md border border-status-error/40 bg-status-error/10 px-2 py-0.5 text-[10.5px] font-medium text-status-error hover:bg-status-error/20"
+                  >
+                    Deny all
+                  </button>
+                  <button
+                    onClick={() => onAction?.("approve")}
+                    className="rounded-md bg-status-stable/90 px-2 py-0.5 text-[10.5px] font-medium text-white hover:bg-status-stable"
+                  >
+                    Approve all
+                  </button>
+                </div>
+              )}
+            </div>
+            {approvalItems.map((item) => (
+              <div key={item.key} className="rounded-md border border-status-pending/25 bg-white/40 px-2.5 py-2 text-[11.5px] text-amber-800">
+                <div className="flex items-start gap-2">
+                  <p className="flex-1">
+                    <span className="font-medium capitalize">{item.node.replace(/_/g, " ")}</span>
+                    {item.tool ? (
+                      <>
+                        {" "}wants to call <code className="rounded bg-white/70 px-1 font-mono text-[10.5px]">{item.tool}</code>
+                      </>
+                    ) : (
+                      " is waiting to start."
+                    )}
+                  </p>
+                  <div className="flex shrink-0 gap-1.5">
+                    <button
+                      onClick={() => onAction?.("deny", item.node)}
+                      className="rounded-md border border-status-error/40 bg-status-error/10 px-2.5 py-1 text-[11px] font-medium text-status-error hover:bg-status-error/20"
+                    >
+                      Deny
+                    </button>
+                    <button
+                      onClick={() => onAction?.("approve", item.node)}
+                      className="rounded-md bg-status-stable/90 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-status-stable"
+                    >
+                      Approve
+                    </button>
+                  </div>
+                </div>
+                {item.detail && (
+                  <pre className="mt-1.5 max-h-28 overflow-auto whitespace-pre-wrap break-words rounded bg-white/60 px-2 py-1 font-mono text-[10.5px] text-gray-700">
+                    {item.detail}
+                  </pre>
+                )}
               </div>
-              <p className="mt-0.5 text-amber-700">
-                {pendingApprovalNodes.map((name) => name.replace(/_/g, " ")).join(", ")}
-                {pendingApprovalNodes.length === 1 ? " is waiting for approval." : " are waiting for approval."}
-              </p>
-            </div>
-            <div className="flex shrink-0 gap-1.5">
-              <button
-                onClick={() => onAction?.("deny")}
-                className="rounded-md border border-status-error/40 bg-status-error/10 px-2.5 py-1 text-[11px] font-medium text-status-error hover:bg-status-error/20"
-              >
-                Deny
-              </button>
-              <button
-                onClick={() => onAction?.("approve")}
-                className="rounded-md bg-status-stable/90 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-status-stable"
-              >
-                Approve
-              </button>
-            </div>
+            ))}
           </div>
         )}
 

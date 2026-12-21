@@ -7,6 +7,7 @@ import type { LogEntry } from "@/lib/types";
 const LEVEL_CLASS: Record<LogEntry["level"], string> = {
   info: "text-gray-500",
   success: "text-status-stable",
+  warning: "text-status-pending",
   error: "text-status-error",
 };
 

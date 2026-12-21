@@ -18,6 +18,7 @@ const STATUS_COPY: Record<ConnectionStatus, { label: string; dotClass: string }>
   connected: { label: "Connected", dotClass: "bg-status-stable animate-pulse-dot" },
   connecting: { label: "Connecting", dotClass: "bg-status-pending" },
   disconnected: { label: "Disconnected", dotClass: "bg-status-error" },
+  unauthorized: { label: "API key required", dotClass: "bg-status-error" },
 };
 
 function formatTokens(tokens: number | null | undefined): string {

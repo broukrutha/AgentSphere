@@ -16,6 +16,7 @@ import "@xyflow/react/dist/style.css";
 
 import AgentGraphNode, { type AgentGraphNodeData } from "./AgentGraphNode";
 import RunInputBar from "./RunInputBar";
+import { planStageIds } from "@/lib/socketProtocol";
 import type { AgentTimelineNode, ExecutionPlan } from "@/lib/types";
 
 const nodeTypes = { agentNode: AgentGraphNode };
@@ -29,14 +30,10 @@ const NODE_SPACING_Y = 150;
 const NODE_SPACING_X = 280;
 const START_Y = 80;
 
-// UPDATED (req #3): AgentTimelineNode doesn't (yet) carry an explicit "depth"
-// — that has to come from wherever the timeline is built (useAgentSocket),
-// since only it knows which nodes belong to the same parallel batch vs. a
-// later sequential step. This type widens the item locally so we can read an
-// optional `depth` if/when it's added upstream, without touching lib/types.ts
-// here. Until then, `depth` falls back to the node's index, which reproduces
-// the exact previous one-node-per-row layout.
-type TimelineNodeWithDepth = AgentTimelineNode & { depth?: number };
+// `depth` (the step level in the execution plan) comes from the backend's
+// rehydrate payload and the live NODE_UPDATE messages. When it is missing,
+// a node's index is used, which reproduces a one-node-per-row layout.
+type TimelineNodeWithDepth = AgentTimelineNode;
 
 interface CenterCanvasProps {
   agentTimeline: AgentTimelineNode[];
@@ -44,7 +41,9 @@ interface CenterCanvasProps {
   isRunning: boolean;
   connected: boolean;
   onRun: (prompt: string) => void;
-  onAction: (action: "approve" | "deny") => void;
+  /** Answer the approval request of one node (graph card buttons). */
+  onAction: (action: "approve" | "deny", node?: string) => void;
+  onStop?: () => void;
 }
 
 interface FlowInnerProps {
@@ -79,7 +78,6 @@ function FlowInner({ nodes, edges }: FlowInnerProps) {
     // Re-fit whenever the *set* of nodes changes (added/removed), not on
     // every render — re-fitting on every status update would fight the
     // user if they've manually panned/zoomed mid-run.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nodes.length, fitView]);
 
   return (
@@ -107,12 +105,12 @@ export default function CenterCanvas({
   connected,
   onRun,
   onAction,
+  onStop,
 }: CenterCanvasProps) {
   const nodes: Node<AgentGraphNodeData>[] = useMemo(() => {
     const timelineById = new Map(agentTimeline.map((agent) => [agent.id, agent]));
-    const planStages = executionPlan.map((stage) =>
-      Array.isArray(stage) ? stage : [stage]
-    );
+    // Repeated agents get "name__N" ids, matching the timeline's ids.
+    const planStages = planStageIds(executionPlan);
     const plannedIds = planStages.flat();
     const hasPlan = planStages.length > 0;
     const timeline = (hasPlan
@@ -123,7 +121,7 @@ export default function CenterCanvas({
           ...plannedIds.map((id) =>
             timelineById.get(id) ?? {
               id,
-              label: id.replace(/_/g, " ").replace(/\b\w/g, (char) => char.toUpperCase()),
+              label: id.split("__")[0].replace(/_/g, " ").replace(/\b\w/g, (char) => char.toUpperCase()),
               kind: "specialist" as const,
               status: "idle" as const,
             }
@@ -137,7 +135,7 @@ export default function CenterCanvas({
     // Resolve each node's depth (defaulting to its index so single-agent /
     // strictly sequential runs render exactly as before).
     const depths = hasPlan
-      ? timeline.map((agent, index) => {
+      ? timeline.map((agent) => {
           if (agent.id === "orchestrator") return 0;
           const plannedIndex = plannedIds.indexOf(agent.id);
           if (plannedIndex >= 0) {
@@ -192,17 +190,19 @@ export default function CenterCanvas({
           description: agent.description,
           progress: agent.progress,
           owner: agent.owner,
+          onAction:
+            agent.status === "pending"
+              ? (action: "approve" | "deny") => onAction(action, agent.id.split("__")[0])
+              : undefined,
         },
         draggable: true,
       };
     });
-  }, [agentTimeline, executionPlan]);
+  }, [agentTimeline, executionPlan, onAction]);
 
   const edges: Edge[] = useMemo(() => {
     const timelineById = new Map(agentTimeline.map((agent) => [agent.id, agent]));
-    const planStages = executionPlan.map((stage) =>
-      Array.isArray(stage) ? stage : [stage]
-    );
+    const planStages = planStageIds(executionPlan);
     if (planStages.length > 0) {
       const stages = [
         ["orchestrator"],
@@ -269,7 +269,7 @@ export default function CenterCanvas({
     }
 
     return newEdges;
-  }, [agentTimeline]);
+  }, [agentTimeline, executionPlan]);
 
   return (
     <div className="relative flex h-full min-w-0 flex-col overflow-hidden rounded-[18px] bg-transparent ">
@@ -279,7 +279,7 @@ export default function CenterCanvas({
         </ReactFlowProvider>
       </div>
 
-      <RunInputBar onRun={onRun} isRunning={isRunning} disabled={!connected} />
+      <RunInputBar onRun={onRun} onStop={onStop} isRunning={isRunning} disabled={!connected} />
     </div>
   );
 }

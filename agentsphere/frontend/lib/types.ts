@@ -1,7 +1,7 @@
 // Common Status & Node Types
 export type NodeStatus = "idle" | "pending" | "running" | "completed" | "error";
 
-export type ConnectionStatus = "connected" | "connecting" | "disconnected";
+export type ConnectionStatus = "connected" | "connecting" | "disconnected" | "unauthorized";
 
 export type AgentRole = "CODER" | "RESEARCHER" | "ANALYST" | "REVIEWER" | string;
 
@@ -21,7 +21,28 @@ export interface AgentTimelineNode {
   description?: string; // short summary line shown on the card
   progress?: number; // 0-100, shown as a progress bar while status === "running"
   owner?: string; // shown on cards awaiting approval, e.g. "DB Admin"
+  depth?: number; // row in the canvas: 0 = orchestrator, then one row per plan step
 }
+
+// One open human-approval request (backend core/run_events.py).
+export interface PendingApproval {
+  interrupt_id: string;
+  node: string;
+  kind: "node" | "tool";
+  tool?: string | null;
+  arguments?: unknown;
+  task?: string | null;
+  fingerprint?: string | null;
+}
+
+export type RunStatus =
+  | "idle"
+  | "running"
+  | "completed"
+  | "awaiting_approval"
+  | "cancelled"
+  | "failed"
+  | "rejected";
 
 // Specialist Tab Data for OutputPanel
 export interface SpecialistResult {
@@ -39,7 +60,7 @@ export interface SpecialistResult {
 export interface LogEntry {
   id: string;
   timestamp: string;
-  level: "info" | "success" | "error";
+  level: "info" | "success" | "warning" | "error";
   message: string;
 }
 

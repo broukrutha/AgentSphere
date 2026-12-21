@@ -10,6 +10,7 @@ import type { AgentRole, Workspace, WorkspaceEntry } from "@/lib/types";
 import { parseFinalArtifact } from "@/lib/inferFilename";
 import NewWorkspaceModal from "@/components/NewWorkspaceModal";
 import { saveWorkspaceName, fetchWorkspaceName } from "@/lib/workspaceApi";
+import { apiFetch, errorText } from "@/lib/api";
 
 function makeWorkspaceId(): string {
   // crypto.randomUUID() closes off casual guessing/enumeration of another
@@ -118,7 +119,6 @@ export default function WorkspacePage({ initialWorkspaceId }: WorkspacePageProps
     // Runs once on mount only — this is specifically the client-only catch-up
     // step described above (resolving the placeholder id into a real one),
     // not meant to re-run on every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialWorkspaceId]);
 
 
@@ -174,8 +174,10 @@ export default function WorkspacePage({ initialWorkspaceId }: WorkspacePageProps
     isRunning,
     sendPrompt,
     sendAction,
+    cancelRun,
     previousDrafts,
     pendingApprovalNodes,
+    pendingApprovals,
     executionPlan,
   } = useAgentSocket(activeWorkspaceId);
 
@@ -218,25 +220,15 @@ export default function WorkspacePage({ initialWorkspaceId }: WorkspacePageProps
   };
 
   const handleDeleteWorkspace = async (idToDelete: string) => {
-    const API_BASE_URL =
-      process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-
     try {
-      const response = await fetch(
-        `${API_BASE_URL}/workspace/${encodeURIComponent(idToDelete)}`,
-        { method: "DELETE" }
-      );
-
-      if (!response.ok) {
-        const detail = await response.text().catch(() => "");
-        throw new Error(detail || `Delete failed with HTTP ${response.status}`);
-      }
+      const response = await apiFetch(`/workspace/${encodeURIComponent(idToDelete)}`, {
+        method: "DELETE",
+      });
+      if (!response.ok) throw new Error(await errorText(response));
     } catch (error) {
       console.error("Failed to delete workspace from backend:", error);
       window.alert(
-        error instanceof Error
-          ? error.message
-          : "Failed to delete workspace. Please try again."
+        error instanceof Error ? error.message : "Failed to delete workspace. Please try again."
       );
       return;
     }
@@ -247,27 +239,18 @@ export default function WorkspacePage({ initialWorkspaceId }: WorkspacePageProps
       return next;
     });
 
-    setWorkspaces((prev) => {
-      const filtered = prev.filter((ws) => ws.id !== idToDelete);
-
-      if (activeWorkspaceId === idToDelete) {
-        const nextActive =
-          filtered.length > 0 ? filtered[0].id : makeWorkspaceId();
-
-        if (filtered.length === 0) {
-          filtered.push({
-            id: nextActive,
-            name: "Untitled Workspace",
-            createdAt: Date.now(),
-          });
-        }
-
-        setActiveWorkspaceId(nextActive);
-        localStorage.setItem("agentsphere_active_workspace", nextActive);
-      }
-
-      return filtered;
-    });
+    // Decide the next workspace outside the state updater: updaters must be
+    // pure (React may call them twice), so no setState/localStorage in there.
+    const remaining = workspaces.filter((ws) => ws.id !== idToDelete);
+    const nextList =
+      remaining.length > 0
+        ? remaining
+        : [{ id: makeWorkspaceId(), name: "Untitled Workspace", createdAt: Date.now() }];
+    setWorkspaces(nextList);
+    if (activeWorkspaceId === idToDelete) {
+      setActiveWorkspaceId(nextList[0].id);
+      localStorage.setItem("agentsphere_active_workspace", nextList[0].id);
+    }
   };
 
   const handleToggleFilter = (role: AgentRole) => {
@@ -388,15 +371,14 @@ export default function WorkspacePage({ initialWorkspaceId }: WorkspacePageProps
             isRunning={isRunning}
             connected={connectionStatus === "connected"}
             onAction={sendAction}
+            onStop={cancelRun}
             onRun={(prompt) => {
               const files = workspaceEntries[activeWorkspaceId] || [];
 
               // Extract and format uploaded file content
               let fileContext = files
-                // @ts-ignore
                 .filter((f) => f.content)
-                // @ts-ignore
-                .map((f) => `--- ${f.name} ---\n${f.content}`)
+                .map((f) => `--- ${f.path || f.name} ---\n${f.content}`)
                 .join("\n\n");
 
               // FIX: guard against an unbounded fileContext blowing past the
@@ -486,6 +468,7 @@ export default function WorkspacePage({ initialWorkspaceId }: WorkspacePageProps
               openedFile={openedFile}
               logs={logs}
               pendingApprovalNodes={pendingApprovalNodes}
+              pendingApprovals={pendingApprovals}
               onAction={sendAction}
               side={outputSide}
               onSwapSide={swapOutputSide}
