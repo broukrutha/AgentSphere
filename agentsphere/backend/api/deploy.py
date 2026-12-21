@@ -36,6 +36,7 @@ class DeploymentRequest(BaseModel):
 def build_deployment_zip(files: list[DeploymentFile]) -> tuple[bytes, list[str]]:
     """Validate every path (zip-slip) and size, then build the archive."""
     seen: set[str] = set()
+    dirs: set[str] = set()
     total_size = 0
     max_file, max_total = config.export_max_file_bytes(), config.export_max_total_bytes()
     safe_files: list[tuple[str, bytes]] = []
@@ -55,9 +56,15 @@ def build_deployment_zip(files: list[DeploymentFile]) -> tuple[bytes, list[str]]
             )
         # Case-insensitive: "App.py" and "app.py" would overwrite each other
         # when extracted on macOS / Windows.
-        if path.lower() in seen:
+        key = path.lower()
+        if key in seen or key in dirs:
             raise HTTPException(status_code=400, detail=f"Duplicate artifact path: {path}")
-        seen.add(path.lower())
+        parents = {"/".join(key.split("/")[:i]) for i in range(1, key.count("/") + 1)}
+        if parents & seen:
+            # "a" as a file and "a/b.txt" cannot both exist once extracted.
+            raise HTTPException(status_code=400, detail=f"Artifact path conflicts with a file: {path}")
+        seen.add(key)
+        dirs.update(parents)
         safe_files.append((path, data))
 
     output = io.BytesIO()

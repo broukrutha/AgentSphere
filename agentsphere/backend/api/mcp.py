@@ -10,12 +10,11 @@ from pydantic import BaseModel, Field
 
 from api.deps import db_pool
 from core.mcp_client import get_mcp
-from core.security import mcp_config_problems
+from core.security import MCP_SERVER_NAME_PATTERN, mcp_config_problems
 
 router = APIRouter(tags=["mcp"])
 
-# No underscores: "__" is the separator in qualified tool names.
-SERVER_NAME_PATTERN = r"^[a-z][a-z0-9]*$"
+SERVER_NAME_PATTERN = MCP_SERVER_NAME_PATTERN
 ServerName = Path(pattern=SERVER_NAME_PATTERN, max_length=40)
 
 

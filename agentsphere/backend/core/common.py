@@ -156,14 +156,57 @@ class AgentExecutionError(Exception):
     transient (worth a graph-level retry).
     """
 
-    def __init__(self, message: str, node_name: Optional[str] = None, transient: bool = False):
+    def __init__(
+        self,
+        message: str,
+        node_name: Optional[str] = None,
+        transient: bool = False,
+        detail: Optional[str] = None,
+    ):
         super().__init__(message)
         self.node_name = node_name
         self.transient = transient
+        # Raw provider/driver text: used for internal decisions and server
+        # logs only. str(self) is what users may see.
+        self.detail = detail if detail is not None else message
 
     @classmethod
     def from_exception(cls, exc: BaseException, node_name: Optional[str] = None) -> AgentExecutionError:
-        return cls(str(exc), node_name=node_name, transient=isinstance(exc, _TRANSIENT_ERRORS))
+        return cls(
+            _public_message(exc),
+            node_name=node_name,
+            transient=isinstance(exc, _TRANSIENT_ERRORS),
+            detail=str(exc)[:2000],
+        )
+
+
+def _public_message(exc: BaseException) -> str:
+    """A message about ``exc`` that is safe to show in the UI: it names the
+    kind of failure without echoing provider bodies, SQL or hostnames."""
+    if isinstance(exc, openai.AuthenticationError):
+        return "The LLM provider rejected the API key. Check GROQ_API_KEY."
+    if isinstance(exc, openai.PermissionDeniedError):
+        return "The LLM provider denied access to this model for the configured key."
+    if isinstance(exc, openai.RateLimitError):
+        return "The LLM provider's rate limit was reached. Wait a moment and try again."
+    if isinstance(exc, openai.APITimeoutError):
+        return "The LLM provider did not answer in time."
+    if isinstance(exc, openai.APIConnectionError):
+        return "Could not reach the LLM provider."
+    if isinstance(exc, openai.NotFoundError):
+        return "The requested model was not found for the configured key."
+    if isinstance(exc, openai.BadRequestError):
+        text = str(exc).lower()
+        if "context" in text and ("length" in text or "window" in text or "too long" in text):
+            return "The request is too long for the model's context window. Shorten the prompt or files."
+        return "The LLM provider rejected the request (HTTP 400)."
+    if isinstance(exc, openai.InternalServerError):
+        return "The LLM provider had a server error. Try again shortly."
+    if isinstance(exc, openai.APIStatusError):
+        return f"The LLM provider returned HTTP {exc.status_code}."
+    if isinstance(exc, psycopg.OperationalError):
+        return "The database connection failed. Try again shortly."
+    return f"Unexpected {type(exc).__name__} while running the agent."
 
 
 # ---------------------------------------------------------------------------
@@ -465,7 +508,7 @@ async def run_with_tools(
             response = await complete(request)
         except AgentExecutionError as exc:
             # If the API rejects the `tools` parameter, fall back to a plain answer.
-            if not (use_tools and step == 0 and "tool" in str(exc).lower()):
+            if not (use_tools and step == 0 and "tool" in exc.detail.lower()):
                 raise
             tool_log.append(
                 {
@@ -473,7 +516,7 @@ async def run_with_tools(
                     "arguments": {},
                     "status": "tools_unsupported",
                     "ms": 0,
-                    "detail": str(exc)[:200],
+                    "detail": str(exc)[:200],  # the public message, not the provider body
                 }
             )
             specs = []

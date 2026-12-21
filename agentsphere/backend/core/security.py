@@ -159,6 +159,9 @@ def origin_allowed(origin: str | None) -> bool:
 # ---------------------------------------------------------------------------
 # MCP server configuration
 # ---------------------------------------------------------------------------
+# No underscores: "__" separates server and tool in qualified tool names.
+MCP_SERVER_NAME_PATTERN = r"^[a-z][a-z0-9]{0,39}$"
+_SERVER_NAME_RE = re.compile(MCP_SERVER_NAME_PATTERN)
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 _COMMAND_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 # Credentials of AgentSphere itself must never be forwarded to a third-party
@@ -257,6 +260,9 @@ async def mcp_config_problems(cfg: Mapping[str, object]) -> list[str]:
     env_vars = cfg.get("env_vars") or []
     auth_env = cfg.get("auth_env")
 
+    name = cfg.get("name")
+    if not isinstance(name, str) or not _SERVER_NAME_RE.fullmatch(name):
+        problems.append("name must be 1-40 lowercase letters or digits, starting with a letter.")
     if not isinstance(env_vars, list) or len(env_vars) > MAX_MCP_ENV_VARS:
         problems.append(f"env_vars must be a list of at most {MAX_MCP_ENV_VARS} names.")
         env_vars = []
@@ -318,8 +324,12 @@ def public_error(exc: BaseException, *, context: str) -> str:
 
     error_id = new_error_id()
     log.error("%s failed (ref %s)", context, error_id, exc_info=exc)
-    if isinstance(exc, AgentExecutionError) or config.expose_error_details():
-        # Provider / configuration errors are actionable ("GROQ_API_KEY is not
-        # set", "rate limited"), so they are shown, but truncated.
+    if config.expose_error_details():
+        # Local debugging only: raw provider/driver text may contain internals.
+        detail = getattr(exc, "detail", None) or str(exc)
+        return f"{detail[:500]} (ref {error_id})"
+    if isinstance(exc, AgentExecutionError):
+        # These messages are written by us ("GROQ_API_KEY is not set", "rate
+        # limit reached") and never embed provider bodies, so they are shown.
         return f"{str(exc)[:500]} (ref {error_id})"
     return f"{context} failed due to an internal error (ref {error_id})."

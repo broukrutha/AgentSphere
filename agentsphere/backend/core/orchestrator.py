@@ -315,7 +315,7 @@ def _format_agent_tools(agent_tools: Optional[Dict[str, List[str]]]) -> str:
 
 
 def _is_response_format_rejected(exc: Exception) -> bool:
-    text = str(exc).lower()
+    text = (getattr(exc, "detail", None) or str(exc)).lower()
     return "response_format" in text or "json_object" in text or "json mode" in text
 
 
