@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import PageNav from "@/components/PageNav";
 import NewWorkspaceModal from "@/components/NewWorkspaceModal";
 import { makeWorkspaceId, saveWorkspaceName } from "@/lib/workspaceApi";
+import { apiFetch } from "@/lib/api";
 
 type Workspace = {
   thread_id: string;
@@ -15,7 +16,6 @@ type Workspace = {
   completed: boolean;
 };
 
-const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 function formatDate(value: string | null) {
   if (!value) return "—";
@@ -44,7 +44,7 @@ export default function WorkspacesDashboard() {
     setLoading(true);
     setError("");
     try {
-      const response = await fetch(`${API}/workspaces`, { cache: "no-store" });
+      const response = await apiFetch("/workspaces");
       if (!response.ok) throw new Error(`Unable to load workspaces (${response.status})`);
       const data = await response.json();
       setWorkspaces(data.workspaces ?? []);
@@ -60,7 +60,7 @@ export default function WorkspacesDashboard() {
   const duplicate = async (id: string) => {
     setBusy(id);
     try {
-      const response = await fetch(`${API}/workspace/${encodeURIComponent(id)}/duplicate`, { method: "POST" });
+      const response = await apiFetch(`/workspace/${encodeURIComponent(id)}/duplicate`, { method: "POST" });
       if (!response.ok) throw new Error("Unable to duplicate workspace.");
       const data = await response.json();
       router.push(`/workspace/${encodeURIComponent(data.workspace_id)}`);
@@ -75,7 +75,7 @@ export default function WorkspacesDashboard() {
     if (!window.confirm("Delete this workspace and its saved checkpoints?")) return;
     setBusy(id);
     try {
-      const response = await fetch(`${API}/workspace/${encodeURIComponent(id)}`, { method: "DELETE" });
+      const response = await apiFetch(`/workspace/${encodeURIComponent(id)}`, { method: "DELETE" });
       if (!response.ok) {
         const detail = await response.text().catch(() => "");
         throw new Error(detail || `Unable to delete workspace (HTTP ${response.status}).`);

@@ -1,3 +1,12 @@
+/**
+ * Model catalogue for the Agent Registry.
+ *
+ * The backend talks to exactly one provider: Groq, through its
+ * OpenAI-compatible API (see backend/core/common.py). Listing other providers
+ * here used to let users pick models the backend silently replaced with the
+ * default Groq model, so only Groq is offered. The rules below mirror the
+ * backend's `_normalize()` / `is_supported_model()`.
+ */
 export interface ProviderInfo {
   id: string;
   label: string;
@@ -10,104 +19,65 @@ export interface ProviderInfo {
 
 export const PROVIDERS: ProviderInfo[] = [
   {
-    id: "gemini",
-    label: "Google Gemini",
-    keyEnv: "GEMINI_API_KEY",
-    models: ["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-pro"],
-    note: "Free tier available (rate-limited). Key: aistudio.google.com/apikey",
-  },
-  {
-    id: "openai",
-    label: "OpenAI",
-    keyEnv: "OPENAI_API_KEY",
-    models: ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1"],
-  },
-  {
-    id: "anthropic",
-    label: "Anthropic",
-    keyEnv: "ANTHROPIC_API_KEY",
-    models: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
-  },
-  {
     id: "groq",
     label: "Groq",
     keyEnv: "GROQ_API_KEY",
-    models: ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b"],
-    note: "Free tier available.",
-  },
-  {
-    id: "openrouter",
-    label: "OpenRouter",
-    keyEnv: "OPENROUTER_API_KEY",
     models: [
-      "meta-llama/llama-3.3-70b-instruct:free",
-      "deepseek/deepseek-chat-v3-0324:free",
+      "openai/gpt-oss-120b",
+      "openai/gpt-oss-20b",
+      "llama-3.3-70b-versatile",
+      "llama-3.1-8b-instant",
+      "meta-llama/llama-4-scout-17b-16e-instruct",
+      "qwen/qwen3-32b",
     ],
-    note: "Hundreds of models; use the Custom model ID option for any of them.",
-  },
-  {
-    id: "together",
-    label: "Together AI",
-    keyEnv: "TOGETHER_API_KEY",
-    models: ["meta-llama/Llama-3.3-70B-Instruct-Turbo"],
-  },
-  {
-    id: "mistral",
-    label: "Mistral",
-    keyEnv: "MISTRAL_API_KEY",
-    models: ["mistral-small-latest", "mistral-large-latest", "codestral-latest"],
-  },
-  {
-    id: "deepseek",
-    label: "DeepSeek",
-    keyEnv: "DEEPSEEK_API_KEY",
-    models: ["deepseek-chat", "deepseek-reasoner"],
-  },
-  {
-    id: "xai",
-    label: "xAI",
-    keyEnv: "XAI_API_KEY",
-    models: ["grok-3-mini"],
-  },
-  {
-    id: "huggingface",
-    label: "Hugging Face",
-    keyEnv: "HF_TOKEN",
-    models: ["Qwen/Qwen2.5-Coder-7B-Instruct", "Qwen/Qwen2.5-Coder-32B-Instruct"],
-  },
-  {
-    id: "ollama",
-    label: "Ollama (local)",
-    keyEnv: null,
-    models: ["llama3.1:8b", "qwen2.5-coder:7b"],
-    note: "Runs on your machine. Set OLLAMA_BASE_URL if not on the default port.",
-  },
-  {
-    id: "custom",
-    label: "Custom OpenAI-compatible",
-    keyEnv: "CUSTOM_API_KEY",
-    models: [],
-    note: "Set CUSTOM_BASE_URL (and CUSTOM_API_KEY if needed) in backend/.env.",
+    note: "Free tier available. Key: console.groq.com/keys",
   },
 ];
 
-const PROVIDER_IDS = new Set(PROVIDERS.map((p) => p.id));
+export const DEFAULT_PROVIDER = "groq";
 
-/** Mirrors backend resolve_model(): split a stored string into provider + model. */
-export function parseModel(value: string): { provider: string; model: string } {
+/** Bare (un-prefixed) ids the backend accepts as Groq models. */
+export const GROQ_ID_PREFIXES = [
+  "llama-",
+  "openai/gpt-oss",
+  "meta-llama/llama-4",
+  "qwen/qwen3",
+  "moonshotai/",
+  "groq/compound",
+  "compound",
+];
+
+function isGroqId(modelId: string): boolean {
+  const low = modelId.toLowerCase();
+  return GROQ_ID_PREFIXES.some((prefix) => low.startsWith(prefix));
+}
+
+/** Same result as the backend's `_normalize()`: "groq:<id>" or null. */
+export function normalizeModel(value: string | null | undefined): string | null {
   const trimmed = (value ?? "").trim();
   const idx = trimmed.indexOf(":");
   if (idx > 0) {
     const head = trimmed.slice(0, idx).toLowerCase();
     const rest = trimmed.slice(idx + 1).trim();
-    if (PROVIDER_IDS.has(head) && rest) return { provider: head, model: rest };
+    if (head === "groq" && rest) return `groq:${rest}`;
   }
-  const low = trimmed.toLowerCase();
-  if (low.startsWith("gemini")) return { provider: "gemini", model: trimmed };
-  if (/^(gpt-|chatgpt|o1|o3|o4)/.test(low)) return { provider: "openai", model: trimmed };
-  if (low.startsWith("claude")) return { provider: "anthropic", model: trimmed };
-  if (trimmed.includes("/")) return { provider: "huggingface", model: trimmed };
-  return { provider: "gemini", model: trimmed };
+  if (trimmed && isGroqId(trimmed)) return `groq:${trimmed}`;
+  return null;
+}
+
+/** True when the backend will run this model as given (no silent fallback). */
+export function isSupportedModel(value: string | null | undefined): boolean {
+  return normalizeModel(value) !== null;
+}
+
+/** Split a stored model string into provider + model id. Strings the
+ * backend does not support keep their raw text so the UI can show them. */
+export function parseModel(value: string): { provider: string; model: string } {
+  const normalized = normalizeModel(value);
+  if (normalized) return { provider: DEFAULT_PROVIDER, model: normalized.slice("groq:".length) };
+  const trimmed = (value ?? "").trim();
+  const idx = trimmed.indexOf(":");
+  return { provider: DEFAULT_PROVIDER, model: idx > 0 ? trimmed.slice(idx + 1).trim() : trimmed };
 }
 
 export function buildModel(provider: string, model: string): string {

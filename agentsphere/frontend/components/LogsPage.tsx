@@ -3,8 +3,8 @@
 import { Search, ChevronLeft, ChevronRight} from "lucide-react";
 import { useEffect, useState } from "react";
 import PageNav from "@/components/PageNav";
+import { apiFetch } from "@/lib/api";
 
-const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 type Log = {
   id: number; occurred_at: string; agent_name: string; agent_type: string;
   workspace_id?: string; thread_id?: string; success: boolean;
@@ -24,7 +24,7 @@ export default function LogsPage() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    fetch(`${API}/logs?page=${page}&page_size=25&search=${encodeURIComponent(query)}`)
+    apiFetch(`/logs?page=${page}&page_size=25&search=${encodeURIComponent(query)}`)
       .then((response) => {
         if (!response.ok) throw new Error(`Unable to load logs (${response.status})`);
         return response.json();

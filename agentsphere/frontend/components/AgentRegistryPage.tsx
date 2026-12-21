@@ -2,7 +2,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import PageNav from "@/components/PageNav";
-import { PROVIDERS, buildModel, getProvider, parseModel } from "@/lib/providers";
+import { PROVIDERS, buildModel, getProvider, isSupportedModel, parseModel } from "@/lib/providers";
+import { apiFetch, errorText } from "@/lib/api";
 
 interface AgentConfig {
   id: string;
@@ -20,21 +21,9 @@ interface McpToolInfo {
   read_only: boolean;
 }
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const CUSTOM_OPTION = "__custom__";
 
 // FastAPI errors look like {"detail": "..."}; show just the message.
-async function errorText(response: Response): Promise<string> {
-  const raw = await response.text();
-  try {
-    const parsed = JSON.parse(raw);
-    if (typeof parsed.detail === "string") return parsed.detail;
-    return JSON.stringify(parsed.detail ?? parsed);
-  } catch {
-    return raw;
-  }
-}
-
 export default function AgentRegistryPage() {
   const [agents, setAgents] = useState<AgentConfig[]>([]);
   const [selectedId, setSelectedId] = useState<string>("");
@@ -43,7 +32,7 @@ export default function AgentRegistryPage() {
   const [mcpTools, setMcpTools] = useState<McpToolInfo[]>([]);
 
   useEffect(() => {
-    fetch(`${API_BASE_URL}/agents`)
+    apiFetch("/agents")
       .then(async (response) => {
         if (!response.ok) throw new Error(await response.text());
         return response.json();
@@ -59,7 +48,7 @@ export default function AgentRegistryPage() {
   }, []);
 
   useEffect(() => {
-    fetch(`${API_BASE_URL}/mcp/tools`)
+    apiFetch("/mcp/tools")
       .then((response) => (response.ok ? response.json() : { tools: [] }))
       .then((data) => setMcpTools(data.tools ?? []))
       .catch(() => setMcpTools([]));
@@ -91,7 +80,8 @@ export default function AgentRegistryPage() {
   };
 
   // --- Model picker helpers -------------------------------------------------
-  const parsed = draft ? parseModel(draft.model) : { provider: "gemini", model: "" };
+  const parsed = draft ? parseModel(draft.model) : { provider: "groq", model: "" };
+  const modelSupported = !draft || !parsed.model.trim() || isSupportedModel(buildModel(parsed.provider, parsed.model));
   const providerInfo = getProvider(parsed.provider);
   const isCustomModel = !providerInfo.models.includes(parsed.model);
 
@@ -120,7 +110,7 @@ export default function AgentRegistryPage() {
       return;
     }
     setStatus("Saving...");
-    const response = await fetch(`${API_BASE_URL}/agents/${encodeURIComponent(draft.id)}`, {
+    const response = await apiFetch(`/agents/${encodeURIComponent(draft.id)}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -255,6 +245,11 @@ export default function AgentRegistryPage() {
                   <p className="font-mono text-[11px] text-gray-400">
                     Stored as: {buildModel(parsed.provider, parsed.model)}
                   </p>
+                  {!modelSupported && (
+                    <p className="text-xs text-red-600">
+                      The backend only runs Groq models and will refuse this one. Pick a model from the list.
+                    </p>
+                  )}
                 </div>
 
                 <label className="text-sm font-medium text-gray-700">

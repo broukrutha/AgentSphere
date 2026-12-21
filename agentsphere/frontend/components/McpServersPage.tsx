@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import PageNav from "@/components/PageNav";
+import { apiFetch, errorText } from "@/lib/api";
 
 interface McpServer {
   name: string;
@@ -32,7 +33,6 @@ interface FormState {
   enabled: boolean;
 }
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 const EMPTY_FORM: FormState = {
   name: "",
@@ -44,17 +44,6 @@ const EMPTY_FORM: FormState = {
   auth_env: "",
   enabled: true,
 };
-
-async function errorText(response: Response): Promise<string> {
-  const raw = await response.text();
-  try {
-    const parsed = JSON.parse(raw);
-    if (typeof parsed.detail === "string") return parsed.detail;
-    return JSON.stringify(parsed.detail ?? parsed);
-  } catch {
-    return raw;
-  }
-}
 
 function statusClass(status: string) {
   if (status === "connected") return "status-pill--success";
@@ -73,8 +62,8 @@ export default function McpServersPage() {
   const load = useCallback(async () => {
     try {
       const [serversResponse, toolsResponse] = await Promise.all([
-        fetch(`${API_BASE_URL}/mcp/servers`),
-        fetch(`${API_BASE_URL}/mcp/tools`),
+        apiFetch("/mcp/servers"),
+        apiFetch("/mcp/tools"),
       ]);
       if (!serversResponse.ok) throw new Error(await errorText(serversResponse));
       const serversData = await serversResponse.json();
@@ -114,7 +103,7 @@ export default function McpServersPage() {
     setBusy("save");
     setMessage("Saving and connecting...");
     try {
-      const response = await fetch(`${API_BASE_URL}/mcp/servers`, {
+      const response = await apiFetch("/mcp/servers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -149,8 +138,7 @@ export default function McpServersPage() {
     setBusy(name);
     setMessage(`Testing ${name}...`);
     try {
-      const response = await fetch(
-        `${API_BASE_URL}/mcp/servers/${encodeURIComponent(name)}/reconnect`,
+      const response = await apiFetch(`/mcp/servers/${encodeURIComponent(name)}/reconnect`,
         { method: "POST" }
       );
       if (!response.ok) {
@@ -171,7 +159,7 @@ export default function McpServersPage() {
     if (!window.confirm(`Delete MCP server "${name}"? Agents using its tools will lose them.`)) return;
     setBusy(name);
     try {
-      const response = await fetch(`${API_BASE_URL}/mcp/servers/${encodeURIComponent(name)}`, {
+      const response = await apiFetch(`/mcp/servers/${encodeURIComponent(name)}`, {
         method: "DELETE",
       });
       if (!response.ok) setMessage(await errorText(response));
@@ -322,6 +310,12 @@ export default function McpServersPage() {
                 <option value="http">http (streamable HTTP URL)</option>
               </select>
             </label>
+
+            <p className="mt-2 text-xs text-gray-500">
+              {form.transport === "stdio"
+                ? "stdio servers run a command on the backend host. They are off unless the backend sets MCP_ALLOW_STDIO=true, and the command must be listed in MCP_STDIO_ALLOWED_COMMANDS (default: npx, uvx)."
+                : "Public servers need https. Private or localhost URLs need MCP_ALLOW_PRIVATE_NETWORK=true on the backend."}
+            </p>
 
             {form.transport === "stdio" ? (
               <>
