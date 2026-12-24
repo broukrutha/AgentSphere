@@ -1,8 +1,9 @@
 """memory_archivist: workspace history retrieval with NO embedding provider.
 
-xAI offers no embeddings API, so instead of Hugging Face vectors this uses
-Postgres full-text search on the same Neon database (DATABASE_URL). Nothing
-extra to configure: the table and index are created on first use.
+Groq offers no embeddings API, so instead of vector search this uses
+Postgres full-text search on the same database (DATABASE_URL). Nothing
+extra to configure: the table and index are created on first use, and no
+language model is called.
 """
 import asyncio
 import hashlib
@@ -66,7 +67,7 @@ def _write_file_context(conn: psycopg.Connection, workspace_id: str, file_contex
     text = (file_context or "").strip()[:MAX_STORED_CHARS]
     if not text:
         return 0
-    digest = hashlib.md5(text.encode("utf-8")).hexdigest()
+    digest = hashlib.md5(text.encode("utf-8"), usedforsecurity=False).hexdigest()  # dedupe key, not security
     conn.execute(
         """
         INSERT INTO agentsphere_memory_notes (workspace_id, source, content, content_hash)

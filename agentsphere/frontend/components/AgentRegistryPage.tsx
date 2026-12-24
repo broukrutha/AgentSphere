@@ -1,8 +1,9 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import PageNav from "@/components/PageNav";
-import { PROVIDERS, buildModel, getProvider, parseModel } from "@/lib/providers";
+import { useStaggerIn } from "@/hooks/useMotion";
+import { DEFAULT_PROVIDER, PROVIDERS, buildModel, getProvider, parseModel } from "@/lib/providers";
 
 interface AgentConfig {
   id: string;
@@ -41,6 +42,8 @@ export default function AgentRegistryPage() {
   const [draft, setDraft] = useState<AgentConfig | null>(null);
   const [status, setStatus] = useState("");
   const [mcpTools, setMcpTools] = useState<McpToolInfo[]>([]);
+  const pageRef = useRef<HTMLElement>(null);
+  useStaggerIn(pageRef, "[data-stagger]", [agents.length]);
 
   useEffect(() => {
     fetch(`${API_BASE_URL}/agents`)
@@ -91,7 +94,7 @@ export default function AgentRegistryPage() {
   };
 
   // --- Model picker helpers -------------------------------------------------
-  const parsed = draft ? parseModel(draft.model) : { provider: "gemini", model: "" };
+  const parsed = draft ? parseModel(draft.model) : { provider: DEFAULT_PROVIDER, model: "" };
   const providerInfo = getProvider(parsed.provider);
   const isCustomModel = !providerInfo.models.includes(parsed.model);
 
@@ -141,11 +144,11 @@ export default function AgentRegistryPage() {
   };
 
   return (
-    <main className="app-canvas p-5 md:p-8">
+    <main ref={pageRef} className="app-canvas p-5 md:p-8">
       <div className="mx-auto max-w-6xl">
         <PageNav />
 
-        <div className="mb-8">
+        <div data-reveal="up" className="mb-8">
           <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-accent">
             Specialist Management
           </p>
@@ -155,11 +158,12 @@ export default function AgentRegistryPage() {
           </p>
         </div>
 
-        <div className="grid gap-6 lg:grid-cols-[280px_1fr]">
+        <div data-reveal="up" className="grid gap-6 lg:grid-cols-[280px_1fr]">
           <section className="space-y-2">
             {agents.map((agent) => (
               <button
                 key={agent.id}
+                data-stagger
                 onClick={() => selectAgent(agent)}
                 className={`node-card w-full p-4 text-left ${
                   selectedId === agent.id ? "node-card--active" : ""

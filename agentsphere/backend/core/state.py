@@ -57,6 +57,10 @@ class WorkspaceState(TypedDict):
     final_artifact: str
     base_artifact: str
 
+    # Per-specialist run details: answering model, cited sources, timing.
+    agent_meta: Annotated[List[dict], reset_or_append]
+    orchestrator_model: str
+
     total_tokens: Annotated[int, reset_or_sum]
     total_latency: Annotated[int, reset_or_sum]
     event_logs: Annotated[List[str], reset_or_append]

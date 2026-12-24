@@ -1,10 +1,12 @@
 "use client";
 
 import { Search, ChevronLeft, ChevronRight} from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import PageNav from "@/components/PageNav";
+import { useStaggerIn } from "@/hooks/useMotion";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const PAGE_SIZE = 25;
 type Log = {
   id: number; occurred_at: string; agent_name: string; agent_type: string;
   workspace_id?: string; thread_id?: string; success: boolean;
@@ -20,11 +22,13 @@ export default function LogsPage() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const pageRef = useRef<HTMLElement>(null);
+  useStaggerIn(pageRef, "tbody tr[data-stagger]", [logs]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    fetch(`${API}/logs?page=${page}&page_size=25&search=${encodeURIComponent(query)}`)
+    fetch(`${API}/logs?page=${page}&page_size=${PAGE_SIZE}&search=${encodeURIComponent(query)}`)
       .then((response) => {
         if (!response.ok) throw new Error(`Unable to load logs (${response.status})`);
         return response.json();
@@ -44,17 +48,18 @@ export default function LogsPage() {
   };
 
     return (
-    <main className="app-canvas p-5 md:p-8">
+    <main ref={pageRef} className="app-canvas p-5 md:p-8">
       <div className="mx-auto max-w-7xl">
         <PageNav />
 
-        <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div data-reveal="up" className="mb-6 flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-accent">
               System telemetry
             </p>
             <h1 className="text-3xl font-semibold tracking-tight text-gray-900">Global logs</h1>
             <p className="mt-2 text-sm text-gray-500">{total.toLocaleString()} agent executions</p>
+            <span role="status" className="sr-only">{loading ? "Loading telemetry…" : ""}</span>
           </div>
           <form
             onSubmit={submitSearch}
@@ -71,14 +76,24 @@ export default function LogsPage() {
           </form>
         </div>
 
-        <div className="glass-panel">
+        <div data-reveal="up" className="glass-panel">
           {error && (
             <div className="border-b border-status-error/20 bg-status-error/5 px-5 py-3 text-sm text-status-error">
               {error}
             </div>
           )}
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[900px] text-left text-sm">
+          <div className="overflow-x-auto" role="region" aria-label="Agent telemetry table" tabIndex={0}>
+            {/* Fixed column widths: columns no longer re-flow when rows arrive. */}
+            <table className="w-full min-w-[1040px] table-fixed text-left text-sm">
+              <colgroup>
+                <col className="w-[200px]" />
+                <col className="w-[150px]" />
+                <col className="w-[260px]" />
+                <col className="w-[110px]" />
+                <col className="w-[100px]" />
+                <col className="w-[90px]" />
+                <col />
+              </colgroup>
               <thead className="border-b border-border bg-white/40 text-xs uppercase tracking-wide text-gray-500">
                 <tr>
                   <th className="px-4 py-3 font-medium">Time</th>
@@ -90,18 +105,30 @@ export default function LogsPage() {
                   <th className="px-4 py-3 font-medium">Error</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border">
-                {loading ? (
-                  <tr>
-                    <td colSpan={7} className="p-8 text-center text-gray-500">Loading telemetry…</td>
-                  </tr>
+              <tbody
+                aria-busy={loading}
+                className={`divide-y divide-border transition-opacity duration-200 ${loading && logs.length > 0 ? "opacity-50" : ""}`}
+              >
+                {loading && logs.length === 0 && !error ? (
+                  // First load: a full page of placeholders, so the table and its
+                  // footer are already the size the data will need (no jump).
+                  Array.from({ length: PAGE_SIZE }, (_, i) => (
+                    <tr key={`skeleton-${i}`} aria-hidden="true">
+                      {[28, 20, 36, 14, 10, 8, 16].map((w, col) => (
+                        <td key={col} className="px-4 py-3">
+                          <div className="h-3 animate-pulse rounded bg-gray-300/40" style={{ width: `${w * 4}px`, maxWidth: "100%" }} />
+                          <div className="mt-2 h-2.5 w-1/2 animate-pulse rounded bg-gray-300/25" />
+                        </td>
+                      ))}
+                    </tr>
+                  ))
                 ) : logs.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="p-8 text-center text-gray-500">No matching logs.</td>
                   </tr>
                 ) : (
                   logs.map((log) => (
-                    <tr key={log.id} className="hover:bg-white/50">
+                    <tr key={log.id} data-stagger className="hover:bg-white/50">
                       <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-gray-500">
                         {new Date(log.occurred_at).toLocaleString()}
                       </td>
@@ -112,8 +139,8 @@ export default function LogsPage() {
                         <div className="text-xs capitalize text-gray-500">{log.agent_type}</div>
                       </td>
                       <td className="px-4 py-3 font-mono text-xs text-gray-700">
-                        <div>{log.workspace_id || "—"}</div>
-                        <div className="text-gray-500">{log.thread_id || "—"}</div>
+                        <div className="truncate" title={log.workspace_id || undefined}>{log.workspace_id || "—"}</div>
+                        <div className="truncate text-gray-500" title={log.thread_id || undefined}>{log.thread_id || "—"}</div>
                       </td>
                       <td className="px-4 py-3">
                         {log.success ? (
@@ -129,7 +156,7 @@ export default function LogsPage() {
                         {log.tokens.toLocaleString()}
                       </td>
                       <td
-                        className="max-w-xs truncate px-4 py-3 text-xs text-status-error"
+                        className="truncate px-4 py-3 text-xs text-status-error"
                         title={log.error}
                       >
                         {log.error || "—"}
@@ -146,6 +173,7 @@ export default function LogsPage() {
               <button
                 disabled={page <= 1}
                 onClick={() => setPage((p) => p - 1)}
+                aria-label="Previous page"
                 className="btn-ghost !p-1.5 disabled:opacity-40"
               >
                 <ChevronLeft size={15} />
@@ -153,6 +181,7 @@ export default function LogsPage() {
               <button
                 disabled={page >= pages}
                 onClick={() => setPage((p) => p + 1)}
+                aria-label="Next page"
                 className="btn-ghost !p-1.5 disabled:opacity-40"
               >
                 <ChevronRight size={15} />

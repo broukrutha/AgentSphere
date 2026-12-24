@@ -1,8 +1,8 @@
 from core.agents._base import run_specialist
-from core.common import AgentResult, DEFAULT_FAST_MODEL
+from core.common import AgentResult, DEFAULT_GEMINI_MODEL
 from core.state import WorkspaceState
 
-MODEL_ID = "openai/gpt-oss-20b"
+MODEL_ID = DEFAULT_GEMINI_MODEL
 SYSTEM_PROMPT = (
     "You are the Data Analyst specialist in AgentSphere. "
     "Read the user's objective and any shared file context (which may include raw "
@@ -21,5 +21,5 @@ async def run_data_analyst(state: WorkspaceState) -> AgentResult:
         model=MODEL_ID,
         system_prompt=SYSTEM_PROMPT,
         temperature=0.3,
-        max_tokens=2000,
+        max_tokens=3000,
     )

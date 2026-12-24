@@ -6,6 +6,7 @@ import {
   LayoutGrid,
   LifeBuoy,
   ListTree,
+  Plug,
   Rocket,
   ScrollText,
   Sparkles,
@@ -30,11 +31,14 @@ interface LeftDrawerProps {
   onOpenFile: (entry: WorkspaceEntry) => void;
 }
 
+const REPO_URL = "https://github.com/broukrutha/AgentSphere";
+
 // Primary application navigation.
 const NAV_ITEMS: { id: string; label: string; icon: LucideIcon }[] = [
   { id: "orchestration", label: "Orchestration", icon: Sparkles },
   { id: "registry", label: "Agent Registry", icon: ListTree },
   { id: "workspaces", label: "Workspaces", icon: LayoutGrid },
+  { id: "mcp", label: "MCP Servers", icon: Plug },
   { id: "deployment", label: "Deployment", icon: Rocket },
   { id: "logs", label: "Logs", icon: ScrollText },
 ];
@@ -102,6 +106,7 @@ export default function LeftDrawer({
                     if (item.id === "registry") router.push("/agents");
                     if (item.id === "workspaces") router.push("/workspaces");
                     if (item.id === "logs") router.push("/logs");
+                    if (item.id === "mcp") router.push("/mcp");
                     if (item.id === "deployment") onDeploymentClick();
                   }}
                   className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors ${
@@ -219,14 +224,24 @@ export default function LeftDrawer({
       </div>
 
       <div className="flex items-center gap-3 border-t border-white/45 px-3 py-3 text-[11px] text-gray-500">
-        <button className="flex items-center gap-1.5 transition-colors hover:text-gray-700">
+        <a
+          href={`${REPO_URL}#readme`}
+          target="_blank"
+          rel="noreferrer"
+          className="flex items-center gap-1.5 transition-colors hover:text-gray-700"
+        >
           <BookOpen size={13} />
           Documentation
-        </button>
-        <button className="flex items-center gap-1.5 transition-colors hover:text-gray-700">
+        </a>
+        <a
+          href={`${REPO_URL}/issues`}
+          target="_blank"
+          rel="noreferrer"
+          className="flex items-center gap-1.5 transition-colors hover:text-gray-700"
+        >
           <LifeBuoy size={13} />
           Support
-        </button>
+        </a>
       </div>
     </aside>
   );

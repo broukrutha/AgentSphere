@@ -1,8 +1,8 @@
 from core.agents._base import run_specialist
-from core.common import AgentResult, DEFAULT_STRONG_MODEL
+from core.common import AgentResult, DEFAULT_GEMINI_MODEL
 from core.state import WorkspaceState
 
-MODEL_ID = "openai/gpt-oss-20b"
+MODEL_ID = DEFAULT_GEMINI_MODEL
 SYSTEM_PROMPT = (
     "You are the Designer / Architect specialist in AgentSphere. "
     "Read the user's objective and any shared file context, then produce "
@@ -22,5 +22,5 @@ async def run_designer_architect(state: WorkspaceState) -> AgentResult:
         model=MODEL_ID,
         system_prompt=SYSTEM_PROMPT,
         temperature=0.5,
-        max_tokens=4096,
+        max_tokens=8192,
     )

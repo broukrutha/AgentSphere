@@ -2,7 +2,7 @@ from core.agents._base import run_specialist
 from core.common import AgentResult, DEFAULT_STRONG_MODEL
 from core.state import WorkspaceState
 
-MODEL_ID = "openai/gpt-oss-20b"
+MODEL_ID = DEFAULT_STRONG_MODEL
 SYSTEM_PROMPT = (
     "You are the Strategist specialist in AgentSphere. "
     "Read the user's objective and any shared file context, then produce a "
@@ -22,5 +22,5 @@ async def run_strategist(state: WorkspaceState) -> AgentResult:
         model=MODEL_ID,
         system_prompt=SYSTEM_PROMPT,
         temperature=0.6,
-        max_tokens=2000,
+        max_tokens=3000,
     )

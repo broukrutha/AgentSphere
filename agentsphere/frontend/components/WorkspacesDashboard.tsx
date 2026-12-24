@@ -1,10 +1,11 @@
 "use client";
 
 import { Copy, ExternalLink, Loader2, Plus, RefreshCcw, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import PageNav from "@/components/PageNav";
 import NewWorkspaceModal from "@/components/NewWorkspaceModal";
+import { useStaggerIn } from "@/hooks/useMotion";
 import { makeWorkspaceId, saveWorkspaceName } from "@/lib/workspaceApi";
 
 type Workspace = {
@@ -33,6 +34,8 @@ export default function WorkspacesDashboard() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [nameModalOpen, setNameModalOpen] = useState(false);
+  const pageRef = useRef<HTMLElement>(null);
+  useStaggerIn(pageRef, "tbody tr[data-stagger]", [workspaces]);
 
   const createNamed = async (name: string) => {
     const id = makeWorkspaceId();
@@ -89,11 +92,11 @@ export default function WorkspacesDashboard() {
   };
 
   return (
-    <main className="app-canvas p-5 md:p-8">
+    <main ref={pageRef} className="app-canvas p-5 md:p-8">
       <div className="mx-auto max-w-6xl">
         <PageNav />
 
-        <header className="mb-8 flex items-start justify-between gap-4">
+        <header data-reveal="up" className="mb-8 flex items-start justify-between gap-4">
           <div>
             <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-accent">AgentSphere</p>
             <h1 className="text-3xl font-semibold tracking-tight text-gray-900">Workspaces</h1>
@@ -104,7 +107,7 @@ export default function WorkspacesDashboard() {
           </button>
         </header>
 
-        <section className="glass-panel overflow-hidden">
+        <section data-reveal="up" className="glass-panel overflow-hidden">
           <div className="flex items-center justify-between border-b border-border px-5 py-4">
             <span className="text-sm font-medium text-gray-800">
               {workspaces.length} saved workspace{workspaces.length === 1 ? "" : "s"}
@@ -149,6 +152,7 @@ export default function WorkspacesDashboard() {
                   {workspaces.map((workspace) => (
                     <tr
                       key={workspace.thread_id}
+                      data-stagger
                       className="cursor-pointer hover:bg-white/50"
                       onClick={() => router.push(`/workspace/${encodeURIComponent(workspace.thread_id)}`)}
                     >

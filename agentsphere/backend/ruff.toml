@@ -1,0 +1,10 @@
+# ruff check .   (pyflakes, bugbear and async rules)
+target-version = "py311"
+
+[lint]
+select = ["E9", "F", "B", "ASYNC"]
+ignore = [
+  "B008",  # FastAPI's Query()/Depends() defaults are the intended pattern
+  "B023",  # closures in loops here are always called within the same iteration
+  "B905",  # zip(strict=) would turn a cosmetic mismatch into a crash
+]

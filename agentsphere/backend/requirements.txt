@@ -1,17 +1,25 @@
-fastapi
-uvicorn[standard]
-huggingface_hub>=0.30
-pydantic
-python-dotenv
-websockets
-python-multipart
-langgraph
-langgraph-checkpoint-postgres
-psycopg[binary,pool]
-langchain_huggingface
-langchain_postgres
-psycopg
-psycopg_pool
-boto3
-mcp
-openai
+# Version ranges are bounded below the next major release so a fresh install
+# never silently picks up a breaking API change. (Example: mcp 2.x removed
+# `streamablehttp_client`, which crashed the backend on import when `mcp`
+# was unpinned.)
+
+# --- Web server -------------------------------------------------------------
+fastapi>=0.110,<1
+uvicorn[standard]>=0.29,<1
+pydantic>=2.6,<3
+python-dotenv>=1.0,<2
+
+# --- Agent graph + Postgres checkpointing ------------------------------------
+langgraph>=0.4,<2
+langgraph-checkpoint-postgres>=2.0,<4
+psycopg[binary,pool]>=3.1,<4
+
+# --- LLM providers: Groq and Google Gemini (official SDKs) --------------------
+groq>=0.30,<2
+google-genai>=1.30,<4
+
+# --- Tools (Model Context Protocol) ------------------------------------------
+mcp>=1.10,<2
+
+# --- Optional: S3 upload for Deploy / Export ----------------------------------
+boto3>=1.34,<2

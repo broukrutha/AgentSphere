@@ -1,6 +1,7 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import PageNav from "@/components/PageNav";
+import { useStaggerIn } from "@/hooks/useMotion";
 
 interface McpServer {
   name: string;
@@ -69,6 +70,8 @@ export default function McpServersPage() {
   const [editing, setEditing] = useState(false);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState("");
+  const pageRef = useRef<HTMLElement>(null);
+  useStaggerIn(pageRef, "[data-stagger]", [servers.length]);
 
   const load = useCallback(async () => {
     try {
@@ -185,11 +188,11 @@ export default function McpServersPage() {
   const toolsFor = (server: string) => tools.filter((tool) => tool.server === server);
 
   return (
-    <main className="app-canvas p-5 md:p-8">
+    <main ref={pageRef} className="app-canvas p-5 md:p-8">
       <div className="mx-auto max-w-6xl">
         <PageNav />
 
-        <div className="mb-8">
+        <div data-reveal="up" className="mb-8">
           <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-accent">
             Tool Integrations
           </p>
@@ -205,7 +208,7 @@ export default function McpServersPage() {
           <div className="glass-panel mb-4 px-4 py-2.5 text-xs text-gray-700">{message}</div>
         )}
 
-        <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
+        <div data-reveal="up" className="grid gap-6 lg:grid-cols-[1fr_380px]">
           <section className="space-y-3">
             {servers.length === 0 && (
               <div className="glass-panel p-6 text-sm text-gray-500">
@@ -216,7 +219,7 @@ export default function McpServersPage() {
             {servers.map((server) => {
               const serverTools = toolsFor(server.name);
               return (
-                <div key={server.name} className="glass-panel p-5">
+                <div key={server.name} data-stagger className="glass-panel p-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5">
                       <h2 className="font-mono text-base font-semibold text-gray-900">{server.name}</h2>

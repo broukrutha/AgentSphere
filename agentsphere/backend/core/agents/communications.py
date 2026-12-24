@@ -1,8 +1,8 @@
 from core.agents._base import run_specialist
-from core.common import AgentResult, DEFAULT_FAST_MODEL
+from core.common import AgentResult, DEFAULT_STRONG_MODEL
 from core.state import WorkspaceState
 
-MODEL_ID = "openai/gpt-oss-20b"
+MODEL_ID = DEFAULT_STRONG_MODEL
 
 SYSTEM_PROMPT = (
     "You are the Communications specialist in AgentSphere. "
