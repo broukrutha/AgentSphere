@@ -39,6 +39,8 @@ export default function HoldToAllow({ label, answered, onAllow }: { label: strin
   };
   useEffect(() => () => void (pressed.current && getStage()?.release(() => {})), []);
 
+  const text = answered ? "Going on" : share > 0.02 ? "Keep holding" : hint;
+
   const onKeyDown = (event: KeyboardEvent) => {
     if ((event.key !== "Enter" && event.key !== " ") || event.repeat) return;
     event.preventDefault();
@@ -50,7 +52,7 @@ export default function HoldToAllow({ label, answered, onAllow }: { label: strin
       ref={button}
       type="button"
       data-anchor="ring"
-      aria-label={label}
+      aria-label={`${text}: ${label}`}
       aria-disabled={answered}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
@@ -67,7 +69,7 @@ export default function HoldToAllow({ label, answered, onAllow }: { label: strin
       }}
       className="hold"
     >
-      <span className="pointer-events-none mx-auto block max-w-[6ch]">{answered ? "Going on" : share > 0.02 ? "Keep holding" : hint}</span>
+      <span className="pointer-events-none mx-auto block max-w-[6ch]">{text}</span>
     </button>
   );
 }

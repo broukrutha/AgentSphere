@@ -12,6 +12,7 @@ import type {
 } from "@/lib/types";
 import { agentLabel } from "@/lib/agents";
 import { initialLiveRun, liveReducer } from "@/lib/liveRun";
+import { applyReport, getAgentKind } from "@/lib/timeline";
 import { toast } from "@/lib/toast";
 
 const WS_BASE_URL =
@@ -53,12 +54,6 @@ interface RehydratePayload {
     sources?: unknown[];
   }>;
   pending_approval_nodes?: string[];
-}
-
-function getAgentKind(nodeName: string): AgentTimelineNode["kind"] {
-  if (nodeName === "orchestrator") return "orchestrator";
-  if (nodeName === "merger") return "merger";
-  return "specialist";
 }
 
 /** Live state of one workspace. Idle while workspaceId is still "". */
@@ -266,13 +261,6 @@ export function useAgentSocket(workspaceId: string) {
         // --- NODE_UPDATE LOGIC ---
         if (data.type === "NODE_UPDATE") {
           const { node, status, log, artifact, specialist_name, specialist_output, depth, owner } = data;
-          // What an approval is for, and which request it is: an agent can ask
-          // again about its next tool without running in between.
-          const request = (previous?: AgentTimelineNode) => ({
-            gated: status === "pending" ? data.gated : undefined,
-            tool: status === "pending" ? ((data.tool as ToolRequest | null) ?? undefined) : undefined,
-            asked: (previous?.asked ?? 0) + (status === "pending" && data.gated !== false ? 1 : 0),
-          });
           const livePlan = data.execution_plan ?? data.execution_queue;
           if (Array.isArray(livePlan)) setExecutionPlan(livePlan);
 
@@ -322,59 +310,7 @@ export function useAgentSocket(workspaceId: string) {
             setPendingApprovalNodes((prev) => prev.filter((name) => name !== node));
           }
 
-          setAgentTimeline((prev) => {
-            const existingIndex = prev.findIndex((item) => item.id === node);
-
-            // Normal case: same node transitioning status (running -> completed / error).
-            if (existingIndex >= 0 && !(status === "running" && prev[existingIndex].status === "completed")) {
-              const updated = [...prev];
-              updated[existingIndex] = {
-                ...updated[existingIndex],
-                status: status,
-                owner: owner ?? updated[existingIndex].owner,
-                ...request(updated[existingIndex]),
-                depth: depth ?? updated[existingIndex].depth,
-              };
-              return updated;
-            }
-
-            // Mitigation: if this node already exists and had already
-            // completed, and we're now seeing it go "running" again,
-            // that's a genuine repeat call to the same specialist within
-            // one run. The old code silently overwrote the first
-            // occurrence in place, losing its final status/output. Give
-            // repeat calls a distinct id so both show up.
-            if (existingIndex >= 0) {
-              const repeatCount = prev.filter(
-                (item) => item.id === node || item.id.startsWith(`${node}__`)
-              ).length;
-              return [
-                ...prev,
-                {
-                  id: `${node}__${repeatCount}`,
-                  label: agentLabel(node),
-                  kind: getAgentKind(node),
-                  status: status,
-                  owner,
-                  ...request(),
-                  depth,
-                },
-              ];
-            }
-
-            return [
-              ...prev,
-              {
-                id: node,
-                label: agentLabel(node),
-                kind: getAgentKind(node),
-                status: status,
-                owner,
-                ...request(),
-                depth,
-              },
-            ];
-          });
+          setAgentTimeline((prev) => applyReport(prev, { node, status, owner, depth, gated: data.gated, tool: data.tool as ToolRequest | null }));
 
           if (
             getAgentKind(node) === "specialist" &&

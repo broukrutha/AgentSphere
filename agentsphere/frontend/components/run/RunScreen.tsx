@@ -10,7 +10,7 @@ import { AskPanel, EndPanel, MergePanel, PlanPanel, StepPanel } from "@/componen
 import { agentLabel } from "@/lib/agents";
 import type { ArtifactFile } from "@/lib/inferFilename";
 import type { LiveRun } from "@/lib/liveRun";
-import { useStageView, withStage } from "@/lib/stage/store";
+import { getStage, useStageView, withStage } from "@/lib/stage/store";
 import { namesOf, upcomingWords, type Beat, type Decision, type StoryStep } from "@/lib/story";
 import type { SpecialistResult } from "@/lib/types";
 
@@ -81,7 +81,14 @@ export default function RunScreen({
     () => withStage((stage) => stage.label(Array.from(names.current?.children ?? []) as HTMLElement[], orbit.current)),
     [teamKey]
   );
-  useEffect(() => () => void withStage((stage) => stage.label([], null)), []);
+  useEffect(() => {
+    // The stage aims at this screen, so it measures it once it is here.
+    const forget = withStage((stage) => stage.settle(false));
+    return () => {
+      forget();
+      getStage()?.label([], null);
+    };
+  }, []);
 
   const asking = beat?.kind === "ask";
   const panel = !beat ? null : beat.kind === "plan" ? (
@@ -127,7 +134,7 @@ export default function RunScreen({
       <div data-anchor="hub" className="run-hub">
         {asking && (
           <HoldToAllow
-            label={`Allow ${namesOf(beat.ids)}${beat.tool?.tool ? ` to use ${beat.tool.tool}` : " to start"}`}
+            label={`${namesOf(beat.ids)}${beat.tool?.tool ? ` to use ${beat.tool.tool}` : " to start"}`}
             answered={!now || Boolean(beat.decision)}
             onAllow={() => onAnswer("approve")}
           />

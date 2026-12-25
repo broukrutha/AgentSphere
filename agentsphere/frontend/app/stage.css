@@ -162,7 +162,7 @@
   --fit: 84;
   top: 37%;
   transform: translateY(-50%);
-  font-size: min(42vh, calc((100vw - 2 * var(--gut)) / 6.16));
+  font-size: min(42vh, calc((100vw - 2 * var(--gut)) / 5.75));
   color: var(--night);
 }
 .mark .row {
@@ -365,6 +365,9 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
   resize: none;
   font-size: 18px;
   line-height: 28px;
+}
+.on-field .prompt-bar textarea:focus-visible {
+  outline: 0;
 }
 .prompt-bar textarea::placeholder {
   color: #6a5a94;
@@ -916,9 +919,15 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
   }
   .mark .row {
     --base: 78;
+    --fit: 78;
     line-height: 0.98;
+    font-size: min(19vh, calc((100vw - 2 * var(--gut)) / 2.455));
+  }
+  .mark .row + .row {
+    font-size: min(19vh, calc((100vw - 2 * var(--gut)) / 2.94));
   }
   .composer h1 {
+    white-space: nowrap;
     margin-bottom: 12px;
     font-size: min(24px, 5.6vw);
   }

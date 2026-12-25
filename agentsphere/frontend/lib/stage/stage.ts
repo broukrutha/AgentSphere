@@ -330,7 +330,8 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
       spec: { kind: "dust" },
       dot: 2.2,
       push: 0.6,
-      place: (put) => everyone(put, 0, 0, 0, 1, 0, ink, 0.6),
+      // It settles on the floor beside the text, or just above it on a phone.
+      place: (put) => everyone(put, L.ux, small ? 0.3 : 0, 0, small ? 0.5 : 1, 0, ink, 0.6),
     }),
     icon: (id: string, tone: number[]): Pose => ({
       spec: { kind: "icon", id },
@@ -931,7 +932,7 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
       return { x: (((X * k) / asp + 1) / 2) * W, y: ((1 - Y * k) / 2) * H, z: Z };
     };
     if (path) {
-      path.style.opacity = String(shown * 0.55);
+      path.style.opacity = String(small && !gl ? 0 : shown * 0.55);
       if (shown > 0.01) {
         let d = "";
         for (let i = 0; i <= 72; i++) {
@@ -948,10 +949,10 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
     });
     names.forEach((el, i) => {
       const place = orbit(i);
-      const at = onScreen({ ...place, y: place.y - iconSize(i, names.length) * 1.12 });
+      const at = onScreen({ ...place, y: place.y - (gl ? iconSize(i, names.length) * 1.12 : -0.03) });
       // A name behind a bigger icon gives way to it.
       const free = Math.min(...icons.map((other, k) => (k === i || other.z <= icons[i].z ? 1 : clamp((Math.hypot(other.x - at.x, other.y - at.y - 14) - other.r - 18) / 24))));
-      const opacity = small ? 0 : shown * free * lerp(0.75, 1, clamp((at.z + 0.5) / 0.7)) * (1 - clamp(heat[i].heat * 1.5));
+      const opacity = small ? 0 : !gl ? shown : shown * free * lerp(0.75, 1, clamp((at.z + 0.5) / 0.7)) * (1 - clamp(heat[i].heat * 1.5));
       el.style.transform = `translate(${at.x.toFixed(1)}px,${at.y.toFixed(1)}px) translate(-50%,0)`;
       el.style.opacity = opacity.toFixed(3);
     });
@@ -1063,7 +1064,7 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
     tell,
     launch,
     /** Measures again after something on the page moved; the points glide there. */
-    settle: () => layout(true),
+    settle: (glide = true) => layout(glide),
     /** A ripple through the sphere, for typing and picking. */
     pulse(strength: number) {
       if (RM || calm || scene.name !== "home" || launching) return;

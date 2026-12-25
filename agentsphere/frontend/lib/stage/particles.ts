@@ -226,8 +226,8 @@ export function createParticles(canvas: HTMLCanvasElement, count: number) {
       case "dust":
         // What is left when a run stops: everything has dropped to the floor.
         at = () => {
-          const x = (random() - 0.5) * 2.4;
-          return [x, -0.86 + 0.16 * random() * random() + 0.05 * Math.sin(x * 5), (random() - 0.5) * 1.6];
+          const x = (random() + random() - 1) * 0.95;
+          return [x, -0.7 + 0.16 * random() * random() + 0.05 * Math.sin(x * 5), (random() - 0.5) * 0.7];
         };
         break;
       case "planets":

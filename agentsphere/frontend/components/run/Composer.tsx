@@ -72,8 +72,9 @@ const Composer = forwardRef<HTMLElement, ComposerProps>(function Composer(
   useLayoutEffect(() => {
     const el = field.current;
     if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
+    // Empty: one row. scrollHeight would count a placeholder that wraps.
+    el.style.height = value ? "auto" : "";
+    if (value) el.style.height = `${el.scrollHeight}px`;
   }, [value]);
 
   const canRun = value.trim() !== "" && connection === "connected";
@@ -143,7 +144,7 @@ const Composer = forwardRef<HTMLElement, ComposerProps>(function Composer(
               getStage()?.pulse(0.14);
             }}
             onKeyDown={onKeyDown}
-            placeholder={connection === "connecting" ? "Connecting to the backend…" : "Describe the work"}
+            placeholder={connection === "connecting" ? "Connecting…" : "Describe the work"}
           />
           <button type="submit" disabled={!canRun} className="pill">
             Run
