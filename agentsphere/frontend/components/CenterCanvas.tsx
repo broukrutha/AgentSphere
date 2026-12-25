@@ -104,14 +104,19 @@ function FlowInner({ nodes, edges, layoutSignature }: FlowInnerProps) {
 
   useEffect(() => {
     if (nodes.length === 0) return;
-    const id = window.requestAnimationFrame(() => {
+    const runFit = () => {
       const padding =
         typeof window !== "undefined" && window.innerWidth < 640
           ? MOBILE_FIT_PADDING
           : DESKTOP_FIT_PADDING;
-      fitView({ padding, duration: 300 });
-    });
-    return () => window.cancelAnimationFrame(id);
+      fitView({ padding, duration: 250, minZoom: 0.3, maxZoom: 1.0 });
+    };
+    const rafId = window.requestAnimationFrame(runFit);
+    const timerId = window.setTimeout(runFit, 180);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
+    };
   }, [layoutSignature, nodes.length, fitView]);
 
   return (
@@ -120,17 +125,17 @@ function FlowInner({ nodes, edges, layoutSignature }: FlowInnerProps) {
       edges={edges}
       nodeTypes={nodeTypes}
       nodesDraggable={false}
-      fitViewOptions={{ padding: DESKTOP_FIT_PADDING }}
+      fitViewOptions={{ padding: DESKTOP_FIT_PADDING, minZoom: 0.3, maxZoom: 1.0 }}
       proOptions={{ hideAttribution: true }}
       panOnScroll
       zoomOnScroll={false}
-      minZoom={0.5}
+      minZoom={0.3}
       maxZoom={1.5}
     >
       <Background variant={BackgroundVariant.Dots} gap={22} size={1} color="rgba(124,58,237,0.12)" />
-      {/* Hidden on phones: the prompt bar covers them there, and pinch-zoom
-          and drag do the same job on touch screens. */}
-      <Controls showInteractive={false} className="max-sm:!hidden" />
+      {/* Offset above the floating prompt bar on desktop; hidden on phones where
+          pinch-zoom and drag handle navigation. */}
+      <Controls showInteractive={false} className="max-sm:!hidden !bottom-[104px] !left-3" />
     </ReactFlow>
   );
 }

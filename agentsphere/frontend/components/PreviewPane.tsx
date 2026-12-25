@@ -67,7 +67,7 @@ export default function PreviewPane({ files }: { files: PreviewFile[] }) {
         </select>
       )}
 
-      <div className="min-h-0 flex-1">
+      <div className="min-h-0 flex-1 overflow-y-auto">
         {kind === "html" && (
           <iframe
             title={`Preview of ${current.path}`}
@@ -75,7 +75,7 @@ export default function PreviewPane({ files }: { files: PreviewFile[] }) {
             // No allow-same-origin, allow-forms, or allow-popups: generated code
             // runs strictly isolated from this app's cookies, storage, DOM, and navigation.
             sandbox="allow-scripts"
-            className="h-full w-full rounded-lg border border-border bg-white"
+            className="h-full min-h-[240px] w-full rounded-lg border border-border bg-white"
           />
         )}
 
