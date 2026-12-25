@@ -36,6 +36,9 @@ back as real, previewable, downloadable files.
   every other generated file (the Auto-Route menu → *Refine <agent>*).
 - **Real files out.** The merger emits `### path` + fenced blocks. The UI renders
   code, previews HTML/SVG/Markdown/CSV, and exports a ZIP or uploads to S3.
+- **At home on any screen.** Light and dark themes, a command palette
+  (<kbd>Ctrl</kbd>/<kbd>⌘</kbd> <kbd>K</kbd>) that reaches every page, workspace and
+  agent, and a one-pane layout with a tab bar on phones and tablets.
 
 ## Architecture
 
@@ -183,7 +186,7 @@ also carry `replay: true`):
 | Type | Fields | Meaning |
 |---|---|---|
 | `RUN_STATUS` | `status`: `running` \| `paused` \| `completed` \| `cancelled` \| `error`, `tokens`, `elapsed_ms` | The run as a whole |
-| `NODE_UPDATE` | `node`, `status`: `running` \| `pending` \| `completed` \| `error` \| `cancelled`, `log`, `depth`, `model`, `latency_ms`, `sources` | A step started or finished. `pending` carries `gated`: only gated steps ask for approval |
+| `NODE_UPDATE` | `node`, `status`: `running` \| `pending` \| `completed` \| `error` \| `cancelled` \| `skipped`, `log`, `depth`, `model`, `latency_ms`, `sources` | A step started or finished. `pending` carries `gated`: only gated steps ask for approval. `skipped` means you denied it |
 | `NODE_STREAM` | `node`, `delta` (or `reset: true`) | Text the step is writing, batched every 50 ms |
 | `NODE_ACTIVITY` | `node`, `phase`: `model` \| `fallback` \| `retry` \| `plan` \| `search` \| `sources` \| `tool` …, `label` | Progress notes: model answering, fallback, queries, sources |
 
@@ -228,23 +231,32 @@ cd agentsphere/frontend && npm run typecheck && npm run lint && npm test && npm 
 
 | Metric | Value |
 |---|---|
-| Backend tests | 259 (250 without Postgres), ~6 s |
+| Backend tests | 259 (250 without Postgres), ~7 s |
 | Backend coverage (`core` + `main`) | 94% with the Postgres suite (CI fails under 90%) |
-| Frontend tests (vitest) | 78, under 1 s |
+| Frontend tests (vitest) | 113, under 1 s |
 | Lint | ruff and ESLint (Next.js + React Hooks rules): clean |
 | `npm audit` | 0 vulnerabilities |
-| Accessibility (axe, WCAG 2 A/AA) | 0 violations, including a live run (paused, streaming, finished) |
-| Lighthouse, desktop | 100 performance, accessibility, best practices, SEO |
-| Lighthouse, mobile | 98 performance on `/` and `/agents`, 86–91 on `/workspaces` (its list paints after the data loads); 100 accessibility, best practices, SEO |
-| Workspace route first-load JS | 282 kB (language grammars load on demand) |
+| Accessibility (axe, WCAG 2.2 A/AA) | 0 violations on every page in both themes, on desktop and phone, and during a live run (streaming, paused, finished) |
+| Lighthouse, desktop | 98–100 performance; 100 accessibility, best practices, SEO |
+| Lighthouse, mobile | 97 performance on `/`, 93 on `/workspaces`, 86 on `/agents` (its prompt editor paints after the data loads); 100 accessibility, best practices, SEO |
+| Workspace route first-load JS | 247 kB (language grammars, previews and dialogs load on demand) |
 
 Groq and Gemini are scripted in tests (streaming, retries, fallback, grounded
 search, stalls), so nothing is ever sent to either. CI runs both suites on
 every push and pull request, with a real Postgres service.
 
+### Changing the UI
+
+[`design-system/agentsphere/MASTER.md`](design-system/agentsphere/MASTER.md) has the
+colors, type, component classes, step states and motion rules. Claude Code also
+picks up the [UI/UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill)
+skill from `.claude/skills/ui-ux-pro-max` (MIT licensed; needs Python 3 for its search script).
+
 ## Project layout
 
 ```
+.claude/skills/ui-ux-pro-max/ UI/UX guidance for Claude Code
+design-system/agentsphere/    Design tokens, components and motion rules
 agentsphere/
 ├── backend/
 │   ├── main.py               FastAPI app: REST, WebSocket streaming, HITL, export
@@ -264,9 +276,9 @@ agentsphere/
 │   └── tests/                pytest suites (+ a tiny MCP echo server fixture)
 └── frontend/
     ├── app/                  Routes: /, /workspace/[id], /workspaces, /agents, /mcp, /logs
-    ├── components/           Canvas, live view, run bar, output viewer, preview, registry, MCP and logs pages
+    ├── components/           Canvas, live view, run bar, output viewer, command palette, dialogs, pages
     ├── hooks/                useAgentSocket (WS + reconnect), useTicker (one shared clock), useMotion
-    ├── lib/                  Live run reducer, artifact parsing, preview helpers, providers, motion tokens
+    ├── lib/                  Live run reducer, graph layout, artifact parsing, theme, API client, motion
     └── tests/                vitest suites
 ```
 
@@ -288,4 +300,4 @@ agentsphere/
 - **Warning about the `vector` extension**: harmless. Memory search uses
   Postgres full-text search, so pgvector is not needed.
 - **A run waits forever**: a node is pending approval. Approve or deny it in
-  the output panel or on the graph node.
+  the run bar or on the graph node.
