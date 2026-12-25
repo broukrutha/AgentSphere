@@ -82,7 +82,12 @@ before the first paint.
   on the stage, 15px controls, 13px in Details. Fields are 16px on phones, or iOS
   zooms in on focus.
 - Sentence case and plain words. Buttons say what they do: "Deny and skip it",
-  "Watch it again".
+  "Watch it again". Errors say what went wrong and what to do next; model names and
+  status codes go to the server log.
+- Times are relative in lists ("5 min ago"), with the full date as the title.
+  Never show an id where there is a name.
+- Text that is still being written reads as text: `lib/plain.ts` holds back half a
+  table row and any loose Markdown.
 
 ## Screens
 
@@ -123,6 +128,10 @@ each beat its part of one GSAP timeline.
 | Done | Done | The core opens into the sheet your result is on | Violet |
 | Stopped, failed | Stopped, Failed | They drop to the floor | Neutral |
 
+While agents work in parallel, the panel stays with one until it is done
+(`useFollowed`); the chips switch. While it searches, the panel lists the searches.
+A failed run offers **Try again** first, and a stopped one **Start again**.
+
 To add a beat: extend `buildStory`, then `append` and `leave` in the stage. Use
 `tween()` there rather than `gsap.to`, so that it also plays backwards.
 
@@ -138,6 +147,13 @@ React lays out the page and marks spots with `data-anchor` (`hub`, `ring`, `shee
 `icon`, `room`). The stage measures those and aims the points at them, so never
 position particles by hand. A panel beside the page calls `stage.room()`.
 
+- Giant words start at the left edge, in line with the text below them.
+- **Details** beside the run shows the result, so the result sheet steps back while
+  it is open, and agent names on the orbit go when there is no room for them.
+- Text that grows has a height in whole lines (`lh`), so no line is cut in half.
+  Where space is short, drop a level (the tasks in the plan, the step names on the
+  timeline) before making text smaller.
+
 ## Motion rules
 
 - Motion explains something. Only the particles drift on their own, and the command
@@ -146,10 +162,19 @@ position particles by hand. A panel beside the page calls `stage.room()`.
 - The server renders the orbit and question before the stage starts. On screens
   up to 480px high, the prompt takes the space of the illustration.
 - **Reduced motion**: no drift, no flights. Words and colours fade, and points are
-  simply in their next place.
+  simply in their next place. A frame is only drawn when it differs from the last
+  one, so anything new that a frame depends on belongs in `signature`.
+- The launch letters are violet on a light page and white on a dark one.
 - **No WebGL** (`html.no-gl`): words, colours and text still tell the run. The ring
   is drawn in CSS and agents show their icon.
 - A slow GPU gets fewer pixels first, then every other frame.
+
+## Focus
+
+- A sheet or dialog opens with focus on its `[data-autofocus]` element, and gives it
+  back when it closes.
+- When a step ends, its buttons go with it. `RunScreen` then takes the focus, so the
+  next Tab reaches the next step's button and not the top of the page.
 
 ## Before merging a UI change
 
