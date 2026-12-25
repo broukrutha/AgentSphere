@@ -42,6 +42,44 @@ export function useStaggerIn(
   );
 }
 
+/**
+ * Rows that stay in a list glide to their new place when others leave or come
+ * back, so a delete or a filter never makes the list jump. Call the returned
+ * function right before the change; `dependencies` say when it has rendered.
+ */
+export function useGlide(scope: RefObject<HTMLElement | null>, selector: string, dependencies: unknown[]) {
+  const before = useRef<Map<HTMLElement, number> | null>(null);
+  // Relative to the list, so scrolling in between does not count as moving.
+  const topOf = (el: HTMLElement) => el.getBoundingClientRect().top - (scope.current?.getBoundingClientRect().top ?? 0);
+  const rows = () => gsap.utils.toArray<HTMLElement>(selector, scope.current).slice(0, 40);
+
+  useGSAP(
+    () => {
+      const was = before.current;
+      before.current = null;
+      if (!was) return;
+      gsap.matchMedia().add(MOTION_OK, () => {
+        rows().forEach((row) => {
+          gsap.killTweensOf(row);
+          gsap.set(row, { clearProps: "transform,opacity" });
+          const from = was.get(row);
+          if (from === undefined) {
+            row.dataset.staggered = "1";
+            gsap.from(row, { opacity: 0, duration: DURATION.base, ease: EASE.soft, clearProps: "opacity" });
+          } else if (from !== topOf(row)) {
+            gsap.from(row, { y: from - topOf(row), duration: DURATION.base, ease: EASE.out, clearProps: "transform" });
+          }
+        });
+      });
+    },
+    { scope, dependencies }
+  );
+
+  return () => {
+    before.current = new Map(rows().map((row) => [row, topOf(row)]));
+  };
+}
+
 export interface IndicatorBox {
   x: number;
   y: number;

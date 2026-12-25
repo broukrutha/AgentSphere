@@ -89,11 +89,16 @@ so other pages do not download its plugins).
 | Card | Settles, shakes or nudges once | Done, failed, needs you |
 | Canvas camera | Follows the working row | Where to look; dragging turns it off |
 | Tabs | The highlight slides | Where you came from |
+| Starting a run | The welcome's orchestrator tile flies into its card (`useHandoff`) | They are the same thing |
+| Lists | Rows glide to their new place (`useGlide`) | What left, and that the rest stayed |
 | Welcome | Agents fan out; an example sends packets | Which agents that prompt uses |
 
 Rules:
 
 - Motion explains something. Only work in progress loops.
+- Continuity over cuts: when something becomes something else, or moves, show it
+  travel. This is what the best work in the [GSAP showcase](https://gsap.com/showcase/)
+  has in common. Its scroll scenes and full-screen type suit a landing page, not a tool.
 - Animate transform, opacity and SVG strokes only.
 - First paint never waits for JavaScript: page entrances are CSS
   (`data-reveal`), and text is in the server's HTML.

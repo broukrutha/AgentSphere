@@ -8,7 +8,7 @@ import { Copy, LayoutGrid, Loader2, Plus, RefreshCcw, Search, Trash2 } from "luc
 import LoadError from "@/components/LoadError";
 import PageHeader from "@/components/PageHeader";
 import PageNav from "@/components/PageNav";
-import { useStaggerIn } from "@/hooks/useMotion";
+import { useGlide, useStaggerIn } from "@/hooks/useMotion";
 import { reasonOf } from "@/lib/api";
 import { toast } from "@/lib/toast";
 import {
@@ -53,6 +53,7 @@ export default function WorkspacesDashboard() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const listRef = useRef<HTMLUListElement>(null);
   useStaggerIn(listRef, "[data-stagger]", [workspaces]);
+  const glide = useGlide(listRef, "[data-stagger]", [workspaces, filter]);
 
   const load = useCallback(async () => {
     setRefreshing(true);
@@ -91,6 +92,7 @@ export default function WorkspacesDashboard() {
   const remove = async () => {
     if (!deleting) return;
     await deleteWorkspace(deleting.thread_id);
+    glide();
     setWorkspaces((items) => items?.filter((item) => item.thread_id !== deleting.thread_id) ?? null);
     toast(`Deleted “${deleting.name || UNTITLED}”`, "success");
   };
@@ -130,7 +132,10 @@ export default function WorkspacesDashboard() {
               <input
                 type="search"
                 value={filter}
-                onChange={(event) => setFilter(event.target.value)}
+                onChange={(event) => {
+                  glide();
+                  setFilter(event.target.value);
+                }}
                 aria-label="Filter workspaces"
                 placeholder="Filter by name or id"
                 className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-muted focus-visible:outline-none"
