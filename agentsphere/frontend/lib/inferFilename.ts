@@ -50,12 +50,12 @@ export interface ArtifactFile {
   language: string;
 }
 
+const FILE_BLOCK = /^### ([^\r\n]+)\r?\n```([^\r\n]*)\r?\n([\s\S]*?)\r?\n```\s*$/gm;
+
 /** Parse the strict ### filename + fenced block format emitted by the merger. */
 export function parseFinalArtifact(artifact: string): ArtifactFile[] {
   const files: ArtifactFile[] = [];
-  const pattern = /^### ([^\r\n]+)\r?\n```([^\r\n]*)\r?\n([\s\S]*?)\r?\n```\s*$/gm;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(artifact)) !== null) {
+  for (const match of artifact.matchAll(FILE_BLOCK)) {
     const path = match[1].trim().replace(/\\/g, "/");
     if (!path || path.startsWith("/") || path.split("/").some((part) => part === "..")) continue;
     files.push({ path, content: match[3], language: match[2].trim() || "text" });
@@ -63,34 +63,39 @@ export function parseFinalArtifact(artifact: string): ArtifactFile[] {
   return files;
 }
 
+/** Whatever the merger wrote around the files, so showing files loses nothing. */
+export function artifactProse(artifact: string): string {
+  return artifact.replace(FILE_BLOCK, "").trim();
+}
+
 export function inferFilename(label: string, content: string): InferredFile {
-  // 1. Look for a fenced code block's language hint first — most reliable signal.
-  const fenceMatch = content.match(/```(\w+)/);
-  if (fenceMatch) {
-    const lang = fenceMatch[1].toLowerCase();
-    const ext = FENCE_LANG_TO_EXT[lang];
-    if (ext) {
-      return { filename: `${slugify(label)}.${ext}`, language: lang, isCode: true };
-    }
+  // 1. The label already is a filename: its extension decides.
+  const extension = label.match(/\.([a-z0-9]+)$/i)?.[1].toLowerCase();
+  if (extension === "md" || extension === "markdown") {
+    return { filename: label, language: "markdown", isCode: false };
   }
-
-  const extensionMatch = label.match(/\.([a-z0-9]+)$/i);
-  if (extensionMatch) {
-    const extension = extensionMatch[1].toLowerCase();
+  if (extension) {
     const language = Object.entries(FENCE_LANG_TO_EXT).find(([, ext]) => ext === extension)?.[0];
-    if (language) {
-      return { filename: label, language, isCode: true };
+    return { filename: label, language: language ?? "text", isCode: true };
+  }
+
+  // 2. The whole answer is one fenced block: it is that kind of file. Prose
+  // that merely contains a snippet (a review, a plan) stays a document.
+  const lang = stripCodeFence(content) !== content ? content.match(/^```(\w+)/)?.[1].toLowerCase() : undefined;
+  if (lang && FENCE_LANG_TO_EXT[lang]) {
+    return { filename: `${slugify(label)}.${FENCE_LANG_TO_EXT[lang]}`, language: lang, isCode: true };
+  }
+
+  // 3. Fall back to matching the specialist's label against common role names.
+  if (!content.includes("```")) {
+    for (const hint of LABEL_HINTS) {
+      if (hint.pattern.test(label)) {
+        return { filename: `${hint.base}.${hint.ext}`, language: hint.lang, isCode: true };
+      }
     }
   }
 
-  // 2. Fall back to matching the specialist's label against common role names.
-  for (const hint of LABEL_HINTS) {
-    if (hint.pattern.test(label)) {
-      return { filename: `${hint.base}.${hint.ext}`, language: hint.lang, isCode: true };
-    }
-  }
-
-  // 3. Default: treat as a markdown document, rendered with ReactMarkdown as before.
+  // 4. Default: a markdown document.
   return { filename: `${slugify(label)}.md`, language: "markdown", isCode: false };
 }
 
@@ -99,5 +104,6 @@ export function inferFilename(label: string, content: string): InferredFile {
 // viewer instead of inside a markdown-rendered fence.
 export function stripCodeFence(content: string): string {
   const match = content.match(/^```\w*\n([\s\S]*?)\n?```\s*$/);
-  return match ? match[1] : content;
+  // Several blocks in a row also start and end with a fence.
+  return match && !/^```/m.test(match[1]) ? match[1] : content;
 }

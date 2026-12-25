@@ -1,46 +1,30 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Loader2, Sparkles, X } from "lucide-react";
+import { LayoutGrid, Loader2 } from "lucide-react";
+import Dialog from "@/components/Dialog";
 
 interface NewWorkspaceModalProps {
   open: boolean;
   defaultName?: string;
   onClose: () => void;
+  /** Rejecting keeps the dialog open and shows the error. */
   onConfirm: (name: string) => Promise<void>;
 }
 
-export default function NewWorkspaceModal({
-  open,
-  defaultName = "",
-  onClose,
-  onConfirm,
-}: NewWorkspaceModalProps) {
-  const [mounted, setMounted] = useState(false);
-  const [visible, setVisible] = useState(false);
+export default function NewWorkspaceModal({ open, defaultName = "", onClose, onConfirm }: NewWorkspaceModalProps) {
   const [name, setName] = useState(defaultName);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Mount first, then flip `visible` on the next frame so the blur/fade
-  // transition plays in; on close, fade out and unmount after 200ms.
   useEffect(() => {
-    if (open) {
-      setName(defaultName);
-      setError("");
-      setSaving(false);
-      setMounted(true);
-      const raf = requestAnimationFrame(() => {
-        setVisible(true);
-        inputRef.current?.focus();
-        inputRef.current?.select();
-      });
-      return () => cancelAnimationFrame(raf);
-    }
-    setVisible(false);
-    const timer = setTimeout(() => setMounted(false), 200);
-    return () => clearTimeout(timer);
+    if (!open) return;
+    setName(defaultName);
+    setError("");
+    setSaving(false);
+    const frame = requestAnimationFrame(() => inputRef.current?.select());
+    return () => cancelAnimationFrame(frame);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -48,7 +32,8 @@ export default function NewWorkspaceModal({
     event.preventDefault();
     const trimmed = name.trim();
     if (!trimmed) {
-      setError("Please enter a name.");
+      setError("Enter a name for the workspace.");
+      inputRef.current?.focus();
       return;
     }
     setSaving(true);
@@ -57,82 +42,52 @@ export default function NewWorkspaceModal({
       await onConfirm(trimmed);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create workspace.");
+      setError(err instanceof Error ? err.message : "Could not create the workspace. Try again.");
       setSaving(false);
     }
   };
 
-  if (!mounted) return null;
-
   return (
-    <div
-      className={`fixed inset-0 z-50 flex items-center justify-center p-4 transition-all duration-200 ${
-        visible
-          ? "bg-slate-900/25 opacity-100 backdrop-blur-md"
-          : "bg-slate-900/0 opacity-0 backdrop-blur-none"
-      }`}
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !saving) onClose();
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && !saving) onClose();
-      }}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Name your workspace"
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="New workspace"
+      description="Each workspace keeps its own runs, files and results."
+      icon={LayoutGrid}
+      locked={saving}
     >
-      <form
-        onSubmit={submit}
-        className={`glass-panel !bg-white/90 w-full max-w-md p-6 transition-transform duration-200 ${
-          visible ? "scale-100" : "scale-95"
-        }`}
-      >
-        <div className="mb-4 flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-accent to-accent-dim shadow-glow">
-              <Sparkles size={16} className="text-white" />
-            </div>
-            <div>
-              <h2 className="text-base font-semibold text-gray-900">New workspace</h2>
-              <p className="text-xs text-gray-500">Give it a name you will recognise later.</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={saving}
-            aria-label="Close"
-            className="rounded-md p-1.5 text-gray-400 hover:bg-white/60 hover:text-gray-700"
-          >
-            <X size={15} />
-          </button>
-        </div>
-
-        <label className="block text-sm font-medium text-gray-700">
-          Workspace name
+      <form onSubmit={(event) => void submit(event)} noValidate className="p-5">
+        <label className="block text-[13px] font-medium text-ink">
+          Name
           <input
             ref={inputRef}
+            data-autofocus
             value={name}
             onChange={(event) => setName(event.target.value)}
             maxLength={80}
             disabled={saving}
-            placeholder="e.g. Landing page redesign"
-            className="field mt-2"
+            autoComplete="off"
+            aria-invalid={Boolean(error)}
+            aria-describedby={error ? "workspace-name-error" : undefined}
+            placeholder="Landing page redesign"
+            className="field mt-1.5"
           />
         </label>
-
-        {error && <p className="mt-2 text-xs text-status-error">{error}</p>}
-
+        {error && (
+          <p id="workspace-name-error" role="alert" className="mt-2 break-words text-[13px] text-status-error-fg">
+            {error}
+          </p>
+        )}
         <div className="mt-5 flex justify-end gap-2">
-          <button type="button" onClick={onClose} disabled={saving} className="btn-ghost">
+          <button type="button" onClick={onClose} disabled={saving} className="btn btn-ghost">
             Cancel
           </button>
-          <button type="submit" disabled={saving} className="btn-primary disabled:opacity-60">
-            {saving && <Loader2 size={14} className="animate-spin" />}
+          <button type="submit" disabled={saving} className="btn btn-primary">
+            {saving && <Loader2 size={14} className="animate-spin" aria-hidden />}
             Create workspace
           </button>
         </div>
       </form>
-    </div>
+    </Dialog>
   );
 }

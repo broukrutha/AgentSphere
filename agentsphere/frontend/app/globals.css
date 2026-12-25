@@ -2,258 +2,605 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ---------------------------------------------------------------------------
+   Design tokens. Colors are "r g b" triplets so Tailwind can add opacity
+   (see tailwind.config.ts). Text tokens reach WCAG AA (4.5:1) on every
+   surface token of the same theme.
+   ------------------------------------------------------------------------ */
 :root {
-  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  color-scheme: light;
 
-  /* Canvas + surfaces — light, airy lavender-white workspace. Cards read as
-     pure white "floating" above a very faint lavender-grey canvas, with a
-     soft shadow doing the separation instead of a hard border. */
-  --canvas: #f5f6fa;
-  --canvas-grid: rgba(124, 58, 237, 0.06);
+  --canvas: 244 245 250;
+  --surface: 255 255 255;
+  --surface-raised: 249 250 253;
+  --surface-sunken: 238 240 247;
+  --line: 224 227 238;
+  --line-strong: 196 201 220;
 
-  --surface-card: rgba(245, 246, 250, 0.62);
-  --surface-card-hover: rgba(250, 250, 253, 0.72);
-  --surface-panel: rgba(245, 246, 250, 0.68);
-  --surface-border: rgba(255, 255, 255, 0.72);
-  --surface-border-hover: rgba(124, 58, 237, 0.18);
+  --ink: 18 20 29;
+  --ink-soft: 63 70 89;
+  --ink-muted: 91 99 120;
 
-  --glass-blur: 22px;
-  --glass-saturate: 125%;
-  --surface-glow: 0 1px 2px rgba(15, 23, 42, 0.04),
-    0 14px 32px -18px rgba(15, 23, 42, 0.24),
-    0 6px 18px -14px rgba(76, 29, 149, 0.12);
-  --surface-glow-active: 0 0 0 1.5px rgba(124, 58, 237, 0.45),
-    0 0 0 5px rgba(124, 58, 237, 0.08),
-    0 14px 34px -14px rgba(76, 29, 149, 0.28);
+  --accent: 124 58 237;
+  --accent-hover: 109 40 217;
+  --accent-fg: 109 40 217;
+  --accent-soft: 240 235 254;
 
-  /* Brand accent — violet, used for the logo mark, primary buttons, active
-     tabs/nav items, and the "running" status (the one state tied to the
-     brand color rather than a semaphore color). */
-  --accent: #7c3aed;
-  --accent-2: #8b5cf6;
-  --accent-soft: #ede9fe;
-  --accent-gradient: linear-gradient(135deg, #8b5cf6, #7c3aed);
+  --running: 124 58 237;
+  --running-fg: 109 40 217;
+  --running-soft: 240 235 254;
+  --stable: 16 185 129;
+  --stable-fg: 4 108 78;
+  --stable-soft: 222 246 235;
+  --pending: 217 119 6;
+  --pending-fg: 146 64 14;
+  --pending-soft: 254 240 212;
+  --error: 239 68 68;
+  --error-fg: 185 28 28;
+  --error-soft: 254 230 230;
 
-  /* Status colors — one hue per lifecycle state, reused across pills, node
-     borders, progress bars, and log tags. */
-  --status-running-bg: #ede9fe;
-  --status-running-fg: #7c3aed;
-  --status-running-dot: #7c3aed;
+  --shadow-panel: 0 1px 2px rgb(18 20 29 / 0.04), 0 10px 28px -20px rgb(18 20 29 / 0.22);
+  --shadow-float: 0 1px 2px rgb(18 20 29 / 0.06), 0 18px 44px -18px rgb(18 20 29 / 0.3);
+  --grid-dot: 124 58 237 / 0.13;
+}
 
-  --status-success-bg: #d7f5e9;
-  --status-success-fg: #047857; /* >= 4.5:1 on its pill background (WCAG AA) */
-  --status-success-dot: #10b981;
+.dark {
+  color-scheme: dark;
 
-  --status-warning-bg: #fdecc8;
-  --status-warning-fg: #92400e;
-  --status-warning-dot: #d97706;
+  --canvas: 10 12 19;
+  --surface: 17 20 30;
+  --surface-raised: 24 28 41;
+  --surface-sunken: 12 15 23;
+  --line: 37 42 59;
+  --line-strong: 62 69 94;
 
-  --status-idle-bg: #eef0f4;
-  --status-idle-fg: #4b5563;
-  --status-idle-dot: #9ca3af;
+  --ink: 236 238 246;
+  --ink-soft: 187 193 211;
+  --ink-muted: 146 153 176;
 
-  --status-error-bg: #fde2e2;
-  --status-error-fg: #b91c1c;
-  --status-error-dot: #ef4444;
+  --accent: 124 58 237;
+  --accent-hover: 139 77 246;
+  --accent-fg: 186 162 255;
+  --accent-soft: 37 28 66;
 
-  /* Warm HITL / approval-needed banner gradient (cream -> peach), distinct
-     from the amber "warning" status so an approval prompt stands out. */
-  --hitl-gradient: linear-gradient(135deg, #fdf6e3, #fcecce);
-  --hitl-icon-bg: #f59e0b;
+  --running: 155 122 255;
+  --running-fg: 186 162 255;
+  --running-soft: 37 28 66;
+  --stable: 52 211 153;
+  --stable-fg: 92 225 172;
+  --stable-soft: 15 42 34;
+  --pending: 245 176 65;
+  --pending-fg: 250 196 107;
+  --pending-soft: 46 34 17;
+  --error: 248 113 113;
+  --error-fg: 252 148 148;
+  --error-soft: 52 24 30;
 
-  --text-primary: #111827;
-  --text-secondary: #6b7280;
-  --text-muted: #9ca3af;
+  --shadow-panel: 0 1px 2px rgb(0 0 0 / 0.3), 0 14px 32px -22px rgb(0 0 0 / 0.9);
+  --shadow-float: 0 1px 2px rgb(0 0 0 / 0.4), 0 22px 48px -16px rgb(0 0 0 / 0.85);
+  --grid-dot: 186 162 255 / 0.11;
 }
 
 html,
 body {
-  background-color: var(--canvas);
-  color: var(--text-primary);
   height: 100%;
+  background-color: rgb(var(--canvas));
+  color: rgb(var(--ink));
 }
 
 * {
   box-sizing: border-box;
 }
 
-/* Slim, light scrollbars throughout the app */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background-color: #dcdeea;
-  border-radius: 8px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background-color: #c7cadd;
+/* Slim scrollbars throughout the app */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--line-strong)) transparent;
 }
 
-/* React Flow overrides so the canvas matches the light lavender workspace,
-   with a faint violet dot grid instead of a flat void. */
-.react-flow {
-  background-color: var(--canvas);
-  background-image: radial-gradient(var(--canvas-grid) 1px, transparent 1px);
-  background-size: 22px 22px;
+.no-scrollbar {
+  scrollbar-width: none;
 }
-.react-flow__attribution {
-  background: transparent !important;
-  color: var(--text-muted) !important;
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
-.react-flow__edge-path {
-  stroke: #d7d9e6;
-  stroke-width: 1.5;
+
+@layer components {
+  /* Surfaces ------------------------------------------------------------- */
+  .app-canvas {
+    min-height: 100vh;
+    min-height: 100dvh;
+    background-color: rgb(var(--canvas));
+    background-image: radial-gradient(rgb(var(--grid-dot)) 1px, transparent 1px);
+    background-size: 22px 22px;
+  }
+
+  .panel {
+    border: 1px solid rgb(var(--line));
+    border-radius: 14px;
+    background-color: rgb(var(--surface));
+    box-shadow: var(--shadow-panel);
+  }
+
+  .floating {
+    border: 1px solid rgb(var(--line));
+    border-radius: 14px;
+    background-color: rgb(var(--surface));
+    box-shadow: var(--shadow-float);
+  }
+
+  /* Controls ------------------------------------------------------------- */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 0 14px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      background-color 0.16s ease,
+      border-color 0.16s ease,
+      color 0.16s ease,
+      transform 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .btn:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  .btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+  .btn-sm {
+    min-height: 28px;
+    padding: 0 10px;
+    border-radius: 7px;
+    font-size: 12px;
+  }
+  .btn-primary {
+    background-color: rgb(var(--accent));
+    color: #fff;
+  }
+  .btn-primary:hover:not(:disabled) {
+    background-color: rgb(var(--accent-hover));
+  }
+  /* A disabled primary button is a quiet surface, not washed-out violet, so
+     its label stays readable. */
+  .btn-primary:disabled {
+    background-color: rgb(var(--surface-sunken));
+    border-color: rgb(var(--line));
+    color: rgb(var(--ink-muted));
+    opacity: 1;
+  }
+  .btn-ghost {
+    background-color: rgb(var(--surface));
+    border-color: rgb(var(--line));
+    color: rgb(var(--ink-soft));
+  }
+  .btn-ghost:hover:not(:disabled) {
+    background-color: rgb(var(--surface-sunken));
+    border-color: rgb(var(--line-strong));
+    color: rgb(var(--ink));
+  }
+  .btn-danger {
+    background-color: #c02626;
+    color: #fff;
+  }
+  .btn-danger:hover:not(:disabled) {
+    background-color: #a51d1d;
+  }
+  .btn-danger-ghost {
+    background-color: rgb(var(--surface));
+    border-color: rgb(var(--error) / 0.4);
+    color: rgb(var(--error-fg));
+  }
+  .btn-danger-ghost:hover:not(:disabled) {
+    background-color: rgb(var(--error-soft));
+  }
+  .btn-approve {
+    background-color: #047857;
+    color: #fff;
+  }
+  .btn-approve:hover:not(:disabled) {
+    background-color: #03684b;
+  }
+
+  .icon-btn {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    color: rgb(var(--ink-muted));
+    cursor: pointer;
+    transition:
+      background-color 0.16s ease,
+      color 0.16s ease;
+  }
+  .icon-btn:hover:not(:disabled) {
+    background-color: rgb(var(--surface-sunken));
+    color: rgb(var(--ink));
+  }
+  .icon-btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.4;
+  }
+  .icon-btn--danger:hover:not(:disabled) {
+    background-color: rgb(var(--error-soft));
+    color: rgb(var(--error-fg));
+  }
+
+  .field {
+    width: 100%;
+    border-radius: 9px;
+    border: 1px solid rgb(var(--line-strong));
+    background-color: rgb(var(--surface));
+    padding: 9px 12px;
+    font-size: 13px;
+    color: rgb(var(--ink));
+    outline: none;
+    transition:
+      border-color 0.16s ease,
+      box-shadow 0.16s ease;
+  }
+  .field::placeholder {
+    color: rgb(var(--ink-muted));
+  }
+  .field:focus {
+    border-color: rgb(var(--accent));
+    box-shadow: 0 0 0 3px rgb(var(--accent) / 0.18);
+  }
+  .field:disabled {
+    opacity: 0.6;
+  }
+
+  /* Slider. Set --filled to the value as a percentage. */
+  .range {
+    width: 100%;
+    height: 20px;
+    appearance: none;
+    background: transparent;
+    cursor: pointer;
+  }
+  .range::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, rgb(var(--accent)) var(--filled, 0%), rgb(var(--line-strong)) var(--filled, 0%));
+  }
+  .range::-moz-range-track {
+    height: 4px;
+    border-radius: 999px;
+    background: rgb(var(--line-strong));
+  }
+  .range::-moz-range-progress {
+    height: 4px;
+    border-radius: 999px;
+    background: rgb(var(--accent));
+  }
+  .range::-webkit-slider-thumb {
+    width: 16px;
+    height: 16px;
+    margin-top: -6px;
+    appearance: none;
+    border: 3px solid rgb(var(--surface));
+    border-radius: 999px;
+    background: rgb(var(--accent-fg));
+    box-shadow: 0 0 0 1px rgb(var(--accent-fg));
+  }
+  .range::-moz-range-thumb {
+    width: 11px;
+    height: 11px;
+    border: 3px solid rgb(var(--surface));
+    border-radius: 999px;
+    background: rgb(var(--accent-fg));
+    box-shadow: 0 0 0 1px rgb(var(--accent-fg));
+  }
+
+  .eyebrow {
+    font-size: 11px;
+    line-height: 16px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: rgb(var(--ink-muted));
+  }
+
+  .kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 5px;
+    border: 1px solid rgb(var(--line-strong));
+    border-radius: 5px;
+    background-color: rgb(var(--surface-raised));
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1;
+    color: rgb(var(--ink-muted));
+  }
+
+  /* Status --------------------------------------------------------------- */
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    line-height: 18px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .status-pill::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background-color: currentColor;
+    flex-shrink: 0;
+  }
+  .status-pill--running {
+    background-color: rgb(var(--running-soft));
+    color: rgb(var(--running-fg));
+  }
+  .status-pill--running::before {
+    animation: pulse-dot 1.4s ease-in-out infinite;
+  }
+  .status-pill--success {
+    background-color: rgb(var(--stable-soft));
+    color: rgb(var(--stable-fg));
+  }
+  .status-pill--warning {
+    background-color: rgb(var(--pending-soft));
+    color: rgb(var(--pending-fg));
+  }
+  .status-pill--error {
+    background-color: rgb(var(--error-soft));
+    color: rgb(var(--error-fg));
+  }
+  .status-pill--idle {
+    background-color: rgb(var(--surface-sunken));
+    color: rgb(var(--ink-muted));
+  }
+
+  /* Provider badges: one hue per provider so a fallback reads at a glance. */
+  .provider-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 100%;
+    padding: 0 7px 0 6px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 18px;
+    white-space: nowrap;
+  }
+  .provider-badge::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    flex-shrink: 0;
+    background: currentColor;
+  }
+  .provider-badge--groq {
+    color: #b03a08;
+    background: #fff1e8;
+    border-color: #fbd9c3;
+  }
+  .provider-badge--gemini {
+    color: #1d4ed8;
+    background: #e8f0ff;
+    border-color: #c9dcff;
+  }
+  .provider-badge--other {
+    color: rgb(var(--ink-muted));
+    background: rgb(var(--surface-sunken));
+    border-color: rgb(var(--line));
+  }
+  .dark .provider-badge--groq {
+    color: #ffb48a;
+    background: #35200f;
+    border-color: #56341c;
+  }
+  .dark .provider-badge--gemini {
+    color: #9dc0ff;
+    background: #14233f;
+    border-color: #223a66;
+  }
+
+  /* Graph ---------------------------------------------------------------- */
+  .node-card {
+    position: relative;
+    border: 1px solid rgb(var(--line-strong));
+    border-radius: 13px;
+    background-color: rgb(var(--surface));
+    box-shadow: var(--shadow-panel);
+    transition:
+      border-color 0.25s ease,
+      box-shadow 0.25s ease;
+  }
+  .node-card[data-status="skipped"],
+  .node-card[data-status="idle"] {
+    border-style: dashed;
+  }
+  .node-card[data-status="running"] {
+    border-color: rgb(var(--running));
+    box-shadow:
+      0 0 0 4px rgb(var(--running) / 0.16),
+      var(--shadow-float);
+  }
+  .node-card[data-status="completed"] {
+    border-color: rgb(var(--stable) / 0.55);
+  }
+  .node-card[data-status="pending"][data-gated="true"] {
+    border-color: rgb(var(--pending));
+    box-shadow:
+      0 0 0 4px rgb(var(--pending) / 0.18),
+      var(--shadow-float);
+  }
+  .node-card[data-status="error"] {
+    border-color: rgb(var(--error));
+    box-shadow: 0 0 0 4px rgb(var(--error) / 0.14);
+  }
+
+  .flow-edge {
+    fill: none;
+    stroke: rgb(var(--line-strong));
+    stroke-width: 1.5;
+  }
+  .flow-edge-progress {
+    fill: none;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke: rgb(var(--stable) / 0.75);
+  }
+  .flow-edge-progress[data-state="active"] {
+    stroke: rgb(var(--running));
+  }
+  .flow-packet {
+    fill: rgb(var(--running));
+  }
+
+  /* Progress bar. A running step has no honest percentage (a model answers
+     when it answers), so its bar is an indeterminate sweep. */
+  .progress-track {
+    height: 3px;
+    border-radius: 999px;
+    background-color: rgb(var(--surface-sunken));
+    overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    border-radius: 999px;
+    transform-origin: left;
+    background-color: rgb(var(--running));
+    transition: transform 0.4s ease;
+  }
+  .progress-indeterminate {
+    position: relative;
+    height: 100%;
+    overflow: hidden;
+  }
+  .progress-indeterminate::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: 40%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, transparent, rgb(var(--running)) 40%, rgb(var(--running)) 60%, transparent);
+    animation: progress-sweep 1.25s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+  }
+
+  /* Text being written right now ends in a soft blinking caret. In rendered
+     markdown it sits inside the last paragraph, heading or list item. */
+  p.live-caret::after,
+  .live-caret > article > :last-child:not(ul, ol, div)::after,
+  .live-caret > article > :is(ul, ol):last-child > li:last-child::after {
+    content: "";
+    display: inline-block;
+    width: 0.5em;
+    height: 1.05em;
+    margin-left: 2px;
+    vertical-align: text-bottom;
+    border-radius: 2px;
+    background: rgb(var(--running) / 0.8);
+    animation: caret-blink 1s steps(2, start) infinite;
+  }
+
+  /* Skeleton lines while something loads or a step thinks. */
+  .skeleton {
+    border-radius: 6px;
+    background: linear-gradient(
+      90deg,
+      rgb(var(--surface-sunken)) 0%,
+      rgb(var(--line)) 40%,
+      rgb(var(--surface-sunken)) 80%
+    );
+    background-size: 200% 100%;
+    animation: shimmer 1.4s linear infinite;
+  }
+
+  /* [n] citations: small raised chips that point at their source. */
+  .citation-link {
+    display: inline-block;
+    margin: 0 1px;
+    padding: 0 4px;
+    border-radius: 5px;
+    font-size: 0.75em;
+    font-weight: 600;
+    line-height: 1.5;
+    vertical-align: 0.25em;
+    text-decoration: none !important;
+    color: rgb(var(--accent-fg)) !important;
+    background: rgb(var(--accent-soft));
+  }
+  .citation-link:hover {
+    background: rgb(var(--accent) / 0.25);
+  }
 }
-.react-flow__edge.animated .react-flow__edge-path {
-  stroke: var(--accent);
+
+/* Hints that a tab strip scrolls sideways on narrow screens. */
+@media (max-width: 767px) {
+  .scroll-fade {
+    mask-image: linear-gradient(90deg, transparent, #000 10px, #000 calc(100% - 18px), transparent);
+  }
 }
-.react-flow__controls {
-  background-color: var(--surface-panel);
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  border: 1px solid var(--surface-border);
-  border-radius: 16px;
-  box-shadow: var(--surface-glow);
+
+/* The empty canvas's welcome. While a workspace loads we cannot tell whether
+   it is empty, except on a first visit: html.first-visit, set in <head>. */
+html:not(.first-visit) .hero-slot[data-pending="true"],
+.first-visit .first-visit-hidden {
+  display: none;
+}
+/* GSAP draws the picture; until then it holds its place, unseen. */
+.motion .hero-art:not([data-drawn]) {
+  visibility: hidden;
+}
+/* Each word rises out of its own line. The padding keeps descenders whole. */
+.hero-word {
+  display: inline-block;
   overflow: hidden;
+  padding-bottom: 0.14em;
+  margin-bottom: -0.14em;
+  vertical-align: top;
 }
-.react-flow__controls-button {
-  background-color: transparent;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.45);
-  color: var(--text-secondary);
+.hero-word > span {
+  display: inline-block;
 }
-.react-flow__controls-button:hover {
-  background-color: var(--surface-card-hover);
-  color: var(--text-primary);
+.motion .hero-word > span {
+  animation: hero-word 0.8s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
-.react-flow__minimap {
-  background-color: var(--surface-panel) !important;
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  border: 1px solid var(--surface-border);
-  border-radius: 16px;
+@keyframes hero-word {
+  from {
+    transform: translateY(115%);
+  }
 }
 
-/* Node card surface used by AgentGraphNode — white floating card, soft
-   violet-tinted shadow instead of a hard border, matching the reference. */
-.node-card {
-  background-color: var(--surface-card);
-  background-clip: padding-box;
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  border: 1px solid var(--surface-border);
-  border-radius: 16px;
-  box-shadow: var(--surface-glow);
-  position: relative;
-  overflow: hidden;
-  transition: box-shadow 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
+.late-notice {
+  animation: late-notice 0.3s ease 0.7s backwards;
 }
-.node-card:hover {
-  background-color: var(--surface-card-hover);
-  border-color: var(--surface-border-hover);
-}
-.node-card--active {
-  box-shadow: var(--surface-glow-active);
-  border-color: rgba(124, 58, 237, 0.35);
-}
-/* Status-tinted left border, e.g. green for a completed node, amber for one
-   awaiting approval — matches the colored card edges in the reference. */
-.node-card--success {
-  border-color: rgba(16, 185, 129, 0.35);
-}
-.node-card--warning {
-  border-color: rgba(217, 119, 6, 0.35);
-}
-.node-card--error {
-  border-color: rgba(239, 68, 68, 0.35);
+@keyframes late-notice {
+  from {
+    opacity: 0;
+  }
 }
 
-/* Status pill badges shown in the top-right of each node card */
-.status-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 9px;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-.status-pill::before {
-  content: "";
-  width: 5px;
-  height: 5px;
-  border-radius: 999px;
-  background-color: currentColor;
-  flex-shrink: 0;
-}
-.status-pill--running {
-  background-color: var(--status-running-bg);
-  color: var(--status-running-fg);
-}
-.status-pill--success,
-.status-pill--stable,
-.status-pill--ready {
-  background-color: var(--status-success-bg);
-  color: var(--status-success-fg);
-}
-.status-pill--warning,
-.status-pill--awaiting {
-  background-color: var(--status-warning-bg);
-  color: var(--status-warning-fg);
-}
-.status-pill--idle {
-  background-color: var(--status-idle-bg);
-  color: var(--status-idle-fg);
-}
-.status-pill--error {
-  background-color: var(--status-error-bg);
-  color: var(--status-error-fg);
-}
-
-/* Thin progress bar shown on running/in-progress nodes */
-.node-progress-track {
-  height: 3px;
-  border-radius: 999px;
-  background-color: #eef0f4;
-  overflow: hidden;
-}
-.node-progress-fill {
-  height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #8b5cf6, #7c3aed);
-  transition: width 0.4s ease;
-}
-.node-progress-fill--success {
-  background: linear-gradient(90deg, #34d399, #059669);
-}
-.node-progress-fill--warning {
-  background: linear-gradient(90deg, #fbbf24, #d97706);
-}
-
-/* Live run visuals -------------------------------------------------------
-   A running step has no honest percentage (a model answers when it answers),
-   so its bar is an indeterminate sweep instead of a fake fill. */
-.node-progress-indeterminate {
-  position: relative;
-  height: 100%;
-  width: 100%;
-  overflow: hidden;
-}
-.node-progress-indeterminate::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  width: 40%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, transparent, #8b5cf6 35%, #7c3aed 65%, transparent);
-  animation: progress-sweep 1.25s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+@keyframes pulse-dot {
+  50% {
+    opacity: 0.35;
+  }
 }
 @keyframes progress-sweep {
   from {
@@ -263,31 +610,10 @@ body {
     transform: translateX(260%);
   }
 }
-
-/* Text being written right now ends in a soft blinking caret. */
-.live-caret::after {
-  content: "";
-  display: inline-block;
-  width: 0.5em;
-  height: 1.05em;
-  margin-left: 2px;
-  vertical-align: text-bottom;
-  border-radius: 2px;
-  background: rgba(124, 58, 237, 0.75);
-  animation: caret-blink 1s steps(2, start) infinite;
-}
 @keyframes caret-blink {
   to {
     visibility: hidden;
   }
-}
-
-/* A shimmer for skeleton lines while a step thinks before its first word. */
-.live-shimmer {
-  background: linear-gradient(90deg, #eceef5 0%, #f7f7fb 40%, #eceef5 80%);
-  background-size: 200% 100%;
-  animation: shimmer 1.4s linear infinite;
-  border-radius: 6px;
 }
 @keyframes shimmer {
   from {
@@ -298,317 +624,21 @@ body {
   }
 }
 
-/* [n] citations: small raised chips that point at their source. */
-.citation-link {
-  display: inline-block;
-  margin: 0 1px;
-  padding: 0 4px;
-  border-radius: 5px;
-  font-size: 0.72em;
-  font-weight: 600;
-  line-height: 1.5;
-  vertical-align: 0.25em;
-  text-decoration: none !important;
-  color: #6d28d9 !important;
-  background: #ede9fe;
-  transition: background-color 0.15s ease;
+/* React Flow: the page's own dot grid shows through. */
+.react-flow {
+  --xy-background-color: transparent;
+  --xy-edge-stroke: rgb(var(--line-strong));
 }
-.citation-link:hover {
-  background: #ddd6fe;
-}
-
-/* Provider badges: one hue per provider so a fallback reads at a glance. */
-.provider-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  padding: 1px 7px 1px 5px;
-  border-radius: 999px;
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  line-height: 15px;
-  white-space: nowrap;
-  border: 1px solid transparent;
-}
-.provider-badge::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  flex-shrink: 0;
-  background: currentColor;
-}
-.provider-badge--groq {
-  color: #c2410c;
-  background: #fff1e8;
-  border-color: rgba(234, 88, 12, 0.18);
-}
-.provider-badge--gemini {
-  color: #1d4ed8;
-  background: #e8f0ff;
-  border-color: rgba(37, 99, 235, 0.18);
-}
-.provider-badge--other {
-  color: #4b5563;
-  background: #eef0f4;
-}
-
-/* Primary action button — the violet gradient pill used for "+ New Agent",
-   "Run Workflow" and "Approve" in the reference. */
-.btn-primary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 8px 16px;
-  border-radius: 10px;
-  background: var(--accent-gradient);
-  color: #ffffff;
-  font-size: 13px;
-  font-weight: 600;
-  box-shadow: 0 6px 16px -6px rgba(124, 58, 237, 0.55);
-  transition:
-    filter 0.2s ease,
-    transform 0.2s cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 0.2s ease;
-}
-.btn-primary:hover {
-  filter: brightness(1.06);
-  transform: translateY(-1px);
-  box-shadow: 0 10px 22px -8px rgba(124, 58, 237, 0.6);
-}
-.btn-primary:active {
-  transform: translateY(0) scale(0.98);
-  box-shadow: 0 4px 10px -6px rgba(124, 58, 237, 0.5);
-}
-
-/* Ghost / secondary button — e.g. "Deny", "Figma" in the reference */
-.btn-ghost {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 8px 16px;
-  border-radius: 10px;
-  background-color: #ffffff;
-  color: var(--text-secondary);
-  font-size: 13px;
-  font-weight: 600;
-  border: 1px solid var(--surface-border);
-  transition: background-color 0.15s ease, color 0.15s ease;
-}
-.btn-ghost:hover {
-  background-color: var(--surface-card-hover);
-  color: var(--text-primary);
-}
-
-/* HITL / human-approval banner used at the top of the output panel */
-.hitl-banner {
-  background: var(--hitl-gradient);
-  border: 1px solid #f6dfa8;
-  border-radius: 14px;
-}
-.hitl-icon {
-  background-color: var(--hitl-icon-bg);
-  color: #ffffff;
-}
-.hitl-required-pill {
-  background-color: #fbe4ab;
-  color: #92400e;
-  font-weight: 700;
-}
-
-/* Log level tags used in the System Events / Traces panel */
-.log-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  font-family: var(--font-mono);
-}
-.log-tag--info {
-  background-color: var(--status-idle-bg);
-  color: var(--text-secondary);
-}
-.log-tag--success {
-  background-color: var(--status-success-bg);
-  color: var(--status-success-fg);
-}
-.log-tag--warn {
-  background-color: var(--status-warning-bg);
-  color: var(--status-warning-fg);
-}
-.log-tag--routing {
-  background-color: var(--accent-soft);
-  color: var(--accent);
-}
-.log-tag--error {
-  background-color: var(--status-error-bg);
-  color: var(--status-error-fg);
-}
-/* Highlighted row for a log entry that needs attention (e.g. a WARN paused
-   for HITL), with a colored left rule like the reference. */
-.log-row--warn {
-  background-color: #fdf6e8;
-  border-left: 2px solid var(--status-warning-fg);
-}
-
-/* Code / SQL viewer syntax palette (light theme) */
-.code-viewer {
-  background-color: #f6f7fa;
-  color: #1f2937;
-  font-family: var(--font-mono);
-}
-.code-viewer .tok-keyword {
-  color: #7c3aed;
-  font-weight: 600;
-}
-.code-viewer .tok-type,
-.code-viewer .tok-constraint {
-  color: #d97706;
-  font-weight: 600;
-}
-.code-viewer .tok-string,
-.code-viewer .tok-default {
-  color: #d97706;
-}
-.code-viewer .tok-function {
-  color: #2563eb;
-}
-.code-viewer .tok-comment {
-  color: #9ca3af;
-  font-style: italic;
-}
-.code-viewer .tok-identifier {
-  color: #1f2937;
-}
-
-@keyframes fade-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-.animate-fade-in {
-  animation: fade-in 0.2s ease-out;
-}
-
-@keyframes menu-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes pulse-dot {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.35;
-  }
-}
-.status-pill--running::before {
-  animation: pulse-dot 1.4s ease-in-out infinite;
-}
-/* Floating glass architecture: canvas is the continuous background. */
-.glass-panel {
-  background: rgba(245, 246, 250, 0.62);
-  background-clip: padding-box;
-  backdrop-filter: blur(22px) saturate(125%);
-  -webkit-backdrop-filter: blur(22px) saturate(125%);
-  border: 1px solid rgba(255, 255, 255, 0.74);
-  border-radius: 18px;
-  box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.05),
-    0 18px 42px -22px rgba(15, 23, 42, 0.30),
-    0 8px 22px -18px rgba(76, 29, 149, 0.14);
-  position: relative;
-  overflow: hidden;
-}
-.glass-panel::before {
-  content: "";
-  position: absolute;
-  inset: 0;
+.react-flow__handle {
+  width: 9px !important;
+  height: 9px !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  border: 2px solid rgb(var(--surface)) !important;
+  background: rgb(var(--line-strong)) !important;
   pointer-events: none;
-  border-radius: inherit;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.52);
-}
-.app-canvas {
-  min-height: 100vh;
-  background-color: var(--canvas);
-  background-image: radial-gradient(var(--canvas-grid) 1px, transparent 1px);
-  background-size: 22px 22px;
-}
-.glass-floating {
-  background: rgba(245, 246, 250, 0.58);
-  backdrop-filter: blur(20px) saturate(125%);
-  -webkit-backdrop-filter: blur(20px) saturate(125%);
-  border: 1px solid rgba(255, 255, 255, 0.72);
-  border-radius: 16px;
-  box-shadow: var(--surface-glow);
 }
 
-/* Panel architecture safeguards */
-.top-nav-panel,
-.left-drawer-panel,
-.output-panel {
-  background: transparent;
-  border: 0;
-}
-
-/* Preserve the glass material even when nested component utilities set a panel color. */
-.glass-panel > * {
-  min-width: 0;
-}
-
-.glass-panel .bg-panel,
-.glass-panel .bg-card {
-  background-color: rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-}
-
-.glass-floating textarea {
-  color: var(--text-primary);
-}
-
-.glass-floating textarea::placeholder {
-  color: var(--text-muted);
-}
-
-/* Shared form field used on secondary pages (Agents, Logs) */
-.field {
-  width: 100%;
-  border-radius: 10px;
-  border: 1px solid #e4e6f0;
-  background: rgba(255, 255, 255, 0.75);
-  padding: 10px 12px;
-  font-size: 13px;
-  color: var(--text-primary);
-  outline: none;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-.field::placeholder {
-  color: var(--text-muted);
-}
-.field:focus {
-  border-color: rgba(124, 58, 237, 0.55);
-  box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.12);
-}
 /* ---------------------------------------------------------------------------
    Motion (see lib/motion.ts and hooks/useMotion.ts)
    ------------------------------------------------------------------------ */
@@ -673,23 +703,30 @@ body {
   }
 }
 
-/* Graph zoom controls: large enough to tap on touch tablets (WCAG 2.5.8).
-   On phones they are hidden (see CenterCanvas). */
+/* Fingers need bigger targets than a mouse pointer. */
 @media (pointer: coarse) {
-  .react-flow__controls-button {
-    width: 36px;
-    height: 36px;
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+  .btn {
+    min-height: 44px;
+  }
+  .btn-sm {
+    min-height: 36px;
+  }
+  /* Below 16px, iOS zooms the page in when a field takes focus. */
+  .field,
+  textarea,
+  select {
+    font-size: 16px !important;
   }
 }
 
 /* Accessible focus ring for keyboard users on every interactive element. */
-:where(button, a, input, select, textarea, [role="separator"]):focus-visible {
-  outline: 2px solid rgba(124, 58, 237, 0.55);
+:where(button, a, input, select, textarea, summary, [tabindex], [role="separator"]):focus-visible {
+  outline: 2px solid rgb(var(--accent-fg));
   outline-offset: 2px;
-}
-
-.btn-ghost:active {
-  transform: scale(0.98);
 }
 
 @media (prefers-reduced-motion: no-preference) {

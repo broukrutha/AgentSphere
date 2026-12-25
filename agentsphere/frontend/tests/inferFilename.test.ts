@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inferFilename, parseFinalArtifact, stripCodeFence } from "@/lib/inferFilename";
+import { artifactProse, inferFilename, parseFinalArtifact, stripCodeFence } from "@/lib/inferFilename";
 
 const F = "```";
 
@@ -34,6 +34,13 @@ describe("parseFinalArtifact", () => {
   });
 });
 
+describe("artifactProse", () => {
+  it("returns what is written around the files", () => {
+    expect(artifactProse(`Intro\n\n### a.txt\n${F}text\nx\n${F}\n\nOutro`)).toMatch(/^Intro\s+Outro$/);
+    expect(artifactProse(`### a.txt\n${F}text\nx\n${F}\n`)).toBe("");
+  });
+});
+
 describe("inferFilename", () => {
   it("prefers the fence language", () => {
     expect(inferFilename("Data Analyst", `${F}python\nx=1\n${F}`)).toEqual({
@@ -59,6 +66,22 @@ describe("inferFilename", () => {
     expect(inferFilename("!!!", "x").filename).toBe("output.md");
   });
 
+  // A review with a snippet used to be shown as raw source code.
+  it("keeps prose that contains a snippet a document", () => {
+    const review = `## Review\n\nChange this:\n\n${F}python\nx = 1\n${F}\n\nLooks good otherwise.`;
+    expect(inferFilename("QA Reviewer", review)).toEqual({
+      filename: "qa_reviewer.md", language: "markdown", isCode: false,
+    });
+    expect(inferFilename("Coder", `${F}ts\na\n${F}\n\n${F}css\nb\n${F}`).isCode).toBe(false);
+  });
+
+  it("trusts a real file's extension over what is inside", () => {
+    expect(inferFilename("docs/README.md", `# Setup\n\n${F}bash\nnpm ci\n${F}`)).toEqual({
+      filename: "docs/README.md", language: "markdown", isCode: false,
+    });
+    expect(inferFilename("data.csv", "a,b\n1,2")).toEqual({ filename: "data.csv", language: "text", isCode: true });
+  });
+
   it("ignores an unknown fence language", () => {
     expect(inferFilename("Notes", `${F}mermaid\ngraph\n${F}`).filename).toBe("notes.md");
   });
@@ -67,6 +90,11 @@ describe("inferFilename", () => {
 describe("stripCodeFence", () => {
   it("unwraps a single fenced block", () => {
     expect(stripCodeFence(`${F}ts\nconst a = 1;\n${F}`)).toBe("const a = 1;");
+  });
+
+  it("does not merge two blocks into one", () => {
+    const two = `${F}ts\na\n${F}\n\n${F}css\nb\n${F}`;
+    expect(stripCodeFence(two)).toBe(two);
   });
 
   it("leaves other content alone", () => {

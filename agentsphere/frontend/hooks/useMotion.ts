@@ -1,10 +1,10 @@
 "use client";
 
-import type { RefObject } from "react";
-import { DURATION, EASE, MOTION_OK, gsap, useGSAP } from "@/lib/motion";
+import { useEffect, useRef, type RefObject } from "react";
+import { DURATION, EASE, MOTION_OK, gsap, prefersReducedMotion, useGSAP } from "@/lib/motion";
 
 // Page entrances ([data-reveal]) are pure CSS: see the Motion section of
-// app/globals.css. This hook animates content that arrives after data loads.
+// app/globals.css. These hooks animate content that changes after load.
 
 /**
  * Stagger in elements matching `selector` that appear after data loads
@@ -40,4 +40,80 @@ export function useStaggerIn(
     },
     { scope, dependencies }
   );
+}
+
+export interface IndicatorBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Slides `indicator` (an absolutely positioned highlight) under the child of
+ * `container` marked data-active="true" whenever `activeKey` changes, so the
+ * eye follows the selection instead of finding it again. Also keeps the
+ * active item in view when the row scrolls.
+ *
+ * `memory` carries the last position across mounts (each page has its own nav).
+ */
+export function useSlidingIndicator(
+  container: RefObject<HTMLElement | null>,
+  indicator: RefObject<HTMLElement | null>,
+  activeKey: string,
+  memory?: { last: IndicatorBox | null }
+) {
+  const own = useRef<{ last: IndicatorBox | null }>({ last: null });
+
+  useGSAP(
+    () => {
+      const row = container.current;
+      const mark = indicator.current;
+      if (!row || !mark) return;
+      const store = memory ?? own.current;
+      const active = row.querySelector<HTMLElement>('[data-active="true"]');
+      if (!active) {
+        gsap.set(mark, { opacity: 0 });
+        store.last = null;
+        return;
+      }
+      const target = boxOf(active);
+      const still = prefersReducedMotion();
+      if (row.scrollWidth > row.clientWidth) {
+        row.scrollTo({
+          left: Math.max(0, target.x - (row.clientWidth - target.width) / 2),
+          behavior: store.last && !still ? "smooth" : "auto",
+        });
+      }
+      gsap.killTweensOf(mark);
+      if (still || !store.last) {
+        gsap.set(mark, { opacity: 1, ...target });
+      } else {
+        gsap.fromTo(mark, { opacity: 1, ...store.last }, { ...target, duration: 0.5, ease: EASE.out });
+      }
+      store.last = target;
+    },
+    { dependencies: [activeKey], scope: container }
+  );
+
+  // Web fonts and new siblings move the active item: follow without animating.
+  useEffect(() => {
+    const row = container.current;
+    const mark = indicator.current;
+    if (!row || !mark) return;
+    const observer = new ResizeObserver(() => {
+      const active = row.querySelector<HTMLElement>('[data-active="true"]');
+      if (!active || gsap.isTweening(mark)) return;
+      const box = boxOf(active);
+      gsap.set(mark, box);
+      (memory ?? own.current).last = box;
+    });
+    observer.observe(row);
+    row.querySelectorAll("[data-active]").forEach((item) => observer.observe(item));
+    return () => observer.disconnect();
+  }, [activeKey, container, indicator, memory]);
+}
+
+function boxOf(el: HTMLElement): IndicatorBox {
+  return { x: el.offsetLeft, y: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight };
 }

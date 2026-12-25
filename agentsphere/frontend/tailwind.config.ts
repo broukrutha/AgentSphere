@@ -1,53 +1,65 @@
 import type { Config } from "tailwindcss";
 import typography from "@tailwindcss/typography";
 
+// Every color is a CSS variable (app/globals.css) holding an "r g b" triplet,
+// so one class works in both themes and with opacity: bg-accent/20.
+const token = (name: string) => `rgb(var(--${name}) / <alpha-value>)`;
+
+const status = (name: string) => ({
+  DEFAULT: token(name), // dots, bars, borders
+  fg: token(`${name}-fg`), // text: at least 4.5:1 on every surface
+  soft: token(`${name}-soft`), // pill and banner backgrounds
+});
+
 const config: Config = {
+  darkMode: "class",
   content: [
     "./app/**/*.{ts,tsx}",
     "./components/**/*.{ts,tsx}",
     "./hooks/**/*.{ts,tsx}",
+    "./lib/**/*.{ts,tsx}",
+  ],
+  // Component classes (app/globals.css) whose names are put together at run
+  // time, like `status-pill--${tone}`: Tailwind cannot find those by scanning.
+  safelist: [
+    ...["running", "success", "warning", "error", "idle"].map((tone) => `status-pill--${tone}`),
+    ...["groq", "gemini", "other"].map((provider) => `provider-badge--${provider}`),
   ],
   theme: {
     extend: {
       colors: {
-        canvas: "#f5f6fa",
-        panel: "#ffffff",
-        card: "#ffffff",
-        border: "#e4e6f0",
+        canvas: token("canvas"),
+        surface: {
+          DEFAULT: token("surface"),
+          raised: token("surface-raised"),
+          sunken: token("surface-sunken"),
+        },
+        line: { DEFAULT: token("line"), strong: token("line-strong") },
+        ink: { DEFAULT: token("ink"), soft: token("ink-soft"), muted: token("ink-muted") },
         accent: {
-          DEFAULT: "#7c3aed",
-          soft: "#a78bfa",
-          dim: "#5b21b6",
+          DEFAULT: token("accent"), // fills with white text
+          hover: token("accent-hover"),
+          fg: token("accent-fg"), // accent-colored text and icons
+          soft: token("accent-soft"), // tinted backgrounds
         },
         status: {
-          running: "#7c3aed",
-          stable: "#10b981",
-          pending: "#d97706",
-          error: "#ef4444",
+          running: status("running"),
+          stable: status("stable"),
+          pending: status("pending"),
+          error: status("error"),
         },
       },
       fontFamily: {
         sans: ["var(--font-sans)", "ui-sans-serif", "system-ui", "sans-serif"],
         mono: ["var(--font-mono)", "ui-monospace", "SFMono-Regular", "monospace"],
       },
+      fontSize: {
+        // Smallest size in the app; body text starts at 13px.
+        meta: ["11px", { lineHeight: "16px" }],
+      },
       boxShadow: {
-        glow: "0 6px 16px -6px rgba(124, 58, 237, 0.45)",
-        card: "0 1px 0 rgba(255,255,255,0.02) inset, 0 8px 24px rgba(0,0,0,0.35)",
-      },
-      keyframes: {
-        pulseDot: {
-          "0%, 100%": { opacity: "1", boxShadow: "0 0 0 0 rgba(16,185,129,0.55)" },
-          "50%": { opacity: "0.7", boxShadow: "0 0 0 6px rgba(16,185,129,0)" },
-        },
-        pulseRing: {
-          "0%": { boxShadow: "0 0 0 0 rgba(56,189,248,0.45)" },
-          "70%": { boxShadow: "0 0 0 10px rgba(56,189,248,0)" },
-          "100%": { boxShadow: "0 0 0 0 rgba(56,189,248,0)" },
-        },
-      },
-      animation: {
-        "pulse-dot": "pulseDot 2s ease-in-out infinite",
-        "pulse-ring": "pulseRing 1.6s ease-out infinite",
+        panel: "var(--shadow-panel)",
+        float: "var(--shadow-float)",
       },
     },
   },

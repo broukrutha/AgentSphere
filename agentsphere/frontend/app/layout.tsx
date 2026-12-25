@@ -1,5 +1,7 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { IBM_Plex_Sans, JetBrains_Mono } from "next/font/google";
+import AppShell from "@/components/AppShell";
+import { HEAD_SCRIPT } from "@/lib/headScript";
 import "./globals.css";
 
 const plexSans = IBM_Plex_Sans({
@@ -17,14 +19,18 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "AgentSphere — Explainable AI Workspace",
+  title: { default: "AgentSphere — Explainable AI Workspace", template: "%s · AgentSphere" },
   description:
     "AgentSphere is an explainable AI workspace dashboard for orchestrating and observing agent execution in real time.",
 };
 
-const MOTION_FLAG_SCRIPT =
-  "try{if(!matchMedia('(prefers-reduced-motion: reduce)').matches)" +
-  "document.documentElement.classList.add('motion')}catch(e){}";
+export const viewport: Viewport = {
+  // The browser's own bars match the canvas in each theme.
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f4f5fa" },
+    { media: "(prefers-color-scheme: dark)", color: "#0a0c13" },
+  ],
+};
 
 export default function RootLayout({
   children,
@@ -32,19 +38,19 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    // suppressHydrationWarning: the inline script below adds the "motion"
-    // class to <html> before React hydrates, which is intentional.
+    // suppressHydrationWarning: the inline script below adds the "dark" and
+    // "motion" classes to <html> before React hydrates, which is intentional.
     <html
       lang="en"
       className={`${plexSans.variable} ${jetbrainsMono.variable}`}
       suppressHydrationWarning
     >
       <head>
-        {/* Runs before first paint: enables the CSS page entrance
-            ([data-reveal]) only for users who allow motion. */}
-        <script dangerouslySetInnerHTML={{ __html: MOTION_FLAG_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: HEAD_SCRIPT }} />
       </head>
-      <body className="font-sans bg-canvas text-gray-800 antialiased">{children}</body>
+      <body className="bg-canvas font-sans text-ink antialiased">
+        <AppShell>{children}</AppShell>
+      </body>
     </html>
   );
 }

@@ -1,147 +1,114 @@
 "use client";
 
-import { ChevronDown, RefreshCcw, Search, Settings, Sparkles, Radio } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { ChevronsUpDown, RefreshCcw, Settings } from "lucide-react";
+import Link from "next/link";
 import type { ConnectionStatus } from "@/lib/types";
 import type { LlmHealth } from "@/lib/health";
+import { UNTITLED } from "@/lib/workspaceApi";
 import AnimatedNumber from "@/components/AnimatedNumber";
+import { PaletteButton } from "@/components/AppShell";
+import Logo from "@/components/Logo";
+import ThemeToggle from "@/components/ThemeToggle";
 
 interface TopNavProps {
-  workspaceId: string;
   connectionStatus: ConnectionStatus;
-  // NEW (all optional — purely presentational, safe to omit):
-  workspaceName?: string; // falls back to workspaceId if not supplied
-  workspaceVersion?: string;
-  activeAgentCount?: number; // e.g. count of agentTimeline entries with status "running"
-  tokens?: number | null; // reuses the same `tokens` value useAgentSocket already returns
+  workspaceName?: string;
+  /** Steps running right now. */
+  activeAgentCount: number;
+  tokens: number | null;
   health?: LlmHealth | null; // which model providers have a key (from /health)
 }
 
-const STATUS_COPY: Record<ConnectionStatus, { label: string; dotClass: string }> = {
-  connected: { label: "Connected", dotClass: "bg-status-stable animate-pulse-dot" },
-  connecting: { label: "Connecting", dotClass: "bg-status-pending" },
-  disconnected: { label: "Disconnected", dotClass: "bg-status-error" },
+const CONNECTION: Record<ConnectionStatus, { label: string; pill: string }> = {
+  connected: { label: "Connected", pill: "status-pill--success" },
+  connecting: { label: "Connecting", pill: "status-pill--warning" },
+  disconnected: { label: "Offline", pill: "status-pill--error" },
 };
 
-function formatTokens(tokens: number | null | undefined): string {
-  if (tokens === null || tokens === undefined) return "0";
+function formatTokens(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
   if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}K`;
   return `${Math.round(tokens)}`;
 }
 
 export default function TopNav({
-  workspaceId,
   connectionStatus,
-  workspaceName,
-  workspaceVersion,
+  workspaceName = UNTITLED,
   activeAgentCount,
   tokens,
   health,
 }: TopNavProps) {
-  const router = useRouter();
-  const status = STATUS_COPY[connectionStatus];
+  const connection = CONNECTION[connectionStatus];
 
   return (
-    <header className="glass-panel flex h-14 w-full items-center gap-2 px-3 sm:gap-4 sm:px-4 md:px-5">
-      {/* Logo mark */}
-      <div className="flex shrink-0 items-center gap-2.5">
-        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-accent to-accent-dim shadow-glow">
-          <Sparkles size={15} className="text-white" />
-        </div>
-        <div className="hidden leading-tight sm:block">
-          <div className="bg-gradient-to-r from-accent-soft to-accent bg-clip-text text-[14px] font-semibold tracking-tight text-transparent">
-            AgentSphere
-          </div>
-          <div className="text-[10px] text-gray-500">Explainable AI workspace</div>
-        </div>
-      </div>
+    <header className="panel flex h-14 w-full items-center gap-2 px-3 sm:gap-3 md:px-4">
+      <Link href="/workspaces" aria-label="AgentSphere: all workspaces" className="rounded-[9px]">
+        <Logo wordmark="hidden lg:block" />
+      </Link>
 
-      {/* Workspace switcher */}
-      <button onClick={() => router.push("/workspaces")} className="flex min-w-0 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1.5 text-[12px] text-gray-700 transition-colors hover:border-accent/40 hover:text-gray-800 md:shrink-0">
-        <span className="hidden text-gray-500 sm:inline">Workspace</span>
-        <span className="truncate font-medium text-gray-800">{workspaceName ?? workspaceId}</span>
-        {workspaceVersion && (
-          <span className="rounded border border-border bg-panel px-1 font-mono text-[10px] text-gray-500">
-            {workspaceVersion}
-          </span>
-        )}
-        <ChevronDown size={13} className="text-gray-500" />
-      </button>
+      <Link
+        href="/workspaces"
+        title="Switch workspace"
+        className="flex h-9 min-w-0 items-center gap-1.5 rounded-[9px] px-2.5 text-[13px] font-medium text-ink transition-colors hover:bg-surface-sunken md:max-w-[240px]"
+      >
+        <span className="truncate">{workspaceName}</span>
+        <ChevronsUpDown size={14} className="shrink-0 text-ink-muted" aria-hidden />
+      </Link>
 
-      {/* Search */}
-      <div className="hidden min-w-0 flex-1 items-center gap-2 rounded-lg border border-border bg-card px-3 py-1.5 text-gray-500 md:flex">
-        <Search size={13} className="shrink-0" />
-        <input
-          type="text"
-          placeholder="Search operations, agents, traces…"
-          className="w-full min-w-0 bg-transparent text-[12.5px] text-gray-700 placeholder-gray-600 outline-none"
-        />
-      </div>
+      <PaletteButton className="ml-auto shrink-0 md:ml-0 md:min-w-0 md:max-w-[420px] md:flex-1 md:shrink" />
 
-      <div className="ml-auto flex shrink-0 items-center gap-2 text-[12px] text-gray-500 sm:gap-4">
-        <div className="hidden items-center gap-1.5 lg:flex">
-          <span className="h-1.5 w-1.5 rounded-full bg-status-stable" />
-          <AnimatedNumber value={activeAgentCount ?? 0} className="font-mono text-gray-700" />
-          <span>active</span>
-        </div>
-
+      <div className="flex shrink-0 items-center gap-2 text-xs text-ink-muted sm:gap-3 md:ml-auto">
         {health && health.providers.length > 0 && (
-          <div className="hidden items-center gap-1 xl:flex" aria-label="Model providers">
+          <ul className="hidden items-center gap-1.5 xl:flex" aria-label="Model providers">
             {health.providers.map((p) => (
-              <span
+              <li
                 key={p.id}
                 title={
                   p.configured
                     ? `${p.name} ready · ${p.strong?.split(":").pop() ?? ""}`
                     : `${p.name} off: add ${p.keyEnv} to backend/.env`
                 }
-                className={`provider-badge ${
-                  p.configured ? `provider-badge--${p.id}` : "provider-badge--other opacity-60"
-                }`}
+                className={`provider-badge ${p.configured ? `provider-badge--${p.id}` : "provider-badge--other"}`}
               >
                 {p.name}
-              </span>
+                {!p.configured && " off"}
+              </li>
             ))}
-          </div>
+          </ul>
         )}
 
-        <div className="hidden items-center gap-1.5 sm:flex">
-          <AnimatedNumber value={tokens ?? 0} format={formatTokens} className="font-mono text-gray-700" />
-          <span>tok</span>
+        <div className="hidden items-center gap-3 lg:flex">
+          <span title="Agents working right now">
+            <AnimatedNumber
+              value={activeAgentCount}
+              className={`font-mono tabular-nums ${activeAgentCount > 0 ? "font-semibold text-status-running-fg" : "text-ink-soft"}`}
+            />{" "}
+            active
+          </span>
+          <span title="Tokens used by this workspace's latest run">
+            <AnimatedNumber value={tokens ?? 0} format={formatTokens} className="font-mono tabular-nums text-ink-soft" />{" "}
+            tokens
+          </span>
         </div>
 
-        <div
-          role="status"
-          title={status.label}
-          className="flex items-center gap-1.5 rounded-full border border-border bg-card px-2 py-1 sm:px-2.5"
-        >
-          <span className={`h-1.5 w-1.5 rounded-full ${status.dotClass}`} />
-          <Radio size={11} className="hidden text-gray-500 sm:block" />
-          <span className="sr-only text-[11px] text-gray-700 sm:not-sr-only">{status.label}</span>
-        </div>
+        <span role="status" title={connection.label} className={`status-pill ${connection.pill} max-sm:px-1.5`}>
+          <span className="max-sm:sr-only">{connection.label}</span>
+        </span>
 
-        <div className="hidden items-center gap-1 sm:flex">
+        <div className="flex items-center">
           <button
-            aria-label="Refresh"
-            title="Reload workspace state"
+            type="button"
+            aria-label="Reload workspace"
+            title="Reload workspace"
             onClick={() => window.location.reload()}
-            className="rounded-md p-1.5 text-gray-500 transition-colors hover:bg-card hover:text-gray-700"
+            className="icon-btn max-md:hidden"
           >
-            <RefreshCcw size={14} />
+            <RefreshCcw size={15} aria-hidden />
           </button>
-          <button
-            aria-label="Settings"
-            title="Agent settings"
-            onClick={() => router.push("/agents")}
-            className="rounded-md p-1.5 text-gray-500 transition-colors hover:bg-card hover:text-gray-700"
-          >
-            <Settings size={14} />
-          </button>
-        </div>
-
-        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-accent-soft to-accent-dim text-[11px] font-semibold text-white">
-          U
+          <Link href="/agents" aria-label="Agent settings" title="Agent settings" className="icon-btn max-md:hidden">
+            <Settings size={16} aria-hidden />
+          </Link>
+          <ThemeToggle />
         </div>
       </div>
     </header>
