@@ -22,7 +22,7 @@ export default function EventTerminal({ logs }: { logs: LogEntry[] }) {
   }, [logs, open]);
 
   return (
-    <section aria-label="System events" className="panel shrink-0 overflow-hidden">
+    <section aria-label="System events" className="shrink-0 overflow-hidden border-t border-line">
       <button
         type="button"
         onClick={() => setOpen((now) => !now)}

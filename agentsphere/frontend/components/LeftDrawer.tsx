@@ -1,21 +1,15 @@
 "use client";
 
-import Link from "next/link";
 import { useRef, type ChangeEvent } from "react";
 import {
   BookOpen,
   FileText,
   FileUp,
-  LayoutGrid,
   LifeBuoy,
   PackageOpen,
-  Plug,
   Plus,
-  ScrollText,
   Trash2,
-  Users,
-  Workflow,
-  type LucideIcon,
+  X,
 } from "lucide-react";
 import { useStaggerIn } from "@/hooks/useMotion";
 import type { Workspace, WorkspaceEntry } from "@/lib/types";
@@ -31,18 +25,12 @@ interface LeftDrawerProps {
   onOpenFile: (entry: WorkspaceEntry) => void;
   /** Undefined until a run has produced files. */
   onExport?: () => void;
+  onClose: () => void;
 }
 
 const REPO_URL = "https://github.com/broukrutha/AgentSphere";
 
-const PAGES: { href: string; label: string; icon: LucideIcon }[] = [
-  { href: "/workspaces", label: "Workspaces", icon: LayoutGrid },
-  { href: "/agents", label: "Agent Registry", icon: Users },
-  { href: "/mcp", label: "MCP Servers", icon: Plug },
-  { href: "/logs", label: "Logs", icon: ScrollText },
-];
-
-const ROW = "flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition-colors max-lg:h-10";
+const ROW = "flex h-11 w-full items-center gap-2.5 rounded-xl px-2.5 text-left text-[15px] transition-colors";
 
 export default function LeftDrawer({
   workspaces,
@@ -54,6 +42,7 @@ export default function LeftDrawer({
   onImportFiles,
   onOpenFile,
   onExport,
+  onClose,
 }: LeftDrawerProps) {
   const listRef = useRef<HTMLUListElement>(null);
   useStaggerIn(listRef, "[data-stagger]", [workspaces.length]);
@@ -65,34 +54,23 @@ export default function LeftDrawer({
   };
 
   return (
-    <div className="panel flex h-full w-full flex-col overflow-hidden">
-      <nav aria-label="Main" className="border-b border-line p-2.5">
-        <ul className="space-y-0.5">
-          <li>
-            <span aria-current="page" className={`${ROW} bg-accent-soft font-medium text-accent-fg`}>
-              <Workflow size={15} aria-hidden />
-              Orchestration
-            </span>
-          </li>
-          {PAGES.map(({ href, label, icon: Icon }) => (
-            <li key={href}>
-              <Link href={href} className={`${ROW} text-ink-soft hover:bg-surface-sunken hover:text-ink`}>
-                <Icon size={15} className="text-ink-muted" aria-hidden />
-                {label}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </nav>
+    <div className="flex h-full w-full flex-col overflow-hidden">
+      <div className="flex h-[var(--head)] shrink-0 items-center justify-between pl-5 pr-3">
+        <h2 className="text-[20px] font-bold">Workspace</h2>
+        <button type="button" onClick={onClose} className="icon-btn" aria-label="Close">
+          <X size={20} aria-hidden />
+        </button>
+      </div>
 
-      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-2.5">
+      <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-3 pb-4">
         <section aria-labelledby="recent-heading">
           <div className="flex items-center justify-between pl-2.5">
-            <h2 id="recent-heading" className="eyebrow">
-              Recent
-            </h2>
-            <button type="button" onClick={onNewWorkspace} className="icon-btn" aria-label="New workspace" title="New workspace">
-              <Plus size={15} aria-hidden />
+            <h3 id="recent-heading" className="text-[14px] font-semibold text-ink-muted">
+              Switch to
+            </h3>
+            <button type="button" onClick={onNewWorkspace} className="btn btn-sm btn-ghost">
+              <Plus size={14} aria-hidden />
+              New
             </button>
           </div>
           <ul ref={listRef} className="space-y-0.5">
@@ -106,7 +84,7 @@ export default function LeftDrawer({
                     aria-current={active ? "true" : undefined}
                     title={ws.name}
                     className={`${ROW} pr-10 ${
-                      active ? "bg-surface-sunken font-medium text-ink" : "text-ink-soft hover:bg-surface-sunken hover:text-ink"
+                      active ? "bg-accent-soft font-semibold text-ink" : "text-ink-soft hover:bg-surface-sunken hover:text-ink"
                     }`}
                   >
                     <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${active ? "bg-accent" : "bg-line-strong"}`} />
@@ -130,18 +108,18 @@ export default function LeftDrawer({
 
         <section aria-labelledby="files-heading">
           <div className="flex h-8 items-center justify-between px-2.5">
-            <h2 id="files-heading" className="eyebrow">
+            <h3 id="files-heading" className="text-[14px] font-semibold text-ink-muted">
               Files
-            </h2>
+            </h3>
             {entries.length > 0 && <span className="font-mono text-meta text-ink-muted">{entries.length}</span>}
           </div>
-          <label className="mb-1 flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-dashed border-line-strong text-[13px] text-ink-muted transition-colors focus-within:border-accent hover:border-accent/70 hover:text-ink max-lg:h-11">
+          <label className="mb-1 flex h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-line-strong text-[15px] font-medium text-ink-muted transition-colors focus-within:border-accent hover:border-accent/70 hover:text-ink">
             <FileUp size={14} aria-hidden />
             Add files
             <input type="file" multiple className="sr-only" onChange={onFiles} />
           </label>
           {entries.length === 0 ? (
-            <p className="px-2.5 pt-1.5 text-xs leading-relaxed text-ink-muted">
+            <p className="px-2.5 pt-1.5 text-[14px] leading-relaxed text-ink-muted">
               Agents read the text files you add. Files they write show up here too.
             </p>
           ) : (
@@ -152,7 +130,7 @@ export default function LeftDrawer({
                     type="button"
                     title={entry.path}
                     onClick={() => onOpenFile(entry)}
-                    className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left font-mono text-xs text-ink-soft transition-colors hover:bg-surface-sunken hover:text-ink max-lg:h-10"
+                    className="flex h-10 w-full items-center gap-2 rounded-xl px-2.5 text-left font-mono text-[13px] text-ink-soft transition-colors hover:bg-surface-sunken hover:text-ink"
                   >
                     <FileText size={13} className="shrink-0 text-ink-muted" aria-hidden />
                     <span className="truncate">{entry.path}</span>

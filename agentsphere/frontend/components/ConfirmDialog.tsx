@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Loader2, Trash2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import Dialog from "@/components/Dialog";
 
 interface ConfirmDialogProps {
@@ -45,13 +45,13 @@ export default function ConfirmDialog({
   };
 
   return (
-    <Dialog open={open} onClose={close} title={title} description={description} icon={Trash2} tone="danger" locked={busy}>
+    <Dialog open={open} onClose={close} title={title} description={description} locked={busy}>
       {error && (
-        <p role="alert" className="mx-5 mt-4 break-words rounded-lg bg-status-error-soft px-3 py-2 text-[13px] text-status-error-fg">
+        <p role="alert" className="mx-5 mt-4 break-words rounded-lg bg-status-error-soft px-3 py-2 text-[15px] text-status-error-fg">
           {error}
         </p>
       )}
-      <div className="flex justify-end gap-2 p-5">
+      <div className="flex justify-end gap-2 p-6">
         <button type="button" data-autofocus onClick={close} disabled={busy} className="btn btn-ghost">
           Cancel
         </button>

@@ -7,78 +7,78 @@
    (see tailwind.config.ts). Text tokens reach WCAG AA (4.5:1) on every
    surface token of the same theme.
    ------------------------------------------------------------------------ */
-:root {
+/* .paper is a sheet that stays light in the dark theme (a finished result). */
+:root,
+.paper {
   color-scheme: light;
 
-  --canvas: 244 245 250;
+  --canvas: 242 238 255;
   --surface: 255 255 255;
-  --surface-raised: 249 250 253;
-  --surface-sunken: 238 240 247;
-  --line: 224 227 238;
-  --line-strong: 196 201 220;
+  --surface-raised: 250 248 255;
+  --surface-sunken: 235 229 253;
+  --line: 217 207 245;
+  --line-strong: 183 166 229;
 
-  --ink: 18 20 29;
-  --ink-soft: 63 70 89;
-  --ink-muted: 91 99 120;
+  --ink: 18 7 38;
+  --ink-soft: 66 52 98;
+  --ink-muted: 91 77 124;
 
-  --accent: 124 58 237;
-  --accent-hover: 109 40 217;
-  --accent-fg: 109 40 217;
-  --accent-soft: 240 235 254;
+  --accent: 122 68 245;
+  --accent-hover: 101 46 224;
+  --accent-fg: 98 43 219;
+  --accent-soft: 230 221 255;
 
-  --running: 124 58 237;
-  --running-fg: 109 40 217;
-  --running-soft: 240 235 254;
-  --stable: 16 185 129;
-  --stable-fg: 4 108 78;
-  --stable-soft: 222 246 235;
-  --pending: 217 119 6;
-  --pending-fg: 146 64 14;
-  --pending-soft: 254 240 212;
-  --error: 239 68 68;
-  --error-fg: 185 28 28;
-  --error-soft: 254 230 230;
+  --running: 122 68 245;
+  --running-fg: 98 43 219;
+  --running-soft: 230 221 255;
+  --stable: 14 159 110;
+  --stable-fg: 3 98 70;
+  --stable-soft: 214 245 230;
+  --pending: 255 95 61;
+  --pending-fg: 166 44 14;
+  --pending-soft: 255 226 216;
+  --error: 222 24 74;
+  --error-fg: 176 9 54;
+  --error-soft: 255 222 231;
 
-  --shadow-panel: 0 1px 2px rgb(18 20 29 / 0.04), 0 10px 28px -20px rgb(18 20 29 / 0.22);
-  --shadow-float: 0 1px 2px rgb(18 20 29 / 0.06), 0 18px 44px -18px rgb(18 20 29 / 0.3);
-  --grid-dot: 124 58 237 / 0.13;
+  --shadow-panel: 0 1px 2px rgb(18 7 38 / 0.05);
+  --shadow-float: 0 2px 4px rgb(18 7 38 / 0.08), 0 24px 60px -20px rgb(18 7 38 / 0.45);
 }
 
 .dark {
   color-scheme: dark;
 
-  --canvas: 10 12 19;
-  --surface: 17 20 30;
-  --surface-raised: 24 28 41;
-  --surface-sunken: 12 15 23;
-  --line: 37 42 59;
-  --line-strong: 62 69 94;
+  --canvas: 18 7 38;
+  --surface: 29 15 56;
+  --surface-raised: 39 23 71;
+  --surface-sunken: 24 10 48;
+  --line: 58 42 99;
+  --line-strong: 98 76 152;
 
-  --ink: 236 238 246;
-  --ink-soft: 187 193 211;
-  --ink-muted: 146 153 176;
+  --ink: 244 240 255;
+  --ink-soft: 210 199 236;
+  --ink-muted: 176 162 212;
 
-  --accent: 124 58 237;
-  --accent-hover: 139 77 246;
-  --accent-fg: 186 162 255;
-  --accent-soft: 37 28 66;
+  --accent: 122 68 245;
+  --accent-hover: 105 52 228;
+  --accent-fg: 196 176 255;
+  --accent-soft: 56 32 110;
 
-  --running: 155 122 255;
-  --running-fg: 186 162 255;
-  --running-soft: 37 28 66;
+  --running: 160 122 255;
+  --running-fg: 196 176 255;
+  --running-soft: 56 32 110;
   --stable: 52 211 153;
-  --stable-fg: 92 225 172;
-  --stable-soft: 15 42 34;
-  --pending: 245 176 65;
-  --pending-fg: 250 196 107;
-  --pending-soft: 46 34 17;
-  --error: 248 113 113;
-  --error-fg: 252 148 148;
-  --error-soft: 52 24 30;
+  --stable-fg: 100 230 178;
+  --stable-soft: 14 50 47;
+  --pending: 255 110 78;
+  --pending-fg: 255 170 148;
+  --pending-soft: 74 25 34;
+  --error: 255 92 130;
+  --error-fg: 255 158 181;
+  --error-soft: 77 15 47;
 
-  --shadow-panel: 0 1px 2px rgb(0 0 0 / 0.3), 0 14px 32px -22px rgb(0 0 0 / 0.9);
-  --shadow-float: 0 1px 2px rgb(0 0 0 / 0.4), 0 22px 48px -16px rgb(0 0 0 / 0.85);
-  --grid-dot: 186 162 255 / 0.11;
+  --shadow-panel: 0 1px 2px rgb(0 0 0 / 0.3);
+  --shadow-float: 0 2px 4px rgb(0 0 0 / 0.4), 0 28px 64px -16px rgb(0 0 0 / 0.9);
 }
 
 html,
@@ -107,24 +107,10 @@ body {
 
 @layer components {
   /* Surfaces ------------------------------------------------------------- */
-  .app-canvas {
-    min-height: 100vh;
-    min-height: 100dvh;
-    background-color: rgb(var(--canvas));
-    background-image: radial-gradient(rgb(var(--grid-dot)) 1px, transparent 1px);
-    background-size: 22px 22px;
-  }
-
-  .panel {
-    border: 1px solid rgb(var(--line));
-    border-radius: 14px;
-    background-color: rgb(var(--surface));
-    box-shadow: var(--shadow-panel);
-  }
 
   .floating {
     border: 1px solid rgb(var(--line));
-    border-radius: 14px;
+    border-radius: 18px;
     background-color: rgb(var(--surface));
     box-shadow: var(--shadow-float);
   }
@@ -135,11 +121,11 @@ body {
     align-items: center;
     justify-content: center;
     gap: 6px;
-    min-height: 36px;
-    padding: 0 14px;
+    min-height: 42px;
+    padding: 0 18px;
     border: 1px solid transparent;
-    border-radius: 9px;
-    font-size: 13px;
+    border-radius: 12px;
+    font-size: 15px;
     font-weight: 600;
     white-space: nowrap;
     cursor: pointer;
@@ -157,10 +143,10 @@ body {
     opacity: 0.5;
   }
   .btn-sm {
-    min-height: 28px;
-    padding: 0 10px;
-    border-radius: 7px;
-    font-size: 12px;
+    min-height: 32px;
+    padding: 0 12px;
+    border-radius: 9px;
+    font-size: 13px;
   }
   .btn-primary {
     background-color: rgb(var(--accent));
@@ -215,9 +201,9 @@ body {
     flex-shrink: 0;
     align-items: center;
     justify-content: center;
-    width: 32px;
-    height: 32px;
-    border-radius: 8px;
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
     color: rgb(var(--ink-muted));
     cursor: pointer;
     transition:
@@ -239,11 +225,11 @@ body {
 
   .field {
     width: 100%;
-    border-radius: 9px;
+    border-radius: 12px;
     border: 1px solid rgb(var(--line-strong));
     background-color: rgb(var(--surface));
-    padding: 9px 12px;
-    font-size: 13px;
+    padding: 11px 14px;
+    font-size: 15px;
     color: rgb(var(--ink));
     outline: none;
     transition:
@@ -551,52 +537,6 @@ body {
   }
 }
 
-/* Hints that a tab strip scrolls sideways on narrow screens. */
-@media (max-width: 767px) {
-  .scroll-fade {
-    mask-image: linear-gradient(90deg, transparent, #000 10px, #000 calc(100% - 18px), transparent);
-  }
-}
-
-/* The empty canvas's welcome. While a workspace loads we cannot tell whether
-   it is empty, except on a first visit: html.first-visit, set in <head>. */
-html:not(.first-visit) .hero-slot[data-pending="true"],
-.first-visit .first-visit-hidden {
-  display: none;
-}
-/* GSAP draws the picture; until then it holds its place, unseen. */
-.motion .hero-art:not([data-drawn]) {
-  visibility: hidden;
-}
-/* Each word rises out of its own line. The padding keeps descenders whole. */
-.hero-word {
-  display: inline-block;
-  overflow: hidden;
-  padding-bottom: 0.14em;
-  margin-bottom: -0.14em;
-  vertical-align: top;
-}
-.hero-word > span {
-  display: inline-block;
-}
-.motion .hero-word > span {
-  animation: hero-word 0.8s cubic-bezier(0.16, 1, 0.3, 1) backwards;
-}
-@keyframes hero-word {
-  from {
-    transform: translateY(115%);
-  }
-}
-
-.late-notice {
-  animation: late-notice 0.3s ease 0.7s backwards;
-}
-@keyframes late-notice {
-  from {
-    opacity: 0;
-  }
-}
-
 @keyframes pulse-dot {
   50% {
     opacity: 0.35;
@@ -624,7 +564,7 @@ html:not(.first-visit) .hero-slot[data-pending="true"],
   }
 }
 
-/* React Flow: the page's own dot grid shows through. */
+/* React Flow draws on the panel behind it. */
 .react-flow {
   --xy-background-color: transparent;
   --xy-edge-stroke: rgb(var(--line-strong));
@@ -643,63 +583,13 @@ html:not(.first-visit) .hero-slot[data-pending="true"],
    Motion (see lib/motion.ts and hooks/useMotion.ts)
    ------------------------------------------------------------------------ */
 
-/* Page entrance, in CSS so it starts on the first paint instead of waiting
-   for JavaScript: content is never held back (better LCP on slow phones) and
-   the motion runs on the compositor while the app hydrates. html.motion is
-   set before first paint only when the user allows motion. Fill mode
-   "backwards" leaves nothing behind once the animation ends, so no lingering
-   transform traps fixed-position dialogs inside a revealed panel. */
-.motion [data-reveal] {
-  /* Content starts visible (40% opacity) rather than invisible: while an
-     opacity animation runs on the compositor, Chrome does not count text
-     faded in from 0 as painted, which held back LCP by ~0.5-1 s on phones.
-     The slide keeps its longer glide. */
-  animation:
-    reveal-opacity 0.35s ease-out backwards,
-    reveal-up 0.8s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+/* Shown only if a page is still loading after a moment. */
+.late-notice {
+  animation: late-in 0.4s ease 1.2s backwards;
 }
-.motion [data-reveal="down"] {
-  animation-name: reveal-opacity, reveal-down;
-}
-.motion [data-reveal="left"] {
-  animation-name: reveal-opacity, reveal-left;
-}
-.motion [data-reveal="right"] {
-  animation-name: reveal-opacity, reveal-right;
-}
-.motion [data-reveal="fade"] {
-  animation-name: reveal-opacity;
-}
-/* Stagger sibling blocks. */
-.motion [data-reveal] + [data-reveal] {
-  animation-delay: 60ms;
-}
-.motion [data-reveal] + [data-reveal] + [data-reveal] {
-  animation-delay: 120ms;
-}
-@keyframes reveal-opacity {
+@keyframes late-in {
   from {
-    opacity: 0.4;
-  }
-}
-@keyframes reveal-up {
-  from {
-    transform: translate3d(0, 18px, 0) scale(0.985);
-  }
-}
-@keyframes reveal-down {
-  from {
-    transform: translate3d(0, -18px, 0) scale(0.985);
-  }
-}
-@keyframes reveal-left {
-  from {
-    transform: translate3d(-24px, 0, 0);
-  }
-}
-@keyframes reveal-right {
-  from {
-    transform: translate3d(24px, 0, 0);
+    opacity: 0;
   }
 }
 
@@ -736,9 +626,6 @@ html:not(.first-visit) .hero-slot[data-pending="true"],
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .motion [data-reveal] {
-    animation: none;
-  }
   *,
   *::before,
   *::after {

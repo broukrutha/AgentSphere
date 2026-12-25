@@ -1,20 +1,23 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { FileOutput, FolderOpen, Workflow } from "lucide-react";
-import CenterCanvas from "@/components/CenterCanvas";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { FolderOpen } from "lucide-react";
 import LeftDrawer from "@/components/LeftDrawer";
-import OutputPanel from "@/components/OutputPanel";
-import TopNav from "@/components/TopNav";
+import SideSheet from "@/components/SideSheet";
+import { HeaderSlot } from "@/components/SiteHeader";
+import Composer, { type PromptDraft } from "@/components/run/Composer";
+import type { OutputRequest } from "@/components/OutputPanel";
 import { useAgentSocket } from "@/hooks/useAgentSocket";
 import { useLlmHealth } from "@/hooks/useLlmHealth";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
+import { useStory } from "@/hooks/useStory";
 import { baseAgentId } from "@/lib/agents";
 import { ACTIVE_KEY } from "@/lib/headScript";
 import { parseFinalArtifact } from "@/lib/inferFilename";
-import { EASE, MOTION_OK, gsap, useGSAP } from "@/lib/motion";
 import { omit } from "@/lib/omit";
+import { getStage, withStage } from "@/lib/stage/store";
+import type { Decision } from "@/lib/story";
 import { toast } from "@/lib/toast";
 import type { Workspace, WorkspaceEntry } from "@/lib/types";
 import {
@@ -29,21 +32,32 @@ import {
 } from "@/lib/workspaceApi";
 import { addEntries, addGenerated, fileContextOf, readFiles } from "@/lib/workspaceFiles";
 
+// An empty workspace needs none of these.
+const RunScreen = dynamic(() => import("@/components/run/RunScreen"), { ssr: false });
+const OutputPanel = dynamic(() => import("@/components/OutputPanel"), { ssr: false });
 const ConfirmDialog = dynamic(() => import("@/components/ConfirmDialog"), { ssr: false });
 const ExportDialog = dynamic(() => import("@/components/ExportDialog"), { ssr: false });
 const NewWorkspaceModal = dynamic(() => import("@/components/NewWorkspaceModal"), { ssr: false });
 
 const SIDE_KEY = "agentsphere_output_side";
-const MIN_OUTPUT = 320;
-const maxOutput = () => Math.min(760, window.innerWidth * 0.55);
+const MIN_WIDTH = 360;
+const maxWidth = () => Math.max(MIN_WIDTH, window.innerWidth * 0.64);
+/** Wide enough to read a result, narrow enough to keep the run beside it. */
+const readingWidth = () => Math.round(Math.min(maxWidth(), Math.max(440, window.innerWidth * 0.46)));
 
-type Pane = "graph" | "output" | "files";
+/** The run on screen. Refining an agent adds to a workspace's earlier steps. */
+interface CurrentRun {
+  key: string;
+  prompt: string;
+  /** Steps that were there before it started. */
+  earlier: ReadonlySet<string>;
+  /** Started here (it plays from its beginning), not reopened. */
+  fresh: boolean;
+}
+const NOTHING: ReadonlySet<string> = new Set();
+const reopened = (id: string): CurrentRun => ({ key: `${id}:saved`, prompt: "", earlier: NOTHING, fresh: false });
 
-const PANES = [
-  { id: "graph", label: "Graph", Icon: Workflow },
-  { id: "output", label: "Output", Icon: FileOutput },
-  { id: "files", label: "Files", Icon: FolderOpen },
-] as const;
+const useBeforePaint = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 const NO_ENTRIES: WorkspaceEntry[] = [];
 
@@ -52,10 +66,6 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
   // localStorage or share a random id with the browser, so both render the
   // same empty state first and the real id arrives after mount.
   const [activeId, setActiveId] = useState(initialWorkspaceId ?? "");
-  // The canvas starts over when the workspace changes, but not when the first
-  // one gets its id: its welcome is already on screen by then.
-  const [firstId, setFirstId] = useState(activeId);
-  const canvasKey = activeId === firstId ? "first" : activeId;
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [entries, setEntries] = useState<Record<string, WorkspaceEntry[]>>({});
   const [openedFile, setOpenedFile] = useState<WorkspaceEntry | null>(null);
@@ -65,21 +75,36 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
 
-  // Below lg there is room for one pane at a time; a tab bar switches them.
-  const compact = useMediaQuery("(max-width: 1023px)");
-  const [pane, setPane] = useState<Pane>("graph");
-  const [outputOpen, setOutputOpen] = useState(true);
-  const [outputSide, setOutputSide] = useState<"left" | "right">("right");
-  const [outputWidth, setOutputWidth] = useState<number | null>(null);
-  const outputRef = useRef<HTMLDivElement>(null);
+  // On a phone the details cover the run; anywhere wider they sit beside it.
+  const compact = useMediaQuery("(max-width: 900px)");
+  const [filesOpen, setFilesOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  /** The details fill the screen, to read a finished result. */
+  const [reading, setReading] = useState(false);
+  const [request, setRequest] = useState<OutputRequest | null>(null);
+  const [side, setSide] = useState<"left" | "right">("right");
+  const [width, setWidth] = useState(520);
+
+  const [run, setRun] = useState<CurrentRun>(() => reopened(activeId));
+  /** The start screen is up although the workspace has a run. */
+  const [composing, setComposing] = useState(false);
+  const [draft, setDraft] = useState<PromptDraft | undefined>();
+  const composer = useRef<HTMLElement>(null);
 
   useEffect(() => {
     const id = initialWorkspaceId ?? localStorage.getItem(ACTIVE_KEY) ?? makeWorkspaceId();
     localStorage.setItem(ACTIVE_KEY, id);
     setActiveId(id);
-    setFirstId(id);
-    const side = localStorage.getItem(SIDE_KEY);
-    if (side === "left" || side === "right") setOutputSide(side);
+    setRun(reopened(id));
+    setWidth(readingWidth());
+    if (localStorage.getItem(SIDE_KEY) === "left") setSide("left");
+    // "Try a prompt" on the agents page: put in the box, never sent unasked.
+    const suggested = new URLSearchParams(window.location.search).get("prompt");
+    if (suggested) {
+      setDraft({ text: suggested.slice(0, 2000) });
+      setComposing(true);
+      window.history.replaceState(null, "", window.location.pathname);
+    }
   }, [initialWorkspaceId]);
 
   const {
@@ -148,19 +173,65 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
     setEntries((all) => ({ ...all, [activeId]: addGenerated(all[activeId] ?? [], artifactFiles) }));
   }, [activeId, artifactFiles, isFinalReady]);
 
-  // Marks the Output tab until the finished result has been looked at.
-  const outputVisible = compact ? pane === "output" : outputOpen;
-  const [unseen, setUnseen] = useState(false);
-  const wasRunning = useRef(false);
-  useEffect(() => {
-    if (outputVisible || isRunning) setUnseen(false);
-    else if (wasRunning.current && isFinalReady) setUnseen(true);
-    wasRunning.current = isRunning;
-  }, [isRunning, isFinalReady, outputVisible]);
+  const { beats, steps, answer } = useStory({
+    runKey: run.key,
+    timeline: agentTimeline,
+    plan: executionPlan,
+    earlier: run.earlier,
+    phase: live.phase,
+    isRunning,
+    isFinalReady,
+    connection: connectionStatus,
+  });
+  const hasRun = agentTimeline.length > 0 || isRunning;
+  const screen = !stateLoaded ? "waiting" : hasRun && !composing ? "run" : "compose";
 
-  const showOutput = useCallback(() => {
-    setPane("output");
-    setOutputOpen(true);
+  // From here on, "loading" no longer means "a first visit".
+  useEffect(() => {
+    if (stateLoaded) window.document.documentElement.classList.remove("first-visit");
+  }, [stateLoaded]);
+
+  // Puts this page on the stage. While another workspace loads, the last scene
+  // stays up: that is usually done before anything could have moved.
+  const onStage = useRef<{ screen: string; key: string } | null>(null);
+  const flying = useRef(false);
+  useBeforePaint(
+    () =>
+      withStage((stage) => {
+        const before = onStage.current;
+        const changed = before?.screen !== screen || (screen === "run" && before.key !== run.key);
+        if (screen === "waiting") {
+          const first = window.document.documentElement.classList.contains("first-visit");
+          if (!before) stage.show({ name: "home", waiting: !first });
+          onStage.current ??= { screen, key: "" };
+          return;
+        }
+        if (screen === "compose") {
+          if (changed) stage.show({ name: "home" });
+        } else {
+          // A prompt sent from here opens the run itself, letter by letter.
+          if (changed && !flying.current) stage.show({ name: "story" });
+          flying.current = false;
+          stage.tell(run.key, beats, run.fresh);
+        }
+        onStage.current = { screen, key: run.key };
+      }),
+    [screen, run, beats]
+  );
+
+  // Words, points and panels make room for the details, and take it back.
+  const cover = compact || reading;
+  const beside = detailsOpen && !cover;
+  useEffect(
+    () => withStage((stage) => stage.room(beside && side === "left" ? width + 14 : 0, beside && side === "right" ? width + 14 : 0)),
+    [beside, side, width]
+  );
+  useEffect(() => () => getStage()?.room(0, 0), []);
+
+  const read = useCallback((id?: string) => {
+    setReading(false);
+    setRequest({ id });
+    setDetailsOpen(true);
   }, []);
 
   // Agents of the finished run that can be refined one at a time (a repeat
@@ -174,10 +245,14 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
   );
 
   const selectWorkspace = (id: string) => {
+    setFilesOpen(false);
     if (id === activeId) return;
     setActiveId(id);
+    setRun(reopened(id));
+    setComposing(false);
+    setDraft(undefined);
     setOpenedFile(null);
-    setPane("graph");
+    setDetailsOpen(false);
     localStorage.setItem(ACTIVE_KEY, id);
     // Keeps the address true to what is shown, so a reload opens the same one.
     window.history.replaceState(null, "", `/workspace/${encodeURIComponent(id)}`);
@@ -200,8 +275,22 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
     toast(`Deleted “${deleting.name}”`, "success");
   };
 
-  const run = (prompt: string, rerunTarget?: string) => {
-    sendPrompt(prompt, fileContextOf(files), rerunTarget ? "modifier" : "creator", rerunTarget ?? "");
+  const start = (prompt: string, target?: string) => {
+    if (!sendPrompt(prompt, fileContextOf(files), target ? "modifier" : "creator", target ?? "")) return;
+    const stage = getStage();
+    if (stage && composer.current) {
+      flying.current = true;
+      stage.launch(composer.current, prompt);
+    }
+    setRun({
+      key: `${activeId}:${Date.now()}`,
+      prompt,
+      // Refining keeps the finished steps on the timeline; this run is not about them.
+      earlier: target ? new Set(agentTimeline.map((node) => node.id).filter((id) => id !== "orchestrator")) : NOTHING,
+      fresh: true,
+    });
+    setComposing(false);
+    setDraft(undefined);
     // The first prompt names an unnamed workspace, so a list of them can be told apart.
     if (agentTimeline.length > 0 || workspaceName !== UNTITLED) return;
     const name = nameFromPrompt(prompt);
@@ -209,6 +298,21 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
     saveWorkspaceName(activeId, name).catch(() => {
       /* only a convenience: the run itself is unaffected */
     });
+  };
+
+  const respond = useCallback(
+    (decision: Decision): boolean => {
+      if (!sendAction(decision)) return false;
+      answer(decision);
+      return true;
+    },
+    [sendAction, answer]
+  );
+
+  const compose = (text = "") => {
+    setDraft(text ? { text } : undefined);
+    setDetailsOpen(false);
+    setComposing(true);
   };
 
   const importFiles = async (picked: File[]) => {
@@ -221,206 +325,151 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
   };
 
   const swapSide = () => {
-    const next = outputSide === "right" ? "left" : "right";
+    const next = side === "right" ? "left" : "right";
     localStorage.setItem(SIDE_KEY, next);
-    setOutputSide(next);
+    setSide(next);
+  };
+  const resize = (to: number) => setWidth(Math.round(Math.min(maxWidth(), Math.max(MIN_WIDTH, to))));
+  const onDrag = (event: PointerEvent<HTMLElement>) => {
+    if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+    resize(side === "right" ? window.innerWidth - 14 - event.clientX : event.clientX - 14);
   };
 
-  const setWidth = (width: number) => setOutputWidth(Math.min(maxOutput(), Math.max(MIN_OUTPUT, width)));
-  const onDrag = (event: PointerEvent<HTMLDivElement>) => {
-    const rect = outputRef.current?.getBoundingClientRect();
-    if (!rect || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
-    setWidth(outputSide === "right" ? rect.right - event.clientX : event.clientX - rect.left);
-  };
-  const widen = (by: number) => setWidth((outputRef.current?.offsetWidth ?? MIN_OUTPUT) + by);
-
-  // The panel slides in from its own edge when it opens or changes side.
-  const mounted = useRef(false);
-  useGSAP(
-    () => {
-      if (!mounted.current) {
-        mounted.current = true;
-        return;
-      }
-      if (!outputOpen) return;
-      gsap.matchMedia().add(MOTION_OK, () => {
-        gsap.from(outputRef.current, {
-          x: outputSide === "right" ? 40 : -40,
-          opacity: 0,
-          duration: 0.4,
-          ease: EASE.out,
-          clearProps: "transform,opacity",
-        });
-      });
-    },
-    { dependencies: [outputOpen, outputSide] }
-  );
-
-  // A pane that is not showing is also out of reach for keyboards and screen
-  // readers. (React 18 has no typed `inert` prop.)
-  const paneProps = (id: Pane) => ({
-    ...(compact && pane !== id ? ({ inert: "" } as Record<string, string>) : {}),
-    className: `max-lg:absolute max-lg:inset-0 ${pane === id ? "" : "max-lg:invisible max-lg:opacity-0"}`,
-  });
-  const graph = paneProps("graph");
-  const output = paneProps("output");
-  const drawer = paneProps("files");
+  const exportable = isFinalReady && artifactFiles.length > 0 ? () => setExporting(true) : undefined;
 
   return (
-    <main className="app-canvas flex h-dvh flex-col gap-2.5 overflow-hidden p-2.5 pb-[max(10px,env(safe-area-inset-bottom))] sm:gap-3 sm:p-3 lg:p-4">
-      <h1 className="sr-only">{workspaceName}</h1>
-      <div data-reveal="down" className="relative z-30 shrink-0">
-        <TopNav
-          connectionStatus={connectionStatus}
-          workspaceName={workspaceName}
-          activeAgentCount={agentTimeline.filter((agent) => agent.status === "running").length}
-          // Live total while a run is going; the saved total otherwise.
-          tokens={live.phase !== "idle" && live.tokens !== undefined ? live.tokens : tokens}
-          health={health}
+    <>
+      <HeaderSlot>
+        <button type="button" onClick={() => setFilesOpen(true)} aria-haspopup="dialog" title="Workspaces and files" className="head-item min-w-0 shrink justify-start md:max-w-[300px]">
+          <FolderOpen size={18} strokeWidth={2.2} className="shrink-0" aria-hidden />
+          <span className="truncate">{workspaceName}</span>
+        </button>
+        <span role="status" className="shrink-0 px-1 text-[14px] font-semibold">
+          {connectionStatus === "connected" ? <span className="sr-only">Connected</span> : connectionStatus === "connecting" ? "Connecting" : "Offline"}
+        </span>
+      </HeaderSlot>
+
+      {screen === "run" ? (
+        <RunScreen
+          beats={beats}
+          steps={steps}
+          prompt={run.prompt}
+          live={live}
+          results={specialistResults}
+          artifact={finalArtifact}
+          files={artifactFiles}
+          tokens={tokens}
+          isRunning={isRunning}
+          onAnswer={respond}
+          onStop={sendCancel}
+          onExport={exportable}
+          onNext={() => compose()}
+          onRetry={() => compose(run.prompt)}
+          onRead={read}
+          onOpen={() => {
+            setReading(true);
+            setRequest({});
+            setDetailsOpen(true);
+          }}
         />
-      </div>
+      ) : (
+        <Composer
+          ref={composer}
+          waiting={screen === "waiting"}
+          onRun={start}
+          refineTargets={refineTargets}
+          draft={draft}
+          connection={connectionStatus}
+          health={health}
+          fileCount={files.filter((file) => file.content).length}
+          onAttach={(picked) => void importFiles(picked)}
+          onShowFiles={() => setFilesOpen(true)}
+          onBack={composing && hasRun ? () => setComposing(false) : undefined}
+        />
+      )}
+      {/* Only seen when loading is slow: it fades in after a moment. */}
+      {screen === "waiting" && (
+        <p className="late-notice fixed inset-x-0 bottom-10 z-[3] text-center text-[15px] font-semibold" role="status">
+          Loading the workspace…
+        </p>
+      )}
 
-      <div className="relative flex min-h-0 flex-1 gap-3">
-        <div {...drawer} data-reveal="left" className={`${drawer.className} min-h-0 shrink-0 lg:w-[232px]`}>
-          <LeftDrawer
-            workspaces={workspaces}
-            activeWorkspaceId={activeId}
-            onSelectWorkspace={selectWorkspace}
-            onNewWorkspace={() => setCreating(true)}
-            onDeleteWorkspace={(ws) => {
-              setDeleting(ws);
-              setConfirmOpen(true);
-            }}
-            entries={files}
-            onImportFiles={(picked) => void importFiles(picked)}
-            onOpenFile={(entry) => {
-              // A new object, so opening the same file twice shows it twice.
-              setOpenedFile({ ...entry });
-              showOutput();
-            }}
-            onExport={isFinalReady && artifactFiles.length > 0 ? () => setExporting(true) : undefined}
-          />
-        </div>
+      <SideSheet open={filesOpen} onClose={() => setFilesOpen(false)} side="left" label="Workspaces and files" width={340}>
+        <LeftDrawer
+          workspaces={workspaces}
+          activeWorkspaceId={activeId}
+          onSelectWorkspace={selectWorkspace}
+          onNewWorkspace={() => setCreating(true)}
+          onDeleteWorkspace={(ws) => {
+            setDeleting(ws);
+            setConfirmOpen(true);
+          }}
+          entries={files}
+          onImportFiles={(picked) => void importFiles(picked)}
+          onOpenFile={(entry) => {
+            // A new object, so opening the same file twice shows it twice.
+            setOpenedFile({ ...entry });
+            setFilesOpen(false);
+            setReading(false);
+            setDetailsOpen(true);
+          }}
+          onExport={exportable}
+          onClose={() => setFilesOpen(false)}
+        />
+      </SideSheet>
 
-        <div
-          {...graph}
-          data-reveal="up"
-          className={`${graph.className} min-w-0 flex-1 ${outputSide === "left" ? "lg:order-3" : "lg:order-2"}`}
-        >
-          <CenterCanvas
-            key={canvasKey}
-            agentTimeline={agentTimeline}
-            executionPlan={executionPlan}
-            isRunning={isRunning}
-            connected={connectionStatus === "connected"}
-            ready={stateLoaded}
-            onAction={sendAction}
-            refineTargets={refineTargets}
-            live={live}
-            onStop={sendCancel}
-            onShowResult={outputVisible ? undefined : showOutput}
-            onRun={run}
-          />
-          {!outputOpen && (
-            <button
-              type="button"
-              onClick={() => setOutputOpen(true)}
-              className={`floating absolute top-1/2 z-20 hidden -translate-y-1/2 items-center gap-1.5 px-2 py-3 text-xs font-medium text-ink-soft transition-colors [writing-mode:vertical-rl] hover:text-ink lg:flex ${
-                outputSide === "right" ? "right-0" : "left-0"
-              }`}
-            >
-              Output
-              {unseen && <span className="h-2 w-2 rounded-full bg-accent" role="status" aria-label="New result" />}
-            </button>
-          )}
-        </div>
-
-        <div
-          {...output}
-          ref={outputRef}
-          data-reveal="right"
-          style={compact ? undefined : { width: outputWidth ?? "clamp(340px, 32vw, 520px)" }}
-          className={`${output.className} min-h-0 shrink-0 lg:relative ${outputSide === "left" ? "lg:order-2" : "lg:order-3"} ${
-            outputOpen ? "" : "lg:hidden"
-          }`}
-        >
+      {/* The key gives a sheet that changes side or kind a clean entrance. */}
+      <SideSheet key={cover ? "cover" : side} open={detailsOpen} onClose={() => setDetailsOpen(false)} side={cover ? "right" : side} beside={!cover} label="Details" width={cover ? 1280 : width}>
+        {!cover && (
           <div
             role="separator"
-            aria-label="Resize output panel"
+            aria-label="Resize the details"
             aria-orientation="vertical"
-            aria-valuemin={MIN_OUTPUT}
-            aria-valuemax={760}
-            aria-valuenow={Math.round(outputWidth ?? 420)}
+            aria-valuemin={MIN_WIDTH}
+            aria-valuemax={1600}
+            aria-valuenow={width}
             tabIndex={0}
             title="Drag to resize, double-click to reset"
-            className={`group absolute top-0 z-10 hidden h-full w-3 cursor-col-resize touch-none items-center justify-center rounded lg:flex ${
-              outputSide === "right" ? "-left-3" : "-right-3"
-            }`}
+            className="grip group"
             onPointerDown={(event) => {
               event.currentTarget.setPointerCapture(event.pointerId);
               event.preventDefault();
             }}
             onPointerMove={onDrag}
-            onDoubleClick={() => setOutputWidth(null)}
+            onDoubleClick={() => setWidth(readingWidth())}
             onKeyDown={(event) => {
               const step = event.key === "ArrowLeft" ? 24 : event.key === "ArrowRight" ? -24 : 0;
               if (!step) return;
               event.preventDefault();
-              widen(outputSide === "right" ? step : -step);
+              resize(width + (side === "right" ? step : -step));
             }}
           >
             <span className="h-10 w-1 rounded-full bg-line-strong transition-colors group-hover:bg-accent group-active:bg-accent" aria-hidden />
           </div>
-          <OutputPanel
-            key={activeId}
-            specialistResults={specialistResults}
-            finalArtifact={finalArtifact}
-            artifactFiles={artifactFiles}
-            tokens={tokens}
-            latencyMs={latencyMs}
-            previousDrafts={previousDrafts}
-            openedFile={openedFile}
-            logs={logs}
-            live={live}
-            isRunning={isRunning}
-            agentTimeline={agentTimeline}
-            health={health}
-            side={outputSide}
-            onExport={() => setExporting(true)}
-            onSwapSide={swapSide}
-            onClose={() => setOutputOpen(false)}
-          />
-        </div>
-      </div>
-
-      <nav aria-label="Workspace view" className="panel grid shrink-0 grid-cols-3 gap-1 p-1 lg:hidden">
-        {PANES.map(({ id, label, Icon }) => {
-          const current = pane === id;
-          const notice =
-            id === "graph" ? approvalNeeded && "Approval needed" : id === "output" ? unseen && "New result" : false;
-          return (
-            <button
-              key={id}
-              type="button"
-              aria-current={current ? "true" : undefined}
-              onClick={() => setPane(id)}
-              className={`relative flex h-11 items-center justify-center gap-2 rounded-[10px] text-[13px] font-medium transition-colors ${
-                current ? "bg-accent-soft text-accent-fg" : "text-ink-muted"
-              }`}
-            >
-              <Icon size={16} aria-hidden />
-              {label}
-              {!current && notice && (
-                <span
-                  role="status"
-                  aria-label={notice}
-                  className={`h-2 w-2 rounded-full ${id === "graph" ? "bg-status-pending" : "bg-accent"}`}
-                />
-              )}
-            </button>
-          );
-        })}
-      </nav>
+        )}
+        <OutputPanel
+          key={activeId}
+          specialistResults={specialistResults}
+          finalArtifact={finalArtifact}
+          artifactFiles={artifactFiles}
+          tokens={tokens}
+          latencyMs={latencyMs}
+          previousDrafts={previousDrafts}
+          openedFile={openedFile}
+          request={request}
+          logs={logs}
+          live={live}
+          isRunning={isRunning}
+          agentTimeline={agentTimeline}
+          executionPlan={executionPlan}
+          onAction={respond}
+          health={health}
+          side={cover ? undefined : side}
+          onExport={() => setExporting(true)}
+          onSwapSide={swapSide}
+          onClose={() => setDetailsOpen(false)}
+        />
+      </SideSheet>
 
       <NewWorkspaceModal
         open={creating}
@@ -441,6 +490,6 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
         onConfirm={removeWorkspace}
       />
       <ExportDialog open={exporting} onClose={() => setExporting(false)} workspaceId={activeId} files={artifactFiles} />
-    </main>
+    </>
   );
 }

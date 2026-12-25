@@ -12,7 +12,8 @@ const status = (name: string) => ({
 });
 
 const config: Config = {
-  darkMode: "class",
+  // Not on .paper: that sheet is light in both themes (app/globals.css).
+  darkMode: ["variant", "&:is(.dark *):not(.paper *)"],
   content: [
     "./app/**/*.{ts,tsx}",
     "./components/**/*.{ts,tsx}",

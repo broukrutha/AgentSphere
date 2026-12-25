@@ -1,17 +1,16 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Search } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import SiteHeader from "@/components/SiteHeader";
+import StageRoot from "@/components/stage/Stage";
 import Toaster from "@/components/Toaster";
+import { PALETTE_EVENT } from "@/lib/palette";
 
 // Downloaded the first time it opens.
 const CommandPalette = dynamic(() => import("@/components/CommandPalette"), { ssr: false });
 
-const OPEN_EVENT = "agentsphere:palette";
-const openPalette = () => window.dispatchEvent(new Event(OPEN_EVENT));
-
-/** Things that exist once for the whole app: command palette and toasts. */
+/** What exists once for the whole app: the stage, the header, the command palette and toasts. */
 export default function AppShell({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -19,7 +18,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     const show = () => {
       // One modal at a time: ignore the shortcut while a dialog is open.
-      if (document.querySelector("dialog[open]")) return;
+      if (document.querySelector("dialog:modal")) return;
       setLoaded(true);
       setOpen(true);
     };
@@ -29,42 +28,22 @@ export default function AppShell({ children }: { children: ReactNode }) {
         show();
       }
     };
-    window.addEventListener(OPEN_EVENT, show);
+    window.addEventListener(PALETTE_EVENT, show);
     window.addEventListener("keydown", onKey);
     return () => {
-      window.removeEventListener(OPEN_EVENT, show);
+      window.removeEventListener(PALETTE_EVENT, show);
       window.removeEventListener("keydown", onKey);
     };
   }, []);
 
   return (
     <>
-      {children}
+      <StageRoot>
+        <SiteHeader />
+        {children}
+      </StageRoot>
       {loaded && <CommandPalette open={open} onClose={() => setOpen(false)} />}
       <Toaster />
     </>
-  );
-}
-
-const never = () => () => {};
-const isMac = () => /mac|iphone|ipad/i.test(navigator.platform);
-
-/** The search box in both nav bars; opens the command palette. */
-export function PaletteButton({ className = "" }: { className?: string }) {
-  const mac = useSyncExternalStore(never, isMac, () => false);
-  return (
-    <button
-      type="button"
-      onClick={openPalette}
-      aria-haspopup="dialog"
-      aria-keyshortcuts="Meta+K Control+K"
-      className={`group flex h-9 items-center gap-2 rounded-[9px] border border-line bg-surface-raised px-2.5 text-[13px] text-ink-muted transition-colors hover:border-line-strong hover:text-ink-soft ${className}`}
-    >
-      <Search size={15} className="shrink-0" aria-hidden />
-      <span className="sr-only md:not-sr-only md:min-w-0 md:!truncate">Search or jump to…</span>
-      <span className="kbd ml-auto hidden shrink-0 lg:inline-flex" aria-hidden>
-        {mac ? "⌘K" : "Ctrl K"}
-      </span>
-    </button>
   );
 }

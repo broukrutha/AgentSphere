@@ -13,13 +13,9 @@ import {
 import "@xyflow/react/dist/style.css";
 import { Crosshair, Maximize, Minus, Plus } from "lucide-react";
 
-import AgentGraphNode, { type AgentGraphNodeData, type AgentNode } from "./AgentGraphNode";
-import CanvasHero from "./CanvasHero";
-import FlowEdge, { type AgentEdge } from "./FlowEdge";
-import RunInputBar, { type PromptDraft } from "./RunInputBar";
-import RunProgressBar from "./RunProgressBar";
-import { useHandoff } from "@/hooks/useHandoff";
-import { agentLabel, baseAgentId } from "@/lib/agents";
+import AgentGraphNode, { type AgentGraphNodeData, type AgentNode } from "@/components/AgentGraphNode";
+import FlowEdge, { type AgentEdge } from "@/components/FlowEdge";
+import { baseAgentId } from "@/lib/agents";
 import { connectSteps, layoutSteps, reconcileNodes } from "@/lib/graphLayout";
 import { prettyActivity, type LiveNode, type LiveRun } from "@/lib/liveRun";
 import { prefersReducedMotion } from "@/lib/motion";
@@ -29,22 +25,6 @@ const nodeTypes = { agentNode: AgentGraphNode };
 const edgeTypes = { flow: FlowEdge };
 
 const MIN_ZOOM = 0.3;
-
-interface CenterCanvasProps {
-  agentTimeline: AgentTimelineNode[];
-  executionPlan: ExecutionPlan;
-  isRunning: boolean;
-  connected: boolean;
-  /** False until the workspace's saved state has arrived. */
-  ready: boolean;
-  onRun: (prompt: string, rerunTarget?: string) => void;
-  refineTargets?: string[];
-  onAction: (action: "approve" | "deny") => void;
-  live: LiveRun;
-  onStop: () => void;
-  /** Set while the result is not on screen. */
-  onShowResult?: () => void;
-}
 
 // The last line a step is writing, for its card (whole text is in the Live tab).
 // Markdown markers go; characters that also mean something in code stay.
@@ -86,8 +66,6 @@ interface GraphProps {
   /** Steps working (or waiting for a decision) right now, with their siblings. */
   focusIds: string[];
   isRunning: boolean;
-  /** Whether the run bar covers the top of the canvas. */
-  underBar: boolean;
 }
 
 /**
@@ -95,7 +73,7 @@ interface GraphProps {
  * working; when the run ends it pulls back to show the whole path. Panning or
  * zooming by hand takes over until "Follow the run" is pressed.
  */
-function Graph({ nodes, edges, onNodesChange, focusIds, isRunning, underBar }: GraphProps) {
+function Graph({ nodes, edges, onNodesChange, focusIds, isRunning }: GraphProps) {
   const { fitView, zoomIn, zoomOut } = useReactFlow<AgentNode, AgentEdge>();
   // False while a node has not been measured yet. Fitting before that would
   // ignore it, which is how finished runs ended up half off screen.
@@ -111,15 +89,15 @@ function Graph({ nodes, edges, onNodesChange, focusIds, isRunning, underBar }: G
       const wide = (boxRef.current?.clientWidth ?? 0) >= 640;
       void fitView({
         nodes: targets,
-        // Clear of the run bar, the prompt bar and (on wide screens) the view buttons.
-        padding: { top: underBar ? "68px" : "20px", bottom: "128px", left: wide ? "28px" : "14px", right: wide ? "64px" : "14px" },
+        // Clear of the view buttons, where there are any.
+        padding: { top: "24px", bottom: "24px", left: "20px", right: wide ? "64px" : "20px" },
         minZoom: targets ? 0.55 : MIN_ZOOM,
         maxZoom: 1,
         duration: prefersReducedMotion() ? 0 : duration,
         ease: easeOut,
       });
     },
-    [fitView, focusKey, underBar]
+    [fitView, focusKey]
   );
 
   useEffect(() => {
@@ -158,7 +136,7 @@ function Graph({ nodes, edges, onNodesChange, focusIds, isRunning, underBar }: G
   const zoomTime = { duration: prefersReducedMotion() ? 0 : 200 };
 
   return (
-    <div ref={boxRef} className="absolute inset-0 overflow-hidden rounded-[14px]">
+    <div ref={boxRef} className="absolute inset-0 overflow-hidden">
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -179,7 +157,7 @@ function Graph({ nodes, edges, onNodesChange, focusIds, isRunning, underBar }: G
         maxZoom={1.5}
       />
       {nodes.length > 0 && (
-        <div className="floating absolute right-0 top-1/2 z-10 flex -translate-y-1/2 flex-col p-1 max-sm:hidden" role="group" aria-label="Canvas view">
+        <div className="floating absolute right-3 top-1/2 z-10 flex -translate-y-1/2 flex-col p-1 max-sm:hidden" role="group" aria-label="Canvas view">
           <button type="button" className="icon-btn" aria-label="Zoom in" title="Zoom in" onClick={() => { setFollowing(false); void zoomIn(zoomTime); }}>
             <Plus size={15} aria-hidden />
           </button>
@@ -205,21 +183,16 @@ function Graph({ nodes, edges, onNodesChange, focusIds, isRunning, underBar }: G
   );
 }
 
-export default function CenterCanvas({
-  agentTimeline,
-  executionPlan,
-  isRunning,
-  connected,
-  ready,
-  onRun,
-  refineTargets,
-  onAction,
-  live,
-  onStop,
-  onShowResult,
-}: CenterCanvasProps) {
-  const [draft, setDraft] = useState<PromptDraft | undefined>();
+interface RunGraphProps {
+  agentTimeline: AgentTimelineNode[];
+  executionPlan: ExecutionPlan;
+  isRunning: boolean;
+  onAction: (action: "approve" | "deny") => void;
+  live: LiveRun;
+}
 
+/** Every step of the run and how they hang together, as cards you can move. */
+export default function RunGraph({ agentTimeline, executionPlan, isRunning, onAction, live }: RunGraphProps) {
   const computed = useMemo<AgentNode[]>(
     () =>
       layoutSteps(agentTimeline, executionPlan).map(({ agent, depth, x, y, isFirst, isLast }) => ({
@@ -274,68 +247,15 @@ export default function CenterCanvas({
     computed.filter(({ data }) => data.status === "running" || data.status === "pending").map(({ data }) => data.depth)
   );
   const focusIds = computed.filter(({ data }) => busyRows.has(data.depth)).map(({ id }) => id);
-  const waiting = agentTimeline
-    .filter((agent) => agent.status === "pending" && agent.owner && agent.gated !== false)
-    .map((agent) => agentLabel(agent.id));
-  // A reopened workspace can be waiting for an answer before any live message.
-  const paused = live.phase === "paused" || (live.phase === "idle" && waiting.length > 0);
-  const empty = agentTimeline.length === 0 && !isRunning;
 
-  // From here on, "loading" no longer means "a first visit".
-  useEffect(() => {
-    if (ready) window.document.documentElement.classList.remove("first-visit");
-  }, [ready]);
-
-  const rootRef = useRef<HTMLDivElement>(null);
-  const depart = useHandoff(rootRef, nodes.length > 0);
-  const run: typeof onRun = (...args) => {
-    depart();
-    onRun(...args);
-  };
-
+  if (agentTimeline.length === 0) {
+    return <p className="flex h-full items-center justify-center text-[14px] text-ink-muted">The graph draws itself with the first run.</p>;
+  }
   return (
-    <div ref={rootRef} className="relative h-full min-w-0">
-      <RunProgressBar
-        live={live}
-        executionPlan={executionPlan}
-        agentTimeline={agentTimeline}
-        isRunning={isRunning}
-        isPaused={paused}
-        waiting={waiting}
-        onAction={onAction}
-        onStop={onStop}
-        onShowResult={onShowResult}
-      />
-
+    <div className="relative h-full min-w-0 bg-canvas">
       <ReactFlowProvider>
-        <Graph nodes={nodes} edges={edges} onNodesChange={onNodesChange} focusIds={focusIds} isRunning={isRunning} underBar={isRunning || live.phase !== "idle"} />
+        <Graph nodes={nodes} edges={edges} onNodesChange={onNodesChange} focusIds={focusIds} isRunning={isRunning} />
       </ReactFlowProvider>
-
-      {/* Only seen when loading is slow: it fades in after a moment. */}
-      {!ready && (
-        <div className="late-notice first-visit-hidden absolute inset-0 flex items-center justify-center pb-[104px] text-[13px] text-ink-muted" role="status">
-          Loading the workspace…
-        </div>
-      )}
-
-      {/* While loading, CSS shows this on a first visit only (see headScript). */}
-      {empty && (
-        <div data-pending={!ready} className="hero-slot absolute inset-0 z-10 flex justify-center overflow-y-auto pb-[120px] pt-4">
-          <div className="my-auto flex w-full justify-center">
-            <CanvasHero ready={ready} onPick={(text) => setDraft({ text })} />
-          </div>
-        </div>
-      )}
-
-      <RunInputBar
-        onRun={run}
-        onStop={onStop}
-        isRunning={isRunning}
-        isPaused={paused}
-        disabled={!connected}
-        refineTargets={refineTargets}
-        draft={draft}
-      />
     </div>
   );
 }

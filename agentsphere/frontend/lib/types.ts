@@ -6,6 +6,12 @@ export type ConnectionStatus = "connected" | "connecting" | "disconnected";
 export type AgentKind = "orchestrator" | "specialist" | "merger";
 export type ExecutionPlan = Array<string | string[]>;
 
+/** A tool an agent wants to use, sent with the request for approval. */
+export interface ToolRequest {
+  tool?: string;
+  arguments?: unknown;
+}
+
 // Live Canvas Timeline Node
 export interface AgentTimelineNode {
   id: string;
@@ -14,6 +20,8 @@ export interface AgentTimelineNode {
   status: NodeStatus;
   owner?: string; // set when the step needs approval, e.g. "DB Admin"
   gated?: boolean; // false: paused only because a sibling in its step awaits approval
+  tool?: ToolRequest; // set while it waits for approval to use a tool
+  asked?: number; // how many times it has asked for approval
   depth?: number; // graph row: 0 = orchestrator, then one row per plan step
 }
 

@@ -1,12 +1,9 @@
-import { Sparkles } from "lucide-react";
-
-export default function Logo({ wordmark = "hidden sm:block" }: { wordmark?: string }) {
+/** A core with one orbit: the same picture the start screen draws in points. */
+export default function Logo({ size = 24 }: { size?: number }) {
   return (
-    <span className="flex shrink-0 items-center gap-2.5">
-      <span className="flex h-8 w-8 items-center justify-center rounded-[9px] bg-accent">
-        <Sparkles size={16} className="text-white" aria-hidden />
-      </span>
-      <span className={`text-[15px] font-semibold tracking-tight text-ink ${wordmark}`}>AgentSphere</span>
-    </span>
+    <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden className="shrink-0">
+      <circle cx="12" cy="12" r="4.2" fill="currentColor" />
+      <ellipse cx="12" cy="12" rx="10.4" ry="4" fill="none" stroke="currentColor" strokeWidth="1.7" transform="rotate(-28 12 12)" />
+    </svg>
   );
 }

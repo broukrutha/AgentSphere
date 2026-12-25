@@ -8,6 +8,7 @@ import type {
   NodeStatus,
   SpecialistResult,
   ExecutionPlan,
+  ToolRequest,
 } from "@/lib/types";
 import { agentLabel } from "@/lib/agents";
 import { initialLiveRun, liveReducer } from "@/lib/liveRun";
@@ -77,7 +78,10 @@ export function useAgentSocket(workspaceId: string) {
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [pendingApprovalNodes, setPendingApprovalNodes] = useState<string[]>([]);
   const [executionPlan, setExecutionPlan] = useState<ExecutionPlan>([]);
-  const [stateLoaded, setStateLoaded] = useState(false);
+  // Which workspace the state below belongs to: right after switching, it is
+  // still the last one's.
+  const [loadedId, setLoadedId] = useState("");
+  const stateLoaded = workspaceId !== "" && loadedId === workspaceId;
   const [live, dispatchLive] = useReducer(liveReducer, initialLiveRun);
 
   const socketRef = useRef<WebSocket | null>(null);
@@ -171,7 +175,7 @@ export function useAgentSocket(workspaceId: string) {
     setIsRunning(false);
     setLogs([]);
     dispatchLive({ type: "REHYDRATE_STATE" });
-    setStateLoaded(false);
+    setLoadedId("");
     if (!workspaceId) return;
     fetch(`${API_BASE_URL}/workspace/${encodeURIComponent(workspaceId)}/state`)
       .then(async (response) => {
@@ -185,14 +189,14 @@ export function useAgentSocket(workspaceId: string) {
         if (!isMounted) return;
         applyRehydratedState(data);
         if (data.timeline?.length) addLog("Loaded the last saved run.", "success");
-        setStateLoaded(true);
+        setLoadedId(workspaceId);
       })
       .catch((error) => {
         if (!isMounted) return;
         console.error("Failed to load workspace state:", error);
         const message = error instanceof Error ? error.message : String(error);
         addLog(`Failed to load workspace state: ${message}`, "error");
-        setStateLoaded(true);
+        setLoadedId(workspaceId);
       });
 
     return () => {
@@ -262,6 +266,13 @@ export function useAgentSocket(workspaceId: string) {
         // --- NODE_UPDATE LOGIC ---
         if (data.type === "NODE_UPDATE") {
           const { node, status, log, artifact, specialist_name, specialist_output, depth, owner } = data;
+          // What an approval is for, and which request it is: an agent can ask
+          // again about its next tool without running in between.
+          const request = (previous?: AgentTimelineNode) => ({
+            gated: status === "pending" ? data.gated : undefined,
+            tool: status === "pending" ? ((data.tool as ToolRequest | null) ?? undefined) : undefined,
+            asked: (previous?.asked ?? 0) + (status === "pending" && data.gated !== false ? 1 : 0),
+          });
           const livePlan = data.execution_plan ?? data.execution_queue;
           if (Array.isArray(livePlan)) setExecutionPlan(livePlan);
 
@@ -321,7 +332,7 @@ export function useAgentSocket(workspaceId: string) {
                 ...updated[existingIndex],
                 status: status,
                 owner: owner ?? updated[existingIndex].owner,
-                gated: status === "pending" ? data.gated : undefined,
+                ...request(updated[existingIndex]),
                 depth: depth ?? updated[existingIndex].depth,
               };
               return updated;
@@ -345,7 +356,7 @@ export function useAgentSocket(workspaceId: string) {
                   kind: getAgentKind(node),
                   status: status,
                   owner,
-                  gated: status === "pending" ? data.gated : undefined,
+                  ...request(),
                   depth,
                 },
               ];
@@ -359,7 +370,7 @@ export function useAgentSocket(workspaceId: string) {
                 kind: getAgentKind(node),
                 status: status,
                 owner,
-                gated: status === "pending" ? data.gated : undefined,
+                ...request(),
                 depth,
               },
             ];
@@ -477,12 +488,13 @@ export function useAgentSocket(workspaceId: string) {
     };
   }, [workspaceId, addLog, applyRehydratedState, stateLoaded]);
 
+  /** False when it could not be sent. */
   const sendAction = useCallback(
-    (action: "approve" | "deny") => {
+    (action: "approve" | "deny"): boolean => {
       const socket = socketRef.current;
       if (!socket || socket.readyState !== WebSocket.OPEN) {
         toast("Not connected to the backend, so your answer was not sent.", "error");
-        return;
+        return false;
       }
 
       socket.send(JSON.stringify({ action }));
@@ -493,6 +505,7 @@ export function useAgentSocket(workspaceId: string) {
           : "Denial sent. Skipping the pending agent…",
         "info"
       );
+      return true;
     },
     [addLog]
   );
@@ -507,18 +520,19 @@ export function useAgentSocket(workspaceId: string) {
     addLog("Stopping the run…", "info");
   }, [addLog]);
 
+  /** False when the run could not be started. */
   const sendPrompt = useCallback(
-    (prompt: string, fileContext: string = "", mode: "creator" | "modifier" = "creator", rerunTarget: string = "") => {
-      if (!socketRef.current) return;
+    (prompt: string, fileContext: string = "", mode: "creator" | "modifier" = "creator", rerunTarget: string = ""): boolean => {
+      if (!socketRef.current) return false;
 
       if (socketRef.current.readyState === WebSocket.CONNECTING) {
         toast("Still connecting to the workspace. Try again in a moment.", "info");
-        return;
+        return false;
       }
 
       if (socketRef.current.readyState === WebSocket.CLOSED || socketRef.current.readyState === WebSocket.CLOSING) {
         toast("The backend is not reachable. Check that it is running, then reload the page.", "error");
-        return;
+        return false;
       }
 
       setIsRunning(true);
@@ -582,6 +596,7 @@ export function useAgentSocket(workspaceId: string) {
           rerun_target: rerunTarget,
         })
       );
+      return true;
     },
     [addLog, finalArtifact]
   );

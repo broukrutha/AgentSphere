@@ -1,12 +1,15 @@
 import type { Metadata, Viewport } from "next";
-import { IBM_Plex_Sans, JetBrains_Mono } from "next/font/google";
+import { Archivo, JetBrains_Mono } from "next/font/google";
 import AppShell from "@/components/AppShell";
 import { HEAD_SCRIPT } from "@/lib/headScript";
+// Before the utilities, so a class on an element can still override it.
+import "./stage.css";
 import "./globals.css";
 
-const plexSans = IBM_Plex_Sans({
+// One variable file: every weight, and the width axis the giant words run on.
+const archivo = Archivo({
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+  axes: ["wdth"],
   variable: "--font-sans",
   display: "swap",
 });
@@ -16,6 +19,8 @@ const jetbrainsMono = JetBrains_Mono({
   weight: ["400", "500", "600"],
   variable: "--font-mono",
   display: "swap",
+  // Only the details use it, so it does not compete with the first paint.
+  preload: false,
 });
 
 export const metadata: Metadata = {
@@ -25,11 +30,8 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  // The browser's own bars match the canvas in each theme.
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f4f5fa" },
-    { media: "(prefers-color-scheme: dark)", color: "#0a0c13" },
-  ],
+  // The browser's own bars match the start screen.
+  themeColor: "#7a44f5",
 };
 
 export default function RootLayout({
@@ -42,7 +44,7 @@ export default function RootLayout({
     // "motion" classes to <html> before React hydrates, which is intentional.
     <html
       lang="en"
-      className={`${plexSans.variable} ${jetbrainsMono.variable}`}
+      className={`${archivo.variable} ${jetbrainsMono.variable}`}
       suppressHydrationWarning
     >
       <head>

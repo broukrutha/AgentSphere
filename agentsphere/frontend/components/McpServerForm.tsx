@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Loader2, Plug } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import Dialog from "@/components/Dialog";
 import { fetchJson, reasonOf } from "@/lib/api";
 
@@ -49,8 +49,8 @@ interface McpServerFormProps {
   onSaved: (saved: McpServer) => void;
 }
 
-const LABEL = "block text-[13px] font-medium text-ink";
-const HINT = "mt-1 block text-xs font-normal text-ink-muted";
+const LABEL = "block text-[15px] font-medium text-ink";
+const HINT = "mt-1 block text-[14px] font-normal text-ink-muted";
 
 export default function McpServerForm({ open, server, onClose, onSaved }: McpServerFormProps) {
   const [form, setForm] = useState<FormState>(() => formOf(server));
@@ -104,11 +104,10 @@ export default function McpServerForm({ open, server, onClose, onSaved }: McpSer
       onClose={onClose}
       title={editing ? `Edit ${server.name}` : "Add MCP server"}
       description="Enter the names of secrets set on the backend, never their values."
-      icon={Plug}
       locked={saving}
       className="max-w-lg"
     >
-      <form onSubmit={(event) => void save(event)} noValidate className="p-5">
+      <form onSubmit={(event) => void save(event)} noValidate className="p-6">
         <fieldset disabled={saving} className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <label className={LABEL}>
@@ -198,7 +197,7 @@ export default function McpServerForm({ open, server, onClose, onSaved }: McpSer
             </>
           )}
 
-          <label className="flex cursor-pointer items-center gap-2.5 text-[13px] text-ink">
+          <label className="flex cursor-pointer items-center gap-2.5 text-[15px] text-ink">
             <input
               type="checkbox"
               checked={form.enabled}
@@ -210,7 +209,7 @@ export default function McpServerForm({ open, server, onClose, onSaved }: McpSer
         </fieldset>
 
         {error && (
-          <p role="alert" className="mt-4 break-words rounded-lg bg-status-error-soft px-3 py-2 text-[13px] text-status-error-fg">
+          <p role="alert" className="mt-4 break-words rounded-lg bg-status-error-soft px-3 py-2 text-[15px] text-status-error-fg">
             {error}
           </p>
         )}

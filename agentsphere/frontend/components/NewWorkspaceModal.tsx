@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { LayoutGrid, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import Dialog from "@/components/Dialog";
 
 interface NewWorkspaceModalProps {
@@ -53,11 +53,10 @@ export default function NewWorkspaceModal({ open, defaultName = "", onClose, onC
       onClose={onClose}
       title="New workspace"
       description="Each workspace keeps its own runs, files and results."
-      icon={LayoutGrid}
       locked={saving}
     >
-      <form onSubmit={(event) => void submit(event)} noValidate className="p-5">
-        <label className="block text-[13px] font-medium text-ink">
+      <form onSubmit={(event) => void submit(event)} noValidate className="p-6">
+        <label className="block text-[15px] font-medium text-ink">
           Name
           <input
             ref={inputRef}
@@ -74,7 +73,7 @@ export default function NewWorkspaceModal({ open, defaultName = "", onClose, onC
           />
         </label>
         {error && (
-          <p id="workspace-name-error" role="alert" className="mt-2 break-words text-[13px] text-status-error-fg">
+          <p id="workspace-name-error" role="alert" className="mt-2 break-words text-[15px] text-status-error-fg">
             {error}
           </p>
         )}

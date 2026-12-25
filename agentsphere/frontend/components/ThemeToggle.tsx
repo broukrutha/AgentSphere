@@ -5,7 +5,7 @@ import { Moon, Sun } from "lucide-react";
 import { setTheme, useTheme } from "@/lib/theme";
 import { EASE, MOTION_OK, gsap, useGSAP } from "@/lib/motion";
 
-export default function ThemeToggle() {
+export default function ThemeToggle({ className = "icon-btn" }: { className?: string }) {
   const theme = useTheme();
   const ref = useRef<HTMLButtonElement>(null);
   const shown = useRef(theme);
@@ -38,18 +38,18 @@ export default function ThemeToggle() {
       onClick={() => setTheme(next)}
       aria-label={`Switch to ${next} theme`}
       title={`Switch to ${next} theme`}
-      className="icon-btn"
+      className={className}
     >
       {/* Until hydration the theme is unknown to React; CSS picks the icon. */}
       {theme === undefined ? (
         <>
-          <Moon size={16} aria-hidden className="dark:hidden" />
-          <Sun size={16} aria-hidden className="hidden dark:block" />
+          <Moon size={19} aria-hidden className="dark:hidden" />
+          <Sun size={19} aria-hidden className="hidden dark:block" />
         </>
       ) : theme === "dark" ? (
-        <Sun size={16} aria-hidden />
+        <Sun size={19} aria-hidden />
       ) : (
-        <Moon size={16} aria-hidden />
+        <Moon size={19} aria-hidden />
       )}
     </button>
   );

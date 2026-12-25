@@ -2,8 +2,8 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowLeftRight, Download, FileClock, FileOutput, FileText, PanelLeftClose, PanelRightClose, Radio } from "lucide-react";
-import type { AgentTimelineNode, LogEntry, SpecialistResult, WorkspaceEntry } from "@/lib/types";
+import { ArrowLeftRight, Download, FileClock, FileOutput, FileText, Radio, Workflow, X } from "lucide-react";
+import type { AgentTimelineNode, ExecutionPlan, LogEntry, SpecialistResult, WorkspaceEntry } from "@/lib/types";
 import type { LlmHealth } from "@/lib/health";
 import { formatDuration, linkCitations, type LiveRun, type SourceRef } from "@/lib/liveRun";
 import { inferFilename, stripCodeFence, type ArtifactFile } from "@/lib/inferFilename";
@@ -25,6 +25,13 @@ const ArtifactFiles = dynamic(() => import("./ArtifactFiles"), { ssr: false, loa
 const CodeBlock = dynamic(() => import("./CodeBlock"), { ssr: false, loading: Loading });
 const Markdown = dynamic(() => import("./Markdown"), { ssr: false, loading: Loading });
 const PreviewPane = dynamic(() => import("./PreviewPane"), { ssr: false, loading: Loading });
+const RunGraph = dynamic(() => import("./run/RunGraph"), { ssr: false, loading: Loading });
+
+/** What to show when the details open; a new object each time. */
+export interface OutputRequest {
+  /** An agent's id, or nothing for whatever the run is at. */
+  id?: string;
+}
 
 interface OutputPanelProps {
   specialistResults: SpecialistResult[];
@@ -34,14 +41,18 @@ interface OutputPanelProps {
   tokens: number | null;
   latencyMs: number | null;
   previousDrafts: string[];
-  /** A new object each time a file is opened from the sidebar. */
+  /** A new object each time a file is opened. */
   openedFile: WorkspaceEntry | null;
+  request: OutputRequest | null;
   logs: LogEntry[];
   live: LiveRun;
   isRunning: boolean;
   agentTimeline: AgentTimelineNode[];
+  executionPlan: ExecutionPlan;
+  onAction: (action: "approve" | "deny") => void;
   health: LlmHealth | null;
-  side: "left" | "right";
+  /** Undefined where the panel fills the screen. */
+  side?: "left" | "right";
   onExport: () => void;
   onSwapSide: () => void;
   onClose: () => void;
@@ -59,6 +70,7 @@ interface Tab {
 }
 
 const LIVE = "live";
+const GRAPH = "graph";
 const FINAL = "final";
 const VISUAL = new Set(["html", "svg", "csv"]);
 
@@ -70,17 +82,20 @@ export default function OutputPanel({
   latencyMs,
   previousDrafts,
   openedFile,
+  request,
   logs,
   live,
   isRunning,
   agentTimeline,
+  executionPlan,
+  onAction,
   health,
   side,
   onExport,
   onSwapSide,
   onClose,
 }: OutputPanelProps) {
-  const [view, setView] = useState<"code" | "preview">("code");
+  const [view, setView] = useState<"code" | "preview">("preview");
   // null = follow the run: Live while it works, the result once it is done.
   const [picked, setPicked] = useState<string | null>(null);
 
@@ -137,6 +152,11 @@ export default function OutputPanel({
     if (openedFile) setPicked(`file-${openedFile.path}`);
   }, [openedFile]);
 
+  // An agent that is still writing has no output yet: its text is under Live.
+  useEffect(() => {
+    if (request) setPicked(request.id ?? null);
+  }, [request]);
+
   // A new run takes the panel back to following along.
   const phase = useRef(live.phase);
   useEffect(() => {
@@ -146,7 +166,7 @@ export default function OutputPanel({
   }, [live.phase]);
 
   const following = !isRunning && tabs.some((tab) => tab.id === FINAL) ? FINAL : LIVE;
-  const activeId = picked === LIVE || tabs.some((tab) => tab.id === picked) ? picked! : following;
+  const activeId = picked === LIVE || picked === GRAPH || tabs.some((tab) => tab.id === picked) ? picked! : following;
   const activeTab = tabs.find((tab) => tab.id === activeId);
 
   // Sources found by research, for turning [n] markers into links.
@@ -214,26 +234,29 @@ export default function OutputPanel({
   );
 
   return (
-    <div className="flex h-full w-full flex-col gap-3">
-      <section aria-label="Output" className="panel flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex h-12 shrink-0 items-center gap-1 border-b border-line px-2">
+    <div className="flex h-full w-full flex-col">
+      <section aria-label="Output" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="flex h-14 shrink-0 items-center gap-1 border-b border-line px-2">
           <div ref={tabsRef} role="tablist" aria-label="Outputs" onKeyDown={onTabKeys} className="no-scrollbar relative flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto py-1">
             <span ref={indicatorRef} aria-hidden className="pointer-events-none absolute left-0 top-0 rounded-lg bg-accent-soft opacity-0" />
             {tabButton(LIVE, "Live", isRunning ? <LiveDot /> : <Radio size={13} aria-hidden />)}
             {tabs.map((tab) => tabButton(tab.id, tab.label, tab.icon))}
+            {tabButton(GRAPH, "Graph", <Workflow size={13} aria-hidden />)}
           </div>
-          <div className="hidden shrink-0 lg:flex">
-            <button
-              type="button"
-              onClick={onSwapSide}
-              className="icon-btn"
-              aria-label={`Move panel to the ${side === "right" ? "left" : "right"}`}
-              title={`Move panel to the ${side === "right" ? "left" : "right"}`}
-            >
-              <ArrowLeftRight size={14} aria-hidden />
-            </button>
-            <button type="button" onClick={onClose} className="icon-btn" aria-label="Hide output panel" title="Hide output panel">
-              {side === "right" ? <PanelRightClose size={15} aria-hidden /> : <PanelLeftClose size={15} aria-hidden />}
+          <div className="flex shrink-0">
+            {side && (
+              <button
+                type="button"
+                onClick={onSwapSide}
+                className="icon-btn"
+                aria-label={`Move the details to the ${side === "right" ? "left" : "right"}`}
+                title={`Move the details to the ${side === "right" ? "left" : "right"}`}
+              >
+                <ArrowLeftRight size={15} aria-hidden />
+              </button>
+            )}
+            <button type="button" onClick={onClose} className="icon-btn" aria-label="Close the details" title="Close the details">
+              <X size={18} aria-hidden />
             </button>
           </div>
         </div>
@@ -280,7 +303,9 @@ export default function OutputPanel({
             activeTab ? (previewing ? "p-2.5" : "overflow-y-auto p-4") : ""
           }`}
         >
-          {!activeTab ? (
+          {activeId === GRAPH ? (
+            <RunGraph agentTimeline={agentTimeline} executionPlan={executionPlan} isRunning={isRunning} onAction={onAction} live={live} />
+          ) : !activeTab ? (
             <LiveView live={live} timeline={agentTimeline} results={liveResults} health={health} />
           ) : previewing ? (
             <PreviewPane files={previewFiles} />

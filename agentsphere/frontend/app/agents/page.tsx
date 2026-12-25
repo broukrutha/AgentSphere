@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import AgentRegistryPage from "@/components/AgentRegistryPage";
+import AgentsPage from "@/components/agents/AgentsPage";
 
-export const metadata: Metadata = { title: "Agent Registry" };
+export const metadata: Metadata = { title: "Agents" };
 
 export default function AgentsRoute() {
-  return <AgentRegistryPage />;
+  return <AgentsPage />;
 }

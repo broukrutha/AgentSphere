@@ -1,0 +1,1044 @@
+/* ---------------------------------------------------------------------------
+   The stage (lib/stage): colour fields, giant words and particles behind
+   every page, and the header and screens that sit on them.
+
+   Layers: grounds 0, words 1, particles 2, page 3, header 30, dialogs above.
+   Which colour a screen is written in follows [data-act], the field showing.
+   ------------------------------------------------------------------------ */
+:root {
+  --violet: #7a44f5;
+  --night: #120726;
+  --coral: #ff5f3d;
+  --gut: max(20px, 2.6vw);
+  --head: 68px;
+  --room-l: 0px;
+  --room-r: 0px;
+}
+
+.stage-root {
+  --on: #fff;
+  --on-soft: #fff;
+  --solid: var(--night);
+  --on-solid: #fff;
+  position: relative;
+  min-height: 100dvh;
+  color: var(--on);
+  background: var(--violet);
+}
+.stage-root[data-act="run"],
+.stage-root[data-act="page"] {
+  --on: rgb(var(--ink));
+  --on-soft: rgb(var(--ink-muted));
+  --solid: var(--violet);
+  background: rgb(var(--canvas));
+}
+.stage-root[data-act="ask"] {
+  --on: var(--night);
+  --on-soft: var(--night);
+  background: var(--coral);
+}
+.stage-root[data-act="agents"] {
+  --on-soft: #cfc3f2;
+  --solid: #fff;
+  --on-solid: var(--night);
+  background: var(--night);
+}
+
+/* Colour fields ------------------------------------------------------------ */
+.grounds,
+.ground,
+.tint,
+.words,
+.particles,
+.fly {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+.grounds {
+  z-index: 0;
+}
+.ground,
+.tint {
+  --r: 150;
+  display: block;
+  clip-path: circle(calc(var(--r) * 1%) at var(--x, 50%) var(--y, 50%));
+}
+.tint {
+  --r: 0;
+}
+.ground-violet {
+  background: var(--violet);
+}
+.ground-ink {
+  background: var(--night);
+}
+.ground-neutral {
+  background: rgb(var(--canvas));
+}
+.wipe-edge,
+.done-edge {
+  background: var(--coral);
+}
+.ask-edge {
+  background: var(--night);
+}
+.ask-fill {
+  background: var(--coral);
+}
+.done-fill {
+  background: var(--violet);
+}
+.particles {
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+}
+.fly {
+  z-index: 25;
+  overflow: hidden;
+  color: var(--night);
+}
+
+/* The giant word ------------------------------------------------------------
+   Set to the full width by lib/stage/words.ts. --k runs the width axis from
+   condensed (0) to the fitted width (1); --b widens single letters. */
+.words {
+  z-index: 1;
+  overflow: hidden;
+}
+.word {
+  --k: 1;
+  --fit: 100;
+  --base: 62;
+  position: absolute;
+  left: calc(var(--gut) + var(--room-l));
+  right: calc(var(--gut) + var(--room-r));
+  top: calc(var(--head) - 0.13em);
+  display: flex;
+  justify-content: center;
+  visibility: hidden;
+  white-space: nowrap;
+  line-height: 1.1;
+  font-weight: 820;
+  color: var(--violet);
+  user-select: none;
+}
+.word.on-colour {
+  color: var(--night);
+}
+.word.failed {
+  color: var(--coral);
+}
+.word .l {
+  display: block;
+  clip-path: inset(0 -2em);
+}
+.word .l.sp {
+  width: 0.2em;
+}
+.word b,
+.word-ruler {
+  font-weight: inherit;
+  font-variation-settings: "wdth" calc(var(--base) + (var(--fit) - var(--base)) * var(--k) + var(--b, 0));
+  letter-spacing: var(--ls, 0);
+}
+.word b {
+  display: block;
+}
+.word-ruler {
+  position: absolute;
+  left: 0;
+  top: -999px;
+  visibility: hidden;
+  white-space: nowrap;
+  font-size: 100px;
+  line-height: 1;
+}
+
+/* The wordmark on the start screen. Its CSS size matches what the script
+   works out, so it can be painted before any script has run. */
+.mark {
+  --fit: 84;
+  top: 37%;
+  transform: translateY(-50%);
+  font-size: min(42vh, calc((100vw - 2 * var(--gut)) / 6.16));
+  color: var(--night);
+}
+.mark .row {
+  display: flex;
+  justify-content: center;
+}
+.first-visit .mark {
+  visibility: visible;
+}
+.first-visit.motion .mark b {
+  animation: letter-up 1s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+.mark b:nth-child(1) {
+  animation-delay: calc(var(--i, 0) * 45ms);
+}
+@keyframes letter-up {
+  from {
+    transform: translateY(120%) rotate(9deg);
+  }
+}
+
+/* What the next page holds waits until its colour is behind it. */
+.scene {
+  transition: opacity 0.3s ease;
+}
+.wiping .scene {
+  opacity: 0;
+  transition: none;
+}
+
+/* Header ------------------------------------------------------------------- */
+.site-head {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--head);
+  padding: 0 calc(var(--gut) - 6px);
+  color: var(--on);
+  transition: color 0.35s ease;
+}
+/* Lists scroll under the header, so it brings its own background. */
+[data-act="page"] .site-head {
+  background: linear-gradient(rgb(var(--canvas)) 78%, rgb(var(--canvas) / 0));
+}
+.head-item {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.head-link {
+  position: relative;
+}
+.head-link::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  height: 2px;
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: right;
+  transition: transform 0.45s cubic-bezier(0.7, 0, 0.2, 1);
+}
+.head-link:hover::after,
+.head-link[aria-current]::after {
+  transform: scaleX(1);
+  transform-origin: left;
+}
+
+/* The phone menu: the same giant words, one per page. */
+.menu-link {
+  display: block;
+  font-size: clamp(44px, 15vw, 92px);
+  font-weight: 820;
+  font-stretch: 84%;
+  line-height: 1.08;
+  letter-spacing: -0.01em;
+}
+
+/* Controls on colour -------------------------------------------------------- */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 22px;
+  border-radius: 14px;
+  background: var(--solid);
+  color: var(--on-solid);
+  font-size: 16px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    transform 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 0.2s ease;
+}
+.pill:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.pill:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+.pill-ghost {
+  border: 2px solid currentColor;
+  background: none;
+  color: inherit;
+  font-weight: 650;
+}
+.disc {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.disc:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+.on-field :focus-visible:not(dialog *),
+.site-head :focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 3px;
+}
+
+.headline {
+  font-size: clamp(26px, 3vw, 42px);
+  font-weight: 750;
+  line-height: 1.08;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+/* Start screen ------------------------------------------------------------- */
+.home-screen {
+  position: fixed;
+  inset: var(--head) var(--room-r) 0 var(--room-l);
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 var(--gut) max(20px, env(safe-area-inset-bottom));
+  overflow-y: auto;
+}
+html:not(.first-visit) .home-screen[data-waiting="true"] {
+  visibility: hidden;
+}
+.composer {
+  width: min(780px, 100%);
+}
+.composer h1 {
+  margin-bottom: 18px;
+  font-size: clamp(24px, 2.5vw, 34px);
+  font-weight: 700;
+  line-height: 1.1;
+  text-align: center;
+  text-wrap: balance;
+}
+.prompt-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  padding: 8px;
+  border-radius: 20px;
+  background: #fff;
+  color: var(--night);
+}
+.prompt-bar:focus-within {
+  box-shadow: 0 0 0 4px var(--night);
+}
+.prompt-bar textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 168px;
+  padding: 12px 10px;
+  border: 0;
+  outline: 0;
+  background: none;
+  resize: none;
+  font-size: 18px;
+  line-height: 28px;
+}
+.prompt-bar textarea::placeholder {
+  color: #6a5a94;
+}
+.prompt-bar .pill {
+  min-height: 52px;
+  padding: 0 28px;
+  background: var(--night);
+  color: #fff;
+  font-size: 18px;
+}
+.prompt-tool {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 52px;
+  border-radius: 12px;
+  color: var(--night);
+  cursor: pointer;
+}
+.prompt-tool:hover {
+  background: #eee8ff;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+.chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1.5px solid currentColor;
+  border-radius: 99px;
+  font-size: 15px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.25s ease,
+    color 0.25s ease;
+}
+.chip:hover,
+.chip[aria-pressed="true"] {
+  background: #fff;
+  color: var(--night);
+}
+
+.flying {
+  position: absolute;
+  font-size: 18px;
+  line-height: 28px;
+  white-space: pre-wrap;
+}
+
+/* Run ---------------------------------------------------------------------- */
+.run-screen {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: var(--room-l);
+  right: var(--room-r);
+  z-index: 3;
+}
+.run-hub {
+  position: absolute;
+  left: 44%;
+  right: 3%;
+  top: 42%;
+  height: 26%;
+}
+.run-panel {
+  position: absolute;
+  left: var(--gut);
+  bottom: 112px;
+  width: min(40%, 470px);
+}
+.run-panel p {
+  text-wrap: pretty;
+}
+.run-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  height: 9.4em;
+  margin-top: 16px;
+  overflow: hidden;
+  font-size: 15px;
+  line-height: 1.56;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.run-text[data-from="top"] {
+  justify-content: flex-start;
+}
+.run-text[data-code="true"] {
+  font-family: var(--font-mono), monospace;
+  font-size: 13.5px;
+  line-height: 1.62;
+}
+.run-caret::after {
+  content: "";
+  display: inline-block;
+  width: 0.55em;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: -0.15em;
+  background: var(--violet);
+}
+.orbit-path {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.orbit-path path {
+  fill: none;
+  opacity: 0;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 0.1 9;
+}
+.orbit-names span {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 3;
+  opacity: 0;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.25;
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.orbit-names small {
+  display: block;
+  font-size: 13px;
+  font-weight: 450;
+  color: rgb(var(--ink-muted));
+}
+
+.hold {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 190px;
+  height: 190px;
+  margin: -95px;
+  border-radius: 50%;
+  background: var(--night);
+  color: #fff;
+  font-size: 24px;
+  font-weight: 750;
+  line-height: 1.1;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+/* The ring around it, for browsers without WebGL. */
+.no-gl .hold::before {
+  content: "";
+  position: absolute;
+  inset: -26px;
+  border-radius: 50%;
+  background: conic-gradient(#fff calc(var(--share, 0) * 1turn), rgb(255 255 255 / 0.35) 0);
+  mask: radial-gradient(closest-side, transparent calc(100% - 13px), #000 calc(100% - 12px));
+}
+.run-panel code {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgb(18 7 38 / 0.12);
+  font: 500 0.875em var(--font-mono), monospace;
+}
+
+/* The finished work, on the sheet the points printed. */
+.run-sheet {
+  position: absolute;
+  left: 43%;
+  right: 4%;
+  top: 36%;
+  bottom: 142px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #fff;
+  color: var(--night);
+}
+.run-sheet[data-shown="false"] {
+  visibility: hidden;
+}
+
+.timeline {
+  position: absolute;
+  left: var(--gut);
+  right: var(--gut);
+  bottom: max(14px, env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 64px;
+}
+.track {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 52px;
+}
+.track:has(input:focus-visible) {
+  border-radius: 6px;
+  outline: 3px solid currentColor;
+  outline-offset: 4px;
+}
+.track-parts {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  gap: 4px;
+}
+.track-parts > * {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 7px;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.track-parts > *::after {
+  content: "";
+  height: 6px;
+  flex: none;
+  border-radius: 3px;
+  background:
+    linear-gradient(currentColor, currentColor) no-repeat 0 / calc(var(--p, 0) * 1%) 100%,
+    color-mix(in srgb, currentColor 24%, transparent);
+}
+.track-parts > .ahead {
+  opacity: 0.6;
+}
+.track input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+/* Side sheets -------------------------------------------------------------- */
+.side-sheet {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 40;
+  width: min(100vw, var(--sheet, 480px));
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  background: rgb(var(--surface));
+  color: rgb(var(--ink));
+  box-shadow: var(--shadow-float);
+}
+.side-sheet--right {
+  inset: 0 0 0 auto;
+}
+.side-sheet--beside {
+  top: var(--head);
+  height: calc(100dvh - var(--head) - 14px);
+  margin: 0 14px;
+  border-radius: 18px;
+}
+.side-sheet::backdrop {
+  background: rgb(18 7 38 / 0.5);
+}
+.side-sheet .grip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  display: flex;
+  width: 12px;
+  align-items: center;
+  justify-content: center;
+  cursor: col-resize;
+  touch-action: none;
+}
+.side-sheet--left .grip {
+  left: auto;
+  right: 0;
+}
+
+/* Agents ------------------------------------------------------------------- */
+.agent-slides {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  overflow: auto hidden;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  outline-offset: -6px;
+  cursor: grab;
+}
+.agent-slides::-webkit-scrollbar {
+  display: none;
+}
+.agent-slides[data-drag="true"] {
+  cursor: grabbing;
+  scroll-snap-type: none;
+}
+.agent-slide {
+  position: relative;
+  flex: 0 0 100%;
+  height: 100%;
+  scroll-snap-align: center;
+}
+.agent-info {
+  position: absolute;
+  left: var(--gut);
+  bottom: 112px;
+  width: min(380px, 80%);
+}
+.agent-word {
+  color: var(--violet);
+}
+/* The outline of the agent, for browsers without WebGL. */
+.agent-still {
+  display: none;
+}
+.no-gl .agent-still {
+  position: absolute;
+  left: calc(50% - var(--room-r) * 0.25);
+  top: 56%;
+  display: block;
+  transform: translate(-50%, -50%);
+}
+.agent-icon {
+  position: fixed;
+  left: calc(50% - var(--room-r) * 0.25);
+  top: 56%;
+  width: min(46vh, 60vw);
+  height: min(46vh, 60vw);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.agent-nav {
+  position: fixed;
+  left: var(--gut);
+  right: calc(var(--gut) + var(--room-r));
+  bottom: max(20px, env(safe-area-inset-bottom));
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.agent-index {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+}
+.agent-index button {
+  position: relative;
+  flex: 1;
+  height: 48px;
+}
+.agent-index button::after {
+  content: "";
+  position: absolute;
+  inset: 21px 0 auto;
+  height: 6px;
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.25);
+  transition: background-color 0.3s ease;
+}
+.agent-index button:hover::after {
+  background: rgb(255 255 255 / 0.6);
+}
+.agent-index button[aria-current]::after {
+  background: #fff;
+}
+.agent-index button[data-dirty="true"]::after {
+  background: var(--coral);
+}
+.agent-count {
+  min-width: 64px;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* Pages with lists ---------------------------------------------------------- */
+.page {
+  position: relative;
+  min-height: 100dvh;
+  padding: calc(var(--head) - 6px) var(--gut) 96px;
+}
+/* A fixed height, so nothing below moves when the script fits the word. */
+.page-title {
+  position: relative;
+  z-index: 1;
+  height: min(31vh, 19vw);
+}
+.page-word {
+  inset: auto 0 0;
+  font-size: min(30vh, 17vw);
+  visibility: visible;
+}
+.page-art {
+  position: absolute;
+  left: var(--gut);
+  right: var(--gut);
+  top: calc(var(--head) + min(17vh, 11vw));
+  height: 30vh;
+  pointer-events: none;
+}
+.page-body {
+  position: relative;
+  z-index: 3;
+  max-width: 1240px;
+  margin: calc(min(17vh, 11vw) + 30vh - min(31vh, 19vw) + 12px) auto 0;
+}
+/* Nothing stands under the word: the points are all over the page. */
+.page--open .page-body {
+  margin-top: 7vh;
+}
+.search {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 56px;
+  padding: 0 18px;
+  border: 2px solid rgb(var(--ink));
+  border-radius: 14px;
+  background: rgb(var(--surface));
+}
+.search:focus-within {
+  outline: 3px solid var(--violet);
+  outline-offset: 2px;
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  outline: 0;
+  font-size: 17px;
+}
+.search input::placeholder {
+  color: rgb(var(--ink-muted));
+}
+
+/* A row whose link covers it; the page's colour rises behind it. */
+.list-row {
+  --row-soft: rgb(var(--ink-muted));
+  position: relative;
+  isolation: isolate;
+  padding: 18px 0;
+  border-top: 1px solid rgb(var(--line-strong));
+  color: rgb(var(--ink));
+  transition:
+    color 0.25s ease,
+    padding 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.list-row::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--violet);
+  transform: scaleY(0);
+  transform-origin: bottom;
+  transition: transform 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.row-soft {
+  color: var(--row-soft);
+}
+.row-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.on-field .row-link:focus-visible {
+  outline: none;
+}
+.row-link:focus-visible::after {
+  outline: 3px solid currentColor;
+  outline-offset: -4px;
+}
+.row-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+.row-btn:hover {
+  background: #fff;
+  color: var(--night);
+}
+@media (hover: hover) {
+  .list-row:hover {
+    --row-soft: #fff;
+    padding-inline: 18px;
+    color: #fff;
+  }
+  .list-row:hover::before {
+    transform: none;
+  }
+}
+
+@media (min-width: 901px) {
+  .side-sheet {
+    max-width: 92vw;
+  }
+}
+@media (max-width: 1023px) {
+  .run-panel {
+    width: min(42%, 420px);
+  }
+}
+@media (max-width: 760px) {
+  :root {
+    --head: 60px;
+    --gut: 16px;
+  }
+  .mark {
+    top: 32%;
+    flex-direction: column;
+    align-items: center;
+    font-size: min(19vh, 30vw);
+  }
+  .mark .row {
+    --base: 78;
+    line-height: 0.98;
+  }
+  .composer h1 {
+    margin-bottom: 12px;
+    font-size: min(24px, 5.6vw);
+  }
+  .chips {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    margin-inline: calc(var(--gut) * -1);
+    padding-inline: var(--gut);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .prompt-bar textarea,
+  .flying {
+    font-size: 16px;
+    line-height: 24px;
+  }
+  .prompt-bar .pill {
+    padding: 0 20px;
+  }
+  .run-hub {
+    left: 4%;
+    right: 4%;
+    top: 27%;
+    height: 25%;
+  }
+  .run-panel {
+    top: 58%;
+    right: var(--gut);
+    bottom: auto;
+    width: auto;
+  }
+  .run-text {
+    height: 7.8em;
+    margin-top: 10px;
+  }
+  .hold {
+    width: 150px;
+    height: 150px;
+    margin: -75px;
+    font-size: 20px;
+  }
+  .run-sheet {
+    left: var(--gut);
+    right: var(--gut);
+    top: 22%;
+    bottom: auto;
+    height: 34%;
+  }
+  .timeline {
+    bottom: max(8px, env(safe-area-inset-bottom));
+    height: 52px;
+  }
+  .track-parts > * {
+    justify-content: center;
+    gap: 0;
+    font-size: 0;
+  }
+  .orbit-names {
+    display: none;
+  }
+  .agent-info {
+    right: var(--gut);
+    bottom: 92px;
+    width: auto;
+  }
+  .agent-icon {
+    top: 48%;
+  }
+  .agent-index {
+    display: none;
+  }
+  .agent-count {
+    flex: 1;
+  }
+  .no-gl .agent-still {
+    top: 48%;
+  }
+  .page-title {
+    height: 27vw;
+  }
+  .page-word {
+    font-size: 20vw;
+  }
+  .page-art {
+    top: calc(var(--head) + 18vw);
+    height: 22vh;
+  }
+  .page:not(.page--open) .page-body {
+    margin-top: calc(22vh - 9vw + 12px);
+  }
+}
+@media (min-width: 761px) and (max-height: 660px) {
+  .run-panel {
+    bottom: 88px;
+  }
+  .run-text {
+    height: 6.4em;
+  }
+  .composer h1 {
+    margin-bottom: 10px;
+  }
+  .home-note {
+    display: none;
+  }
+}
+
+/* No points to show the way when WebGL is off or motion is reduced: fields
+   and words still say where a run is. */
+@media (prefers-reduced-motion: reduce) {
+  .scene,
+  .head-link::after,
+  .list-row,
+  .list-row::before {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .prompt-bar,
+  .hold,
+  .run-sheet {
+    border: 1px solid;
+  }
+}

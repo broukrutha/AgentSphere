@@ -2,11 +2,10 @@
 
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Hand, Loader2, Pencil, Plug, Plus, Trash2 } from "lucide-react";
+import { Hand, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import LoadError from "@/components/LoadError";
 import type { McpServer } from "@/components/McpServerForm";
-import PageHeader from "@/components/PageHeader";
-import PageNav from "@/components/PageNav";
+import StagePage from "@/components/stage/StagePage";
 import { useStaggerIn } from "@/hooks/useMotion";
 import { API, errorText, fetchJson, reasonOf } from "@/lib/api";
 import { toast } from "@/lib/toast";
@@ -93,120 +92,108 @@ export default function McpServersPage() {
   };
 
   return (
-    <main className="app-canvas p-3 sm:p-5 md:p-8">
-      <div className="mx-auto max-w-6xl">
-        <PageNav />
-
-        <PageHeader
-          title="MCP Servers"
-          description="Servers that give agents tools, such as search or file access. Once one is connected, choose its tools for each agent in the Agent Registry."
-        >
-          <button type="button" className="btn btn-primary" onClick={() => openForm(null)}>
-            <Plus size={16} aria-hidden /> Add server
-          </button>
-        </PageHeader>
-
-        <div ref={listRef} data-reveal="up" className="space-y-3" aria-busy={servers === null}>
-          {loadError ? (
-            <div className="panel">
-              <LoadError message={loadError} onRetry={() => void load()} />
+    <StagePage
+      word="Tools"
+      scene={{ name: "page", show: "plug" }}
+      intro="MCP servers give agents tools, such as search or file access. Once one is connected, choose its tools for each agent."
+      action={
+        <button type="button" className="pill" onClick={() => openForm(null)}>
+          <Plus size={19} strokeWidth={2.4} aria-hidden /> Add server
+        </button>
+      }
+    >
+      <div ref={listRef} className="mt-10" aria-busy={servers === null}>
+        {loadError ? (
+          <LoadError message={loadError} onRetry={() => void load()} />
+        ) : servers === null ? (
+          Array.from({ length: 2 }, (_, i) => (
+            <div key={i} aria-hidden className="space-y-3 border-t border-line-strong py-6">
+              <div className="skeleton h-6 w-40" />
+              <div className="skeleton h-3 w-72 max-w-full" />
             </div>
-          ) : servers === null ? (
-            Array.from({ length: 2 }, (_, i) => (
-              <div key={i} aria-hidden className="panel space-y-3 p-5">
-                <div className="skeleton h-4 w-32" />
-                <div className="skeleton h-3 w-72 max-w-full" />
-                <div className="skeleton h-3 w-48" />
-              </div>
-            ))
-          ) : servers.length === 0 ? (
-            <div className="panel flex flex-col items-center gap-3 px-6 py-14 text-center">
-              <div className="flex h-10 w-10 items-center justify-center rounded-[11px] bg-accent-soft text-accent-fg">
-                <Plug size={18} aria-hidden />
-              </div>
-              <p className="max-w-[46ch] text-[13px] leading-relaxed text-ink-soft">
-                No servers yet. Agents already search the web without one; add a server for anything else, such as reading
-                files or querying a database.
-              </p>
-              <button type="button" onClick={() => openForm(null)} className="btn btn-primary">
-                Add server
-              </button>
-            </div>
-          ) : (
-            servers.map((server) => {
-              const own = tools.filter((tool) => tool.server === server.name);
-              const status = statusOf(server.status);
-              return (
-                <section key={server.name} data-stagger aria-label={server.name} className="panel p-4 sm:p-5">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                    <h2 className="font-mono text-[15px] font-semibold text-ink">{server.name}</h2>
-                    <span className={`status-pill status-pill--${status.tone}`}>{status.label}</span>
-                    <div className="ml-auto flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => void test(server.name)}
-                        disabled={testing === server.name}
-                        className="btn btn-sm btn-ghost"
-                      >
-                        {testing === server.name && <Loader2 size={12} className="animate-spin" aria-hidden />}
-                        {testing === server.name ? "Testing" : "Test connection"}
-                      </button>
-                      <button type="button" onClick={() => openForm(server)} aria-label={`Edit ${server.name}`} title="Edit" className="icon-btn">
-                        <Pencil size={14} aria-hidden />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDeleting(server.name);
-                          setConfirmOpen(true);
-                        }}
-                        aria-label={`Delete ${server.name}`}
-                        title="Delete"
-                        className="icon-btn icon-btn--danger"
-                      >
-                        <Trash2 size={14} aria-hidden />
-                      </button>
-                    </div>
+          ))
+        ) : servers.length === 0 ? (
+          <div className="border-t border-line-strong py-10">
+            <p className="headline">No servers yet</p>
+            <p className="mt-2 max-w-[52ch] text-[17px] leading-relaxed text-ink-soft">
+              Agents already search the web without one. Add a server for anything else, such as reading files or
+              querying a database.
+            </p>
+          </div>
+        ) : (
+          servers.map((server) => {
+            const own = tools.filter((tool) => tool.server === server.name);
+            const status = statusOf(server.status);
+            return (
+              <section key={server.name} data-stagger aria-label={server.name} className="border-t border-line-strong py-6">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <h2 className="text-[26px] font-bold leading-tight text-ink">{server.name}</h2>
+                  <span className={`status-pill status-pill--${status.tone}`}>{status.label}</span>
+                  <div className="ml-auto flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => void test(server.name)}
+                      disabled={testing === server.name}
+                      className="btn btn-ghost"
+                    >
+                      {testing === server.name && <Loader2 size={15} className="animate-spin" aria-hidden />}
+                      {testing === server.name ? "Testing" : "Test connection"}
+                    </button>
+                    <button type="button" onClick={() => openForm(server)} aria-label={`Edit ${server.name}`} title="Edit" className="icon-btn">
+                      <Pencil size={18} aria-hidden />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeleting(server.name);
+                        setConfirmOpen(true);
+                      }}
+                      aria-label={`Delete ${server.name}`}
+                      title="Delete"
+                      className="icon-btn icon-btn--danger"
+                    >
+                      <Trash2 size={18} aria-hidden />
+                    </button>
                   </div>
+                </div>
 
-                  <p className="mt-2 break-all font-mono text-xs text-ink-muted">
-                    {server.transport === "stdio" ? [server.command, ...(server.args ?? [])].join(" ") : server.url}
+                <p className="mt-1.5 break-all font-mono text-[14px] text-ink-muted">
+                  {server.transport === "stdio" ? [server.command, ...(server.args ?? [])].join(" ") : server.url}
+                </p>
+
+                {server.status.startsWith("error") && (
+                  <p className="mt-3 break-words rounded-xl bg-status-error-soft px-4 py-3 text-[15px] text-status-error-fg">
+                    {server.status.replace(/^error:?\s*/, "") || "The server did not answer."}
                   </p>
+                )}
 
-                  {server.status.startsWith("error") && (
-                    <p className="mt-3 break-words rounded-lg bg-status-error-soft px-3 py-2 text-[13px] text-status-error-fg">
-                      {server.status.replace(/^error:?\s*/, "") || "The server did not answer."}
-                    </p>
-                  )}
-
-                  {own.length > 0 && (
-                    <ul aria-label="Tools" className="mt-3.5 flex flex-wrap gap-1.5 border-t border-line pt-3.5">
-                      {own.map((tool) => (
-                        <li
-                          key={tool.name}
-                          title={tool.description}
-                          className="flex items-center gap-1.5 rounded-md bg-surface-sunken px-2 py-1 font-mono text-xs text-ink-soft"
-                        >
-                          {tool.name.split("__").slice(1).join("__")}
-                          {!tool.read_only && (
-                            <Hand size={12} className="text-status-pending-fg" aria-label="Asks for approval before it runs" />
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </section>
-              );
-            })
-          )}
-        </div>
-        {tools.some((tool) => !tool.read_only) && (
-          <p className="mt-3 flex items-center gap-1.5 px-1 text-xs text-ink-muted">
-            <Hand size={12} className="text-status-pending-fg" aria-hidden />
-            These tools can change things, so the run pauses for your approval before one is used.
-          </p>
+                {own.length > 0 && (
+                  <ul aria-label="Tools" className="mt-4 flex flex-wrap gap-2">
+                    {own.map((tool) => (
+                      <li
+                        key={tool.name}
+                        title={tool.description}
+                        className="flex items-center gap-2 rounded-full bg-accent-soft px-3.5 py-1.5 font-mono text-[13px] text-ink"
+                      >
+                        {tool.name.split("__").slice(1).join("__")}
+                        {!tool.read_only && (
+                          <Hand size={15} className="text-status-pending-fg" aria-label="Asks for approval before it runs" />
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            );
+          })
         )}
       </div>
+      {tools.some((tool) => !tool.read_only) && (
+        <p className="flex items-center gap-2 border-t border-line-strong pt-5 text-[15px] text-ink-muted">
+          <Hand size={16} className="shrink-0 text-status-pending-fg" aria-hidden />
+          These tools can change things, so the run pauses for your approval before one is used.
+        </p>
+      )}
 
       <McpServerForm
         open={formOpen}
@@ -225,6 +212,6 @@ export default function McpServersPage() {
         onClose={() => setConfirmOpen(false)}
         onConfirm={remove}
       />
-    </main>
+    </StagePage>
   );
 }

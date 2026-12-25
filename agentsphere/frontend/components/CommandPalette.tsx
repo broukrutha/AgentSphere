@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
   CornerDownLeft,
   LayoutGrid,
   Moon,
+  Pause,
+  Play,
   Plug,
   Plus,
   ScrollText,
@@ -18,6 +20,7 @@ import Dialog from "@/components/Dialog";
 import AgentIcon from "@/components/AgentIcon";
 import { agentLabel, agentRole } from "@/lib/agents";
 import { filterCommands, type Command } from "@/lib/commands";
+import { isCalm, onCalm, setCalm } from "@/lib/stage/store";
 import { setTheme, useTheme } from "@/lib/theme";
 import { UNTITLED, listWorkspaces, type SavedWorkspace } from "@/lib/workspaceApi";
 
@@ -42,6 +45,7 @@ const AGENT_IDS = [
 export default function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const router = useRouter();
   const theme = useTheme();
+  const calm = useSyncExternalStore(onCalm, isCalm, () => false);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const [workspaces, setWorkspaces] = useState<SavedWorkspace[]>([]);
@@ -73,10 +77,18 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
         icon: theme === "dark" ? <Sun size={15} /> : <Moon size={15} />,
         run: () => setTheme(theme === "dark" ? "light" : "dark"),
       },
-      { id: "p-canvas", group: "Pages", title: "Orchestration", hint: "Run agents on the canvas", keywords: "home workspace graph", icon: <Workflow size={15} />, run: go("/") },
+      {
+        id: "calm",
+        group: "Actions",
+        title: calm ? "Let the background move" : "Hold the background still",
+        keywords: "pause stop motion animation particles",
+        icon: calm ? <Play size={15} /> : <Pause size={15} />,
+        run: () => setCalm(!calm),
+      },
+      { id: "p-canvas", group: "Pages", title: "Run", hint: "Give your agents a prompt", keywords: "home workspace graph canvas orchestration", icon: <Workflow size={15} />, run: go("/") },
       { id: "p-workspaces", group: "Pages", title: "Workspaces", hint: "Saved sessions", icon: <LayoutGrid size={15} />, run: go("/workspaces") },
-      { id: "p-agents", group: "Pages", title: "Agent Registry", hint: "Prompts, models and tools", keywords: "settings", icon: <Users size={15} />, run: go("/agents") },
-      { id: "p-mcp", group: "Pages", title: "MCP Servers", hint: "Tool integrations", icon: <Plug size={15} />, run: go("/mcp") },
+      { id: "p-agents", group: "Pages", title: "Agents", hint: "Prompts, models and tools", keywords: "settings registry", icon: <Users size={15} />, run: go("/agents") },
+      { id: "p-mcp", group: "Pages", title: "Tools", hint: "MCP servers", keywords: "mcp integrations", icon: <Plug size={15} />, run: go("/mcp") },
       { id: "p-logs", group: "Pages", title: "Logs", hint: "Every agent execution", keywords: "telemetry errors traces", icon: <ScrollText size={15} />, run: go("/logs") },
       ...workspaces.map((ws) => ({
         id: `w-${ws.thread_id}`,
@@ -97,7 +109,7 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
         run: go(`/agents?agent=${id}`),
       })),
     ];
-  }, [router, theme, workspaces]);
+  }, [router, theme, calm, workspaces]);
 
   const results = useMemo(() => {
     const found = filterCommands(commands, query);

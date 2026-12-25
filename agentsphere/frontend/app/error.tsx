@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import Link from "next/link";
+import StagePage from "@/components/stage/StagePage";
 
 /** Shown when a page crashes, in place of a blank screen. */
 export default function ErrorPage({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
@@ -10,26 +11,22 @@ export default function ErrorPage({ error, reset }: { error: Error & { digest?: 
   }, [error]);
 
   return (
-    <main className="app-canvas flex items-center justify-center p-4">
-      <div role="alert" className="panel max-w-md p-8 text-center">
-        <h1 className="text-xl font-semibold tracking-tight text-ink">This page hit an error</h1>
-        <p className="mt-2 text-[13px] leading-relaxed text-ink-muted">
-          Runs keep going on the server, so nothing you started is lost. Try again, or open your workspaces.
-        </p>
-        {error.message && (
-          <p className="mt-4 break-words rounded-lg bg-surface-sunken px-3 py-2 text-left font-mono text-xs text-ink-soft">
-            {error.message}
-          </p>
-        )}
-        <div className="mt-6 flex justify-center gap-2">
-          <button type="button" onClick={reset} className="btn btn-primary">
+    <StagePage
+      word="Error"
+      scene={{ name: "page", show: "dust" }}
+      intro={<p role="alert">This page crashed. Runs keep going on the server, so nothing you started is lost.</p>}
+      action={
+        <div className="flex flex-wrap gap-2.5">
+          <button type="button" onClick={reset} className="pill">
             Try again
           </button>
-          <Link href="/workspaces" className="btn btn-ghost">
+          <Link href="/workspaces" className="pill pill-ghost">
             Open workspaces
           </Link>
         </div>
-      </div>
-    </main>
+      }
+    >
+      {error.message && <p className="mt-8 break-words border-t border-line-strong pt-5 font-mono text-[14px] text-ink-soft">{error.message}</p>}
+    </StagePage>
   );
 }

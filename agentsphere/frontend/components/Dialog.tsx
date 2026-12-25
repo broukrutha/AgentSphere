@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { X, type LucideIcon } from "lucide-react";
+import { X } from "lucide-react";
 import { EASE, gsap, prefersReducedMotion } from "@/lib/motion";
 
 interface DialogProps {
@@ -9,8 +9,6 @@ interface DialogProps {
   onClose: () => void;
   title: string;
   description?: ReactNode;
-  icon?: LucideIcon;
-  tone?: "accent" | "danger";
   /** While true, Escape and the backdrop do nothing (a save is in flight). */
   locked?: boolean;
   /** Hide the visible header; the title still names the dialog. */
@@ -31,8 +29,6 @@ export default function Dialog({
   onClose,
   title,
   description,
-  icon: Icon,
-  tone = "accent",
   locked = false,
   bare = false,
   className = "max-w-md",
@@ -62,14 +58,14 @@ export default function Dialog({
         dialog.showModal();
         dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus();
         if (!still) gsap.set(backdropRef.current, { opacity: 0 });
-        if (!still) gsap.set(panelRef.current, { opacity: 0, y: 14, scale: 0.97 });
+        if (!still) gsap.set(panelRef.current, { opacity: 0, y: 40, scale: 0.97 });
       }
       gsap.to(backdropRef.current, { opacity: 1, duration: still ? 0 : 0.2, ease: "none" });
       gsap.to(panelRef.current, {
         opacity: 1,
         y: 0,
         scale: 1,
-        duration: still ? 0 : 0.36,
+        duration: still ? 0 : 0.6,
         ease: EASE.out,
         clearProps: "transform",
       });
@@ -112,7 +108,7 @@ export default function Dialog({
       <div
         ref={backdropRef}
         aria-hidden
-        className="fixed inset-0 bg-[#0a0c13]/55"
+        className="fixed inset-0 bg-[#120726]/55"
         onMouseDown={() => {
           if (!locked) onClose();
         }}
@@ -123,22 +119,13 @@ export default function Dialog({
             {title}
           </h2>
         ) : (
-          <div className="flex items-start gap-3 px-5 pt-5">
-            {Icon && (
-              <div
-                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] ${
-                  tone === "danger" ? "bg-status-error-soft text-status-error-fg" : "bg-accent-soft text-accent-fg"
-                }`}
-              >
-                <Icon size={17} aria-hidden />
-              </div>
-            )}
-            <div className="min-w-0 flex-1 pt-0.5">
-              <h2 id={titleId} className="text-base font-semibold leading-tight text-ink">
+          <div className="flex items-start gap-3 px-6 pt-6">
+            <div className="min-w-0 flex-1">
+              <h2 id={titleId} className="text-[24px] font-bold leading-tight tracking-[-0.01em] text-ink">
                 {title}
               </h2>
               {description && (
-                <div id={descriptionId} className="mt-1 break-words text-[13px] leading-relaxed text-ink-muted">
+                <div id={descriptionId} className="mt-2 break-words text-[15px] leading-relaxed text-ink-muted">
                   {description}
                 </div>
               )}
@@ -150,7 +137,7 @@ export default function Dialog({
               aria-label="Close"
               className="icon-btn -mr-1.5 -mt-1"
             >
-              <X size={16} aria-hidden />
+              <X size={20} aria-hidden />
             </button>
           </div>
         )}
