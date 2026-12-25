@@ -4,7 +4,7 @@ import asyncio
 import pytest
 
 from core import events
-from core.runs import MAX_EVENTS, RunChannel, RunManager
+from core.runs import MAX_EVENTS, Relay, RunChannel, RunManager
 
 
 @pytest.fixture
@@ -140,7 +140,7 @@ def test_channel_records_statuses_and_live_text():
         await ch.publish({"type": "NODE_STREAM", "node": "qa_reviewer", "reset": True})
 
     asyncio.run(go())
-    assert ch.running_nodes == {"coder"}
+    assert ch.open_nodes == {"coder"}
     assert ch.live_text == {"coder": "Hello"}
     assert [e["type"] for e in ch.events] == ["NODE_UPDATE"]     # text is kept apart, not as events
     replay = ch.replay()
@@ -148,7 +148,7 @@ def test_channel_records_statuses_and_live_text():
     assert replay[-1]["delta"] == "Hello" and replay[-1]["node"] == "coder"
 
     asyncio.run(ch.publish({"type": "NODE_UPDATE", "node": "coder", "status": "completed"}))
-    assert ch.running_nodes == set() and ch.live_text == {}
+    assert ch.open_nodes == set() and ch.live_text == {}
 
 
 def test_channel_fans_out_and_drops_dead_subscribers():
@@ -178,6 +178,73 @@ def test_channel_caps_history_dropping_activity_first():
     asyncio.run(go())
     assert len(ch.events) == MAX_EVENTS
     assert ch.events[0]["type"] == "NODE_UPDATE"
+
+
+def test_events_published_while_a_tab_is_loading_arrive_after_its_state():
+    ch = RunChannel("w")
+    got = []
+
+    async def send(event):
+        got.append(event)
+
+    async def go():
+        loads = []
+
+        async def saved_state():
+            loads.append(1)
+            if len(loads) == 1:
+                # A whole run passes while the first load is under way.
+                await ch.publish({"type": "RUN_STATUS", "status": "completed"})
+            return {"type": "REHYDRATE_STATE", "loads": len(loads)}
+
+        relay = Relay(ch, send)
+        await relay.catch_up(saved_state)
+        await ch.publish({"type": "RUN_STATUS", "status": "running"})
+        relay.close()
+        await ch.publish({"type": "RUN_STATUS", "status": "paused"})
+
+    asyncio.run(go())
+    # The state loaded before the run ended is not used, nor is its event repeated.
+    assert [e.get("loads") or e["status"] for e in got] == [2, "running"]
+
+
+def test_a_tab_joining_a_run_in_flight_gets_a_snapshot_then_the_rest():
+    ch = RunChannel("w")
+    got = []
+
+    async def go():
+        gate = asyncio.Event()
+        ch.task = asyncio.create_task(gate.wait())
+        await ch.publish({"type": "NODE_UPDATE", "node": "coder", "status": "running"})
+
+        async def send(event):
+            got.append(event)
+            if len(got) == 1:       # published while the snapshot is being sent
+                await ch.publish({"type": "NODE_STREAM", "node": "coder", "delta": "Hi"})
+
+        async def never():
+            raise AssertionError("the checkpoint is not needed")
+
+        await Relay(ch, send).catch_up(never)
+        gate.set()
+        await ch.task
+
+    asyncio.run(go())
+    assert got[0]["status"] == "running" and [e["node"] for e in got[0]["events"]] == ["coder"]
+    assert got[1]["delta"] == "Hi" and len(got) == 2
+
+
+def test_the_clock_leaves_out_the_time_a_question_waited(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr("core.runs.time.perf_counter", lambda: now[0])
+    ch = RunChannel("w")
+    ch.start_clock()
+    now[0] += 2
+    assert ch.stop_clock() == 2000
+    now[0] += 60
+    ch.start_clock()
+    now[0] += 1
+    assert ch.elapsed_ms() == 3000
 
 
 # --- RunManager -------------------------------------------------------------------------
@@ -221,13 +288,13 @@ def test_fresh_start_clears_history_but_resume_keeps_it():
 
         mgr.start("w", job, fresh=True)
         await ch.task
-        ch.state["collected_names"].append("strategist")
+        ch.state["plan_steps"] = 3
         mgr.start("w", job, fresh=False)
         await ch.task
-        assert len(ch.events) == 2 and ch.state["collected_names"] == ["strategist"]
+        assert len(ch.events) == 2 and ch.state["plan_steps"] == 3
         mgr.start("w", job, fresh=True)
         await ch.task
-        assert len(ch.events) == 1 and ch.state["collected_names"] == []
+        assert len(ch.events) == 1 and ch.state["plan_steps"] == 0
 
     asyncio.run(go())
 
