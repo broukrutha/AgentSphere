@@ -339,16 +339,6 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
 
   return (
     <>
-      <HeaderSlot>
-        <button type="button" onClick={() => setFilesOpen(true)} aria-haspopup="dialog" title="Workspaces and files" className="head-item min-w-0 shrink justify-start md:max-w-[300px]">
-          <FolderOpen size={18} strokeWidth={2.2} className="shrink-0" aria-hidden />
-          <span className="truncate">{workspaceName}</span>
-        </button>
-        <span role="status" className="shrink-0 px-1 text-[14px] font-semibold">
-          {connectionStatus === "connected" ? <span className="sr-only">Connected</span> : connectionStatus === "connecting" ? "Connecting" : "Offline"}
-        </span>
-      </HeaderSlot>
-
       {screen === "run" ? (
         <RunScreen
           beats={beats}
@@ -490,6 +480,17 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
         onConfirm={removeWorkspace}
       />
       <ExportDialog open={exporting} onClose={() => setExporting(false)} workspaceId={activeId} files={artifactFiles} />
+
+      {/* Last, because Next.js focuses whatever a page renders first when it opens. */}
+      <HeaderSlot>
+        <button type="button" onClick={() => setFilesOpen(true)} aria-haspopup="dialog" title="Workspaces and files" className="head-item min-w-0 shrink justify-start md:max-w-[300px]">
+          <FolderOpen size={18} strokeWidth={2.2} className="shrink-0" aria-hidden />
+          <span className="truncate">{workspaceName}</span>
+        </button>
+        <span role="status" className="shrink-0 px-1 text-[14px] font-semibold">
+          {connectionStatus === "connected" ? <span className="sr-only">Connected</span> : connectionStatus === "connecting" ? "Connecting" : "Offline"}
+        </span>
+      </HeaderSlot>
     </>
   );
 }
