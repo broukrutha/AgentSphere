@@ -183,6 +183,8 @@ describe("helpers", () => {
     expect(runProgress(plan, {
       orchestrator: "completed", coder: "completed", web_researcher: "error", qa_reviewer: "completed", merger: "completed",
     })).toEqual({ done: 5, total: 5 });
+    // A denied step is over too: the run goes on without it.
+    expect(runProgress(["coder"], { orchestrator: "completed", coder: "skipped" })).toEqual({ done: 2, total: 3 });
     expect(runProgress([], {})).toEqual({ done: 0, total: 2 });
   });
 });

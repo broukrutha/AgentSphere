@@ -5,6 +5,8 @@
 //   NODE_UPDATE    a node started, finished, failed or was stopped
 // Kept as a pure reducer so it is easy to test and cheap to render.
 
+const ENDED_EARLY: Record<string, string | undefined> = { cancelled: "Stopped", error: "Failed", skipped: "Skipped" };
+
 export type RunPhase = "idle" | "running" | "paused" | "completed" | "cancelled" | "error";
 
 export interface SourceRef {
@@ -189,7 +191,7 @@ export function liveReducer(state: LiveRun, msg: Msg): LiveRun {
           endedAt: undefined,
         }));
       }
-      if (status === "completed" || status === "error" || status === "cancelled") {
+      if (status === "completed" || status === "error" || status === "cancelled" || status === "skipped") {
         return patchNode(state, node, (n) => {
           const sources = asSources(msg.sources);
           return {
@@ -200,7 +202,7 @@ export function liveReducer(state: LiveRun, msg: Msg): LiveRun {
             sources: sources.length ? sources : n.sources,
             tokens: num(msg.tokens) ?? n.tokens,
             latencyMs: num(msg.latency_ms) ?? n.latencyMs,
-            activity: status === "cancelled" ? "Stopped" : status === "error" ? "Failed" : n.activity,
+            activity: ENDED_EARLY[status] ?? n.activity,
             searches: n.searches.map((s) => (s.status === "running" ? { ...s, status: "error" } : s)),
           };
         });
@@ -285,7 +287,7 @@ export function runProgress(
 ): { done: number; total: number } {
   const agents = plan.flatMap((step) => (Array.isArray(step) ? step : [step]));
   const total = agents.length + 2; // orchestrator and merger bracket the plan
-  const finished = (id: string) => ["completed", "error", "cancelled"].includes(statuses[id] ?? "");
+  const finished = (id: string) => ["completed", "error", "cancelled", "skipped"].includes(statuses[id] ?? "");
   const done =
     (finished("orchestrator") || agents.length > 0 ? 1 : 0) +
     agents.filter(finished).length +

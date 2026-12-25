@@ -3,35 +3,36 @@
 import { memo } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-// Async-light build: each language grammar is fetched only when needed.
-import { PrismAsyncLight as SyntaxHighlighter } from "react-syntax-highlighter";
-import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
-
-const CODE_STYLE = {
-  background: "#0F1218",
-  border: "1px solid #232834",
-  borderRadius: "8px",
-  fontSize: "12.5px",
-};
+import CodeBlock from "./CodeBlock";
 
 // Tables, task lists, strikethrough and bare links, as research reports use them.
 const REMARK = [remarkGfm];
 
 const components: Components = {
+  // CodeBlock draws its own frame.
+  pre({ children }) {
+    return <div className="my-4">{children}</div>;
+  },
   code({ className, children, ...props }) {
-    const match = /language-(\w+)/.exec(className || "");
-    return match ? (
-      // tabIndex: wide code scrolls sideways, so keyboard users can reach it.
-      <SyntaxHighlighter style={vscDarkPlus} language={match[1]} PreTag="div" customStyle={CODE_STYLE} tabIndex={0}>
-        {String(children).replace(/\n$/, "")}
-      </SyntaxHighlighter>
-    ) : (
+    const text = String(children);
+    const language = /language-([\w-]+)/.exec(className || "")?.[1];
+    // A fence without a language still ends in a newline; inline code never does.
+    if (language || text.endsWith("\n")) return <CodeBlock code={text} language={language ?? "text"} />;
+    return (
       <code
-        className="rounded border border-gray-200 bg-gray-100 px-1.5 py-0.5 text-[12px] font-medium text-purple-600"
+        className="break-words rounded border border-line bg-surface-sunken px-1.5 py-0.5 text-[0.9em] font-medium text-ink"
         {...props}
       >
         {children}
       </code>
+    );
+  },
+  // Wide tables scroll inside their own box instead of widening the page.
+  table({ children }) {
+    return (
+      <div className="my-4 overflow-x-auto rounded-[10px] border border-line" tabIndex={0} role="region" aria-label="Table">
+        <table className="!my-0">{children}</table>
+      </div>
     );
   },
   // Citations and sources open beside the workspace, never in place of it.
@@ -56,7 +57,11 @@ const components: Components = {
 function Markdown({ children, className = "" }: { children: string; className?: string }) {
   return (
     <article
-      className={`prose prose-sm max-w-none text-gray-800 prose-headings:font-semibold prose-headings:text-gray-900 prose-a:text-purple-600 prose-strong:text-gray-900 prose-code:text-purple-700 prose-code:before:content-none prose-code:after:content-none prose-pre:bg-transparent prose-pre:p-0 prose-table:text-[12px] prose-th:bg-white/50 prose-th:px-2 prose-td:px-2 ${className}`}
+      className={`prose prose-sm max-w-none break-words dark:prose-invert
+        prose-headings:font-semibold prose-headings:tracking-tight prose-headings:text-ink prose-h1:text-xl prose-h2:text-base prose-h3:text-sm
+        prose-p:text-ink-soft prose-li:text-ink-soft prose-strong:text-ink prose-blockquote:text-ink-soft prose-a:text-accent-fg
+        prose-code:before:content-none prose-code:after:content-none prose-table:text-[12.5px]
+        prose-th:bg-surface-raised prose-th:px-3 prose-th:py-2 prose-th:text-ink prose-td:px-3 prose-td:text-ink-soft ${className}`}
     >
       <ReactMarkdown remarkPlugins={REMARK} components={components}>
         {children}

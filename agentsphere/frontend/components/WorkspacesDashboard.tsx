@@ -1,225 +1,266 @@
 "use client";
 
-import { Copy, ExternalLink, Loader2, Plus, RefreshCcw, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Copy, LayoutGrid, Loader2, Plus, RefreshCcw, Search, Trash2 } from "lucide-react";
+import LoadError from "@/components/LoadError";
+import PageHeader from "@/components/PageHeader";
 import PageNav from "@/components/PageNav";
-import NewWorkspaceModal from "@/components/NewWorkspaceModal";
 import { useStaggerIn } from "@/hooks/useMotion";
-import { makeWorkspaceId, saveWorkspaceName } from "@/lib/workspaceApi";
+import { reasonOf } from "@/lib/api";
+import { toast } from "@/lib/toast";
+import {
+  UNTITLED,
+  deleteWorkspace,
+  duplicateWorkspace,
+  listWorkspaces,
+  makeWorkspaceId,
+  saveWorkspaceName,
+  type SavedWorkspace,
+} from "@/lib/workspaceApi";
 
-type Workspace = {
-  thread_id: string;
-  name?: string | null;
-  created_at: string | null;
-  tokens: number;
-  completed: boolean;
-};
+const ConfirmDialog = dynamic(() => import("@/components/ConfirmDialog"), { ssr: false });
+const NewWorkspaceModal = dynamic(() => import("@/components/NewWorkspaceModal"), { ssr: false });
 
-const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const ROW = "grid items-center gap-x-4 px-4 md:grid-cols-[minmax(0,1fr)_170px_100px_120px_84px] md:px-5";
 
-function formatDate(value: string | null) {
-  if (!value) return "—";
-  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
-}
+const formatDate = (value: string | null) =>
+  value ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "No runs yet";
 
-function formatTokens(value: number) {
-  return new Intl.NumberFormat().format(Number(value) || 0);
+/** Opens the dialog for links to /workspaces?new=1 (command palette). */
+function OpenFromUrl({ onNew }: { onNew: () => void }) {
+  const router = useRouter();
+  const wanted = useSearchParams().has("new");
+  useEffect(() => {
+    if (!wanted) return;
+    onNew();
+    router.replace("/workspaces");
+  }, [wanted, onNew, router]);
+  return null;
 }
 
 export default function WorkspacesDashboard() {
   const router = useRouter();
-  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [workspaces, setWorkspaces] = useState<SavedWorkspace[] | null>(null);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState<string | null>(null);
-  const [nameModalOpen, setNameModalOpen] = useState(false);
-  const pageRef = useRef<HTMLElement>(null);
-  useStaggerIn(pageRef, "tbody tr[data-stagger]", [workspaces]);
+  const [refreshing, setRefreshing] = useState(false);
+  const [filter, setFilter] = useState("");
+  const [copying, setCopying] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [deleting, setDeleting] = useState<SavedWorkspace | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const listRef = useRef<HTMLUListElement>(null);
+  useStaggerIn(listRef, "[data-stagger]", [workspaces]);
 
-  const createNamed = async (name: string) => {
+  const load = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      setWorkspaces(await listWorkspaces());
+      setError("");
+    } catch (err) {
+      setError(reasonOf(err));
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const openNew = useCallback(() => setCreating(true), []);
+
+  const create = async (name: string) => {
     const id = makeWorkspaceId();
     await saveWorkspaceName(id, name);
     router.push(`/workspace/${encodeURIComponent(id)}`);
   };
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const response = await fetch(`${API}/workspaces`, { cache: "no-store" });
-      if (!response.ok) throw new Error(`Unable to load workspaces (${response.status})`);
-      const data = await response.json();
-      setWorkspaces(data.workspaces ?? []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to load workspaces.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { void load(); }, [load]);
-
   const duplicate = async (id: string) => {
-    setBusy(id);
+    setCopying(id);
     try {
-      const response = await fetch(`${API}/workspace/${encodeURIComponent(id)}/duplicate`, { method: "POST" });
-      if (!response.ok) throw new Error("Unable to duplicate workspace.");
-      const data = await response.json();
-      router.push(`/workspace/${encodeURIComponent(data.workspace_id)}`);
+      router.push(`/workspace/${encodeURIComponent(await duplicateWorkspace(id))}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to duplicate workspace.");
-    } finally {
-      setBusy(null);
+      toast(reasonOf(err), "error");
+      setCopying(null);
     }
   };
 
-  const remove = async (id: string) => {
-    if (!window.confirm("Delete this workspace and its saved checkpoints?")) return;
-    setBusy(id);
-    try {
-      const response = await fetch(`${API}/workspace/${encodeURIComponent(id)}`, { method: "DELETE" });
-      if (!response.ok) {
-        const detail = await response.text().catch(() => "");
-        throw new Error(detail || `Unable to delete workspace (HTTP ${response.status}).`);
-      }
-      setWorkspaces((items) => items.filter((item) => item.thread_id !== id));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to delete workspace.");
-    } finally {
-      setBusy(null);
-    }
+  const remove = async () => {
+    if (!deleting) return;
+    await deleteWorkspace(deleting.thread_id);
+    setWorkspaces((items) => items?.filter((item) => item.thread_id !== deleting.thread_id) ?? null);
+    toast(`Deleted “${deleting.name || UNTITLED}”`, "success");
   };
+
+  const all = workspaces ?? [];
+  const wanted = filter.trim().toLowerCase();
+  const shown = wanted
+    ? all.filter((ws) => `${ws.name || UNTITLED} ${ws.thread_id}`.toLowerCase().includes(wanted))
+    : all;
+  const tokens = all.reduce((sum, ws) => sum + (Number(ws.tokens) || 0), 0);
 
   return (
-    <main ref={pageRef} className="app-canvas p-5 md:p-8">
+    <main className="app-canvas p-3 sm:p-5 md:p-8">
+      <Suspense>
+        <OpenFromUrl onNew={openNew} />
+      </Suspense>
       <div className="mx-auto max-w-6xl">
         <PageNav />
 
-        <header data-reveal="up" className="mb-8 flex items-start justify-between gap-4">
-          <div>
-            <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-accent">AgentSphere</p>
-            <h1 className="text-3xl font-semibold tracking-tight text-gray-900">Workspaces</h1>
-            <p className="mt-2 text-sm text-gray-500">Load, duplicate, and manage your saved project sessions.</p>
-          </div>
-          <button className="btn-primary" onClick={() => setNameModalOpen(true)}>
-            <Plus size={16} /> New workspace
+        <PageHeader
+          title="Workspaces"
+          description={
+            workspaces && all.length > 0
+              ? `${all.length} saved, ${all.filter((ws) => ws.completed).length} completed, ${tokens.toLocaleString()} tokens used.`
+              : "Every run is saved here, so you can come back to it."
+          }
+        >
+          <button type="button" className="btn btn-primary" onClick={openNew}>
+            <Plus size={16} aria-hidden /> New workspace
           </button>
-        </header>
+        </PageHeader>
 
-        <section data-reveal="up" className="glass-panel overflow-hidden">
-          <div className="flex items-center justify-between border-b border-border px-5 py-4">
-            <span className="text-sm font-medium text-gray-800">
-              {workspaces.length} saved workspace{workspaces.length === 1 ? "" : "s"}
-            </span>
+        <section data-reveal="up" aria-label="Saved workspaces" className="panel overflow-hidden">
+          <div className="flex items-center gap-2 border-b border-line p-2.5">
+            <label className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-[9px] px-2.5 text-ink-muted focus-within:bg-surface-raised">
+              <Search size={15} className="shrink-0" aria-hidden />
+              <input
+                type="search"
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+                aria-label="Filter workspaces"
+                placeholder="Filter by name or id"
+                className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-muted focus-visible:outline-none"
+              />
+            </label>
             <button
+              type="button"
               aria-label="Refresh workspaces"
               title="Refresh"
+              disabled={refreshing}
               onClick={() => void load()}
-              className="rounded-md p-2 text-gray-500 hover:bg-white/60 hover:text-gray-800"
+              className="icon-btn"
             >
-              <RefreshCcw size={15} />
+              <RefreshCcw size={15} className={refreshing ? "animate-spin" : ""} aria-hidden />
             </button>
           </div>
 
-          {error && (
-            <div className="border-b border-status-error/20 bg-status-error/5 px-5 py-3 text-sm text-status-error">
-              {error}
-            </div>
-          )}
-
-          {loading ? (
-            <div className="flex items-center justify-center gap-2 p-12 text-sm text-gray-500">
-              <Loader2 className="animate-spin" size={16} /> Loading workspaces…
-            </div>
-          ) : workspaces.length === 0 ? (
-            <div className="p-12 text-center text-sm text-gray-500">
-              No saved workspaces yet. Start a new one to see it here.
-            </div>
+          {error ? (
+            <LoadError message={error} onRetry={() => void load()} />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-white/40 text-xs uppercase tracking-wide text-gray-500">
-                  <tr>
-                    <th className="px-5 py-3 font-medium">Workspace</th>
-                    <th className="px-5 py-3 font-medium">Created</th>
-                    <th className="px-5 py-3 font-medium">Tokens</th>
-                    <th className="px-5 py-3 font-medium">Status</th>
-                    <th className="px-5 py-3 text-right font-medium">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {workspaces.map((workspace) => (
-                    <tr
-                      key={workspace.thread_id}
-                      data-stagger
-                      className="cursor-pointer hover:bg-white/50"
-                      onClick={() => router.push(`/workspace/${encodeURIComponent(workspace.thread_id)}`)}
-                    >
-                      <td className="max-w-[260px] px-5 py-4" title={workspace.thread_id}>
-                        <div className="truncate text-sm font-medium text-gray-900">
-                          {workspace.name || "Untitled Workspace"}
-                        </div>
-                        <div className="truncate font-mono text-[11px] text-gray-500">
-                          {workspace.thread_id}
-                        </div>
-                      </td>
-                      <td className="whitespace-nowrap px-5 py-4 text-gray-600">
-                        {formatDate(workspace.created_at)}
-                      </td>
-                      <td className="px-5 py-4 font-mono text-gray-700">
-                        {formatTokens(workspace.tokens)}
-                      </td>
-                      <td className="px-5 py-4">
-                        <span
-                          className={`status-pill ${workspace.completed ? "status-pill--success" : "status-pill--idle"
-                            }`}
-                        >
-                          {workspace.completed ? "Completed" : "In progress"}
-                        </span>
-                      </td>
-                      <td className="px-5 py-4">
-                        <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            title="Load workspace"
-                            onClick={() =>
-                              router.push(`/workspace/${encodeURIComponent(workspace.thread_id)}`)
-                            }
-                            className="rounded-md p-2 text-gray-500 hover:bg-accent-soft/25 hover:text-accent"
-                          >
-                            <ExternalLink size={15} />
-                          </button>
-                          <button
-                            title="Duplicate workspace"
-                            disabled={busy === workspace.thread_id}
-                            onClick={() => void duplicate(workspace.thread_id)}
-                            className="rounded-md p-2 text-gray-500 hover:bg-accent-soft/25 hover:text-accent disabled:opacity-40"
-                          >
-                            <Copy size={15} />
-                          </button>
-                          <button
-                            title="Delete workspace"
-                            disabled={busy === workspace.thread_id}
-                            onClick={() => void remove(workspace.thread_id)}
-                            className="rounded-md p-2 text-gray-500 hover:bg-status-error/10 hover:text-status-error disabled:opacity-40"
-                          >
-                            <Trash2 size={15} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
+            <>
+              <div aria-hidden className={`eyebrow hidden h-10 border-b border-line bg-surface-raised md:grid ${ROW}`}>
+                <span>Name</span>
+                <span>Created</span>
+                <span className="text-right">Tokens</span>
+                <span>Status</span>
+                <span />
+              </div>
+              <ul ref={listRef} aria-busy={workspaces === null} className="divide-y divide-line">
+                {workspaces === null &&
+                  Array.from({ length: 6 }, (_, i) => (
+                    <li key={i} aria-hidden className={`${ROW} h-[69px]`}>
+                      <div>
+                        <div className="skeleton h-3 w-40" />
+                        <div className="skeleton mt-2 h-2.5 w-56 max-w-full" />
+                      </div>
+                    </li>
                   ))}
-                </tbody>
-              </table>
-            </div>
+                {shown.map((ws) => {
+                  const name = ws.name || UNTITLED;
+                  return (
+                    <li key={ws.thread_id} data-stagger className={`${ROW} relative py-3.5 transition-colors hover:bg-surface-raised max-md:grid-cols-[1fr_auto] max-md:gap-y-2`}>
+                      <div className="min-w-0">
+                        {/* The link covers the row, and opens in a new tab like any link. */}
+                        <Link
+                          href={`/workspace/${encodeURIComponent(ws.thread_id)}`}
+                          className="block truncate text-sm font-medium text-ink after:absolute after:inset-0 focus-visible:!outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-offset-[-2px] focus-visible:after:outline-accent-fg"
+                        >
+                          {name}
+                        </Link>
+                        <p className="mt-0.5 truncate font-mono text-meta text-ink-muted">{ws.thread_id}</p>
+                      </div>
+                      <p className="text-[13px] text-ink-soft max-md:order-3 max-md:text-xs max-md:text-ink-muted">{formatDate(ws.created_at)}</p>
+                      <p className="text-right font-mono text-[13px] tabular-nums text-ink-soft max-md:hidden">
+                        {(Number(ws.tokens) || 0).toLocaleString()}
+                      </p>
+                      <p className="flex max-md:order-4 max-md:justify-end">
+                        <span className={`status-pill ${ws.completed ? "status-pill--success" : "status-pill--idle"}`}>
+                          {ws.completed ? "Completed" : "In progress"}
+                        </span>
+                      </p>
+                      <div className="relative z-10 flex justify-end max-md:order-2">
+                        <button
+                          type="button"
+                          aria-label={`Duplicate ${name}`}
+                          title="Duplicate"
+                          disabled={copying === ws.thread_id}
+                          onClick={() => void duplicate(ws.thread_id)}
+                          className="icon-btn"
+                        >
+                          {copying === ws.thread_id ? (
+                            <Loader2 size={15} className="animate-spin" aria-hidden />
+                          ) : (
+                            <Copy size={15} aria-hidden />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${name}`}
+                          title="Delete"
+                          onClick={() => {
+                            setDeleting(ws);
+                            setConfirmOpen(true);
+                          }}
+                          className="icon-btn icon-btn--danger"
+                        >
+                          <Trash2 size={15} aria-hidden />
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+              {workspaces !== null && shown.length === 0 && (
+                <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-[11px] bg-accent-soft text-accent-fg">
+                    {wanted ? <Search size={18} aria-hidden /> : <LayoutGrid size={18} aria-hidden />}
+                  </div>
+                  <p className="text-[13px] text-ink-soft">
+                    {wanted ? `Nothing matches “${filter.trim()}”.` : "No workspaces yet. Create one and give the agents a goal."}
+                  </p>
+                  {wanted ? (
+                    <button type="button" onClick={() => setFilter("")} className="btn btn-ghost">
+                      Clear filter
+                    </button>
+                  ) : (
+                    <button type="button" onClick={openNew} className="btn btn-primary">
+                      New workspace
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
           )}
         </section>
       </div>
+
       <NewWorkspaceModal
-        open={nameModalOpen}
-        defaultName={`Workspace ${workspaces.length + 1}`}
-        onClose={() => setNameModalOpen(false)}
-        onConfirm={createNamed}
+        open={creating}
+        defaultName={`Workspace ${all.length + 1}`}
+        onClose={() => setCreating(false)}
+        onConfirm={create}
+      />
+      <ConfirmDialog
+        open={confirmOpen}
+        title="Delete workspace?"
+        description={`“${deleting?.name || UNTITLED}”, its runs and its saved results will be deleted. This cannot be undone.`}
+        confirmLabel="Delete workspace"
+        onClose={() => setConfirmOpen(false)}
+        onConfirm={remove}
       />
     </main>
   );

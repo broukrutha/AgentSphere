@@ -1,26 +1,30 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Check, ChevronDown, Play, PencilLine, Waypoints, Square, Hand } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { ArrowUp, Check, ChevronDown, Hand, PencilLine, Square, Waypoints } from "lucide-react";
+import { agentLabel } from "@/lib/agents";
+import { EASE, MOTION_OK, gsap, useGSAP } from "@/lib/motion";
+
+/** Text to put in the prompt box; a new object each time it is chosen. */
+export interface PromptDraft {
+  text: string;
+}
 
 interface RunInputBarProps {
   /** rerunTarget set = modifier run: re-run only that agent, keep the other files. */
   onRun: (prompt: string, rerunTarget?: string) => void;
   /** Stops the run in flight (the server cancels it and keeps what finished). */
-  onStop?: () => void;
+  onStop: () => void;
   isRunning: boolean;
   /** Paused for approval: approve or deny instead of stopping. */
   isPaused?: boolean;
   disabled: boolean;
   /** Agents from the last finished run that can be refined on their own. */
   refineTargets?: string[];
+  draft?: PromptDraft;
 }
 
-const agentLabel = (id: string) => id.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-
-// UPDATED (req #4): keep this in sync with the max-h-48 Tailwind class below so
-// the JS-computed scrollHeight cap and the CSS cap agree exactly.
-const MAX_HEIGHT_PX = 192; // 48 * 4px
+const MAX_HEIGHT_PX = 192;
 
 export default function RunInputBar({
   onRun,
@@ -29,12 +33,15 @@ export default function RunInputBar({
   isPaused = false,
   disabled,
   refineTargets = [],
+  draft,
 }: RunInputBarProps) {
   const [value, setValue] = useState("");
   const [target, setTarget] = useState(""); // "" = Auto-Route (orchestrator plans)
   const [menuOpen, setMenuOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
   const targetsKey = refineTargets.join(",");
 
   // A new run replaces the agents that can be refined; drop a stale choice.
@@ -45,160 +52,191 @@ export default function RunInputBar({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetsKey]);
 
+  // An example was picked: fill it in for editing, never send it unasked.
+  useEffect(() => {
+    if (!draft) return;
+    setValue(draft.text);
+    const el = textareaRef.current;
+    if (!el) return;
+    el.focus();
+    requestAnimationFrame(() => el.setSelectionRange(el.value.length, el.value.length));
+  }, [draft]);
+
+  useGSAP(
+    () => {
+      if (!draft) return;
+      gsap.matchMedia().add(MOTION_OK, () => {
+        gsap.fromTo(barRef.current, { y: 8 }, { y: 0, duration: 0.5, ease: EASE.spring, clearProps: "transform" });
+      });
+    },
+    { dependencies: [draft], scope: barRef }
+  );
+
   useEffect(() => {
     if (!menuOpen) return;
-    const close = (e: MouseEvent | globalThis.KeyboardEvent) => {
-      if (e instanceof MouseEvent && menuRef.current?.contains(e.target as Node)) return;
-      if (e instanceof globalThis.KeyboardEvent && e.key !== "Escape") return;
-      setMenuOpen(false);
+    menuRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+    const onPointer = (event: MouseEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
     };
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", close);
-    return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", close);
-    };
+    document.addEventListener("mousedown", onPointer);
+    return () => document.removeEventListener("mousedown", onPointer);
   }, [menuOpen]);
 
-  // NEW (req #4): Gemini-style auto-grow. Reset height to "auto" first so
-  // scrollHeight reflects only the current content (not the previous taller
-  // height), then grow up to MAX_HEIGHT_PX. Beyond that, max-h-48 +
-  // overflow-y-auto on the element take over and it becomes scrollable.
-  useEffect(() => {
+  useGSAP(
+    () => {
+      if (!menuOpen) return;
+      gsap.matchMedia().add(MOTION_OK, () => {
+        gsap.from("[role=menu]", { y: 8, scale: 0.97, opacity: 0, duration: 0.25, ease: EASE.out, clearProps: "transform,opacity" });
+      });
+    },
+    { dependencies: [menuOpen], scope: menuRef }
+  );
+
+  const onMenuKeyDown = (event: KeyboardEvent) => {
+    if (!menuOpen) return;
+    if (event.key === "Escape" || event.key === "Tab") {
+      setMenuOpen(false);
+      menuButtonRef.current?.focus();
+      if (event.key === "Escape") event.preventDefault();
+      return;
+    }
+    const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>("[role=menuitemradio]") ?? []);
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    items[(at + step + items.length) % items.length]?.focus();
+  };
+
+  // Grow with the text up to MAX_HEIGHT_PX, then scroll. Height is reset
+  // first so scrollHeight reflects the current text, not the previous height.
+  useLayoutEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, MAX_HEIGHT_PX)}px`;
   }, [value]);
 
+  const canRun = Boolean(value.trim()) && !isRunning && !disabled;
+
   const submit = () => {
-    if (!value.trim() || isRunning || disabled) return;
+    if (!canRun) return;
     onRun(value, target || undefined);
     setValue("");
-    // NEW: collapse back to one line immediately after sending, rather than
-    // waiting for the next keystroke to trigger the resize effect.
-    if (textareaRef.current) textareaRef.current.style.height = "auto";
   };
 
-  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    // UPDATED (req #4): Enter submits, Shift+Enter inserts a newline — same
-    // behavior as before, now operating on a textarea that actually grows past
-    // one row instead of staying pinned at rows={1}.
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Enter sends, Shift+Enter adds a line. While an input method (Japanese,
+    // Chinese, Korean…) is composing, Enter only confirms the characters.
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
       submit();
     }
   };
 
+  const options = [
+    { id: "", title: "Auto-Route", hint: "The orchestrator plans a full run" },
+    ...refineTargets.map((id) => ({
+      id,
+      title: `Refine ${agentLabel(id)}`,
+      hint: "Re-run only this agent, keep the other files",
+    })),
+  ];
+
   return (
-    <div className="pointer-events-none absolute inset-x-4 bottom-4 z-20 flex items-end gap-2">
-      <div className="glass-floating pointer-events-auto flex min-w-0 flex-1 flex-wrap items-end gap-2 p-2.5 sm:flex-nowrap md:p-3">
-      <textarea
-        ref={textareaRef}
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        onKeyDown={handleKeyDown}
-        rows={1}
-        placeholder={
-          target
-            ? `Describe what ${agentLabel(target)} should change…`
-            : "Describe the objective for the agent core…"
-        }
-        // UPDATED: max-h-48 (192px) + overflow-y-auto replaces the old fixed
-        // max-h-28 cap; min-h-[42px] keeps the collapsed height matching the
-        // Run Workflow button so the row doesn't jump on first render.
-        className="max-h-48 min-h-[42px] w-full flex-1 basis-full resize-none sm:w-auto sm:basis-0 overflow-y-auto rounded-lg border border-border bg-white/25 px-3 py-2.5 text-[13px] text-gray-800 placeholder-gray-600 outline-none focus:border-accent/60 focus:ring-1 focus:ring-accent/40"
-      />
-      {/* Routing: Auto-Route lets the orchestrator plan a full run. Refine
-          re-runs a single agent from the last run (backend "modifier" mode)
-          and keeps every other generated file. */}
-      <div ref={menuRef} className="relative ml-auto shrink-0 sm:ml-0">
-        <button
-          type="button"
-          title={refineTargets.length ? "Choose how to route the next prompt" : "Finish a run to refine a single agent"}
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          onClick={() => setMenuOpen((open) => !open)}
-          className={`flex h-[42px] items-center gap-1.5 rounded-lg border px-2.5 text-[12px] transition-colors ${
-            target
-              ? "border-accent/50 bg-accent/10 text-accent"
-              : "border-white/50 bg-white/20 text-gray-500 hover:border-accent/40 hover:text-gray-700"
-          }`}
-        >
-          {target ? <PencilLine size={13} /> : <Waypoints size={13} />}
-          <span className="max-w-[9rem] truncate">{target ? `Refine · ${agentLabel(target)}` : "Auto-Route"}</span>
-          <ChevronDown size={12} className={`transition-transform ${menuOpen ? "rotate-180" : ""}`} />
-        </button>
-        {menuOpen && (
-          <div
-            role="menu"
-            className="absolute bottom-full right-0 mb-2 w-60 origin-bottom-right animate-[menu-in_160ms_ease-out] rounded-xl border border-border bg-white/95 p-1.5 text-[12px] shadow-xl backdrop-blur"
-          >
-            {[{ id: "", title: "Auto-Route", hint: "Orchestrator plans a full run" },
-              ...refineTargets.map((id) => ({ id, title: `Refine ${agentLabel(id)}`, hint: "Re-run only this agent, keep other files" }))
-            ].map((option) => (
-              <button
-                key={option.id || "auto"}
-                type="button"
-                role="menuitemradio"
-                aria-checked={target === option.id}
-                onClick={() => {
-                  setTarget(option.id);
-                  setMenuOpen(false);
-                  textareaRef.current?.focus();
-                }}
-                className="flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent/10"
-              >
-                <Check size={13} className={`mt-0.5 shrink-0 ${target === option.id ? "text-accent" : "invisible"}`} />
-                <span>
-                  <span className="block font-medium text-gray-800">{option.title}</span>
-                  <span className="block text-[11px] text-gray-500">{option.hint}</span>
-                </span>
-              </button>
-            ))}
-            {refineTargets.length === 0 && (
-              <p className="px-2.5 pb-1.5 pt-1 text-[11px] text-gray-500">
-                Finish a run to refine a single agent&apos;s output.
-              </p>
+    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20">
+      <div
+        ref={barRef}
+        className="floating pointer-events-auto mx-auto max-w-[760px] p-2 transition-colors focus-within:border-accent/70"
+      >
+        <textarea
+          ref={textareaRef}
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+          onKeyDown={onKeyDown}
+          rows={1}
+          aria-label={target ? `What ${agentLabel(target)} should change` : "What the agents should do"}
+          placeholder={
+            disabled
+              ? "Connecting to the backend…"
+              : target
+                ? `Describe what ${agentLabel(target)} should change…`
+                : "Describe what you want done…"
+          }
+          className="block max-h-48 min-h-[38px] w-full resize-none overflow-y-auto bg-transparent px-2 py-2 text-[14px] leading-[22px] text-ink outline-none placeholder:text-ink-muted focus-visible:outline-none"
+        />
+        <div className="flex items-center gap-2 pt-1">
+          {/* Routing: Auto-Route lets the orchestrator plan a full run. Refine
+              re-runs a single agent from the last run (backend "modifier" mode)
+              and keeps every other generated file. */}
+          <div ref={menuRef} className="relative" onKeyDown={onMenuKeyDown}>
+            <button
+              ref={menuButtonRef}
+              type="button"
+              title={refineTargets.length ? "Choose how to route the next prompt" : "Finish a run to refine a single agent"}
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((open) => !open)}
+              className={`btn btn-sm !font-medium ${target ? "border-accent/50 bg-accent-soft text-accent-fg" : "btn-ghost"}`}
+            >
+              {target ? <PencilLine size={13} aria-hidden /> : <Waypoints size={13} aria-hidden />}
+              <span className="max-w-[11rem] truncate">{target ? `Refine ${agentLabel(target)}` : "Auto-Route"}</span>
+              <ChevronDown size={13} aria-hidden className={`transition-transform ${menuOpen ? "rotate-180" : ""}`} />
+            </button>
+            {menuOpen && (
+              <div role="menu" aria-label="Routing" className="floating absolute bottom-full left-0 mb-2 w-72 origin-bottom-left p-1.5">
+                {options.map((option) => (
+                  <button
+                    key={option.id || "auto"}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={target === option.id}
+                    onClick={() => {
+                      setTarget(option.id);
+                      setMenuOpen(false);
+                      textareaRef.current?.focus();
+                    }}
+                    className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-surface-sunken focus-visible:bg-surface-sunken"
+                  >
+                    <Check size={14} aria-hidden className={`mt-0.5 shrink-0 ${target === option.id ? "text-accent-fg" : "invisible"}`} />
+                    <span className="min-w-0">
+                      <span className="block text-[13px] font-medium text-ink">{option.title}</span>
+                      <span className="block text-xs text-ink-muted">{option.hint}</span>
+                    </span>
+                  </button>
+                ))}
+                {refineTargets.length === 0 && (
+                  <p className="border-t border-line px-2.5 pb-1.5 pt-2 text-xs text-ink-muted">
+                    Finish a run to refine a single agent&apos;s output.
+                  </p>
+                )}
+              </div>
             )}
           </div>
-        )}
-      </div>
-      {isRunning && isPaused ? (
-        <button
-          type="button"
-          disabled
-          title="Approve or deny the waiting step to continue"
-          className="flex h-[42px] shrink-0 items-center gap-1.5 rounded-lg border border-status-pending/40 bg-status-pending/10 px-4 text-[13px] font-medium text-status-pending"
-        >
-          <Hand size={15} />
-          Awaiting approval
-        </button>
-      ) : isRunning && onStop ? (
-        <button
-          type="button"
-          onClick={onStop}
-          disabled={disabled}
-          title="Stop the run (finished steps are kept)"
-          className="group flex h-[42px] shrink-0 items-center gap-2 rounded-lg border border-status-error/40 bg-white/60 px-4 text-[13px] font-medium text-status-error transition-colors hover:bg-status-error/10 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <span className="relative flex h-4 w-4 items-center justify-center">
-            <span className="absolute inset-0 animate-spin rounded-full border-2 border-status-error/25 border-t-status-error motion-reduce:animate-none" />
-            <Square size={7} className="fill-current" />
+
+          <span className="hidden flex-1 truncate text-right text-meta text-ink-muted sm:block" aria-hidden>
+            {canRun ? "Enter to run, Shift+Enter for a new line" : ""}
           </span>
-          Stop
-        </button>
-      ) : (
-        <button
-          type="button"
-          onClick={submit}
-          disabled={isRunning || disabled || !value.trim()}
-          className="flex h-[42px] shrink-0 items-center gap-1.5 rounded-lg bg-accent px-4 text-[13px] font-medium text-white transition-colors hover:bg-accent-soft disabled:cursor-not-allowed disabled:bg-accent/30 disabled:text-gray-500"
-        >
-          <Play size={15} />
-          {target ? "Refine" : "Run Workflow"}
-        </button>
-      )}
+
+          <div className="ml-auto sm:ml-0">
+            {isRunning && isPaused ? (
+              <span className="flex h-9 items-center gap-1.5 rounded-[9px] bg-status-pending-soft px-3 text-[13px] font-semibold text-status-pending-fg">
+                <Hand size={15} aria-hidden />
+                Awaiting approval
+              </span>
+            ) : isRunning ? (
+              <button type="button" onClick={onStop} disabled={disabled} title="Finished steps are kept" className="btn btn-danger-ghost">
+                <Square size={11} className="fill-current" aria-hidden />
+                Stop run
+              </button>
+            ) : (
+              <button type="button" onClick={submit} disabled={!canRun} className="btn btn-primary">
+                {target ? "Refine" : "Run"}
+                <ArrowUp size={15} aria-hidden />
+              </button>
+            )}
+          </div>
+        </div>
       </div>
     </div>
   );
