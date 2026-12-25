@@ -7,6 +7,7 @@ import { SplitText } from "gsap/SplitText";
 import { gsap } from "@/lib/motion";
 import { CORE, GROUPS, createParticles, type Particles, type ShapeSpec } from "@/lib/stage/particles";
 import { isCalm, onCalm, setView, type Act } from "@/lib/stage/store";
+import { screenShape, WORD_SHARE, type ScreenShape } from "@/lib/stage/screen";
 import { fitWord, letterElements } from "@/lib/stage/words";
 import { TEAM_MAX, type Beat } from "@/lib/story";
 
@@ -85,8 +86,12 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
   };
 
   const phone = Math.min(window.innerWidth, window.innerHeight) < 600;
-  const gl: Particles | null = createParticles(canvas, phone ? 11000 : 18000);
-  document.documentElement.classList.toggle("no-gl", !gl);
+  const without = (missing: boolean) => document.documentElement.classList.toggle("no-gl", missing);
+  let gl: Particles | null = createParticles(canvas, phone ? 11000 : 18000, () => {
+    gl = null;
+    without(true);
+  });
+  without(!gl);
 
   // --- Preferences ---------------------------------------------------------
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -124,6 +129,7 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
 
   // --- Layout --------------------------------------------------------------
   let W = 1, H = 1, asp = 1, density = 1, small = false, measured = false, scrolled = 0;
+  let shape: ScreenShape = "wide";
   let maxDensity = 2;
   let drawnAt = "";
   const world = (x: number, y: number): Point => ({ x: ((x / W) * 2 - 1) * asp, y: 1 - (y / H) * 2 });
@@ -137,7 +143,8 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
     W = window.innerWidth;
     H = window.innerHeight;
     asp = W / H;
-    small = W <= 760;
+    shape = screenShape(W, H);
+    small = shape === "tall";
     density = Math.min(window.devicePixelRatio || 1, maxDensity);
     const size = `${W} ${H} ${density}`;
     if (size !== drawnAt) gl?.resize(W, H, density);
@@ -161,7 +168,7 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
         g: Math.min(0.17, (hub.width / H) * 0.19),
         core: small ? 0.3 : 0.24,
         whole: small ? 0.26 : Math.min(0.44, (hub.width / H) * 0.6),
-        ringR: small ? Math.min(0.3, asp * 0.62) : 0.4,
+        ringR: small ? Math.min(0.27, asp * 0.58) : 0.4,
       });
     }
     const sheet = anchor("sheet");
@@ -195,13 +202,13 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
       rows.forEach((row) => fitWord(row, row.dataset.row!, room, H * 0.19, 78));
     } else {
       rows.forEach((row) => row.removeAttribute("style"));
-      fitWord(mark, rows.map((row) => row.dataset.row).join(""), room, H * 0.42, 84);
+      fitWord(mark, rows.map((row) => row.dataset.row).join(""), room, H * (shape === "flat" ? 0.3 : 0.42), 84);
     }
   }
   const beatWords = new Map<string, HTMLElement>();
   function fitBeat(beat: Beat, room: number) {
     const el = beatWords.get(beat.key);
-    if (el) fitWord(el, beat.word, room, H * (small ? 0.2 : 0.44));
+    if (el) fitWord(el, beat.word, room, H * WORD_SHARE[shape]);
   }
 
   // --- Colour fields -------------------------------------------------------

@@ -71,12 +71,12 @@ export default function Timeline({ beats, ahead, live, tokens, isRunning, onStop
         <div className="track-parts" aria-hidden ref={parts}>
           {beats.map((beat) => (
             <span key={beat.key} style={{ flex: LENGTHS[beat.kind] }}>
-              {beat.word}
+              <b>{beat.word}</b>
             </span>
           ))}
           {ahead.map((word, i) => (
             <span key={`${word}-${i}`} className="ahead" style={{ flex: LENGTHS.step }}>
-              {word}
+              <b>{word}</b>
             </span>
           ))}
         </div>

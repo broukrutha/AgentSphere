@@ -118,8 +118,11 @@ function drawIcon(outline: string[]): Mask {
 
 export type Particles = NonNullable<ReturnType<typeof createParticles>>;
 
-/** Null where WebGL is off: the words and colour fields still work without it. */
-export function createParticles(canvas: HTMLCanvasElement, count: number) {
+/**
+ * Null where WebGL is off, and `onFail` where its driver refuses the shader:
+ * the words and colour fields still work without it.
+ */
+export function createParticles(canvas: HTMLCanvasElement, count: number, onFail: () => void) {
   const context = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: false });
   if (!context) return null;
   const gl = context;
@@ -130,6 +133,9 @@ export function createParticles(canvas: HTMLCanvasElement, count: number) {
   let shapes = new Map<string, Shape>();
   const masks = new Map<string, Mask>();
   let ready = false;
+  /** The shader while the driver is still compiling it. */
+  let program: WebGLProgram | null = null;
+  const parallel = gl.getExtension("KHR_parallel_shader_compile");
 
   const buffer = (data: Float32Array) => {
     const made = gl.createBuffer()!;
@@ -138,8 +144,9 @@ export function createParticles(canvas: HTMLCanvasElement, count: number) {
     return made;
   };
 
-  function setup(): boolean {
-    const program = gl.createProgram()!;
+  /** Hands the shader to the driver, which compiles it beside the page's own work. */
+  function begin() {
+    program = gl.createProgram()!;
     for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]] as const) {
       const shader = gl.createShader(type)!;
       gl.shaderSource(shader, source);
@@ -147,18 +154,28 @@ export function createParticles(canvas: HTMLCanvasElement, count: number) {
       gl.attachShader(program, shader);
     }
     gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return false;
-    gl.useProgram(program);
+  }
+
+  /** Asking for the result before it is there would make the page wait for it. */
+  function finish(): boolean {
+    const made = program;
+    if (!made || (parallel && !gl.getProgramParameter(made, parallel.COMPLETION_STATUS_KHR))) return false;
+    program = null;
+    if (!gl.getProgramParameter(made, gl.LINK_STATUS)) {
+      if (!gl.isContextLost()) onFail();
+      return false;
+    }
+    gl.useProgram(made);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     locations = {};
-    for (let i = 0; i < gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS); i++) {
-      const info = gl.getActiveUniform(program, i)!;
-      locations[info.name.replace("[0]", "")] = { at: gl.getUniformLocation(program, info.name)!, type: info.type };
+    for (let i = 0; i < gl.getProgramParameter(made, gl.ACTIVE_UNIFORMS); i++) {
+      const info = gl.getActiveUniform(made, i)!;
+      locations[info.name.replace("[0]", "")] = { at: gl.getUniformLocation(made, info.name)!, type: info.type };
     }
     attributes = {};
     for (const name of ["a", "b", "r", "ga", "gb"]) {
-      attributes[name] = gl.getAttribLocation(program, name);
+      attributes[name] = gl.getAttribLocation(made, name);
       gl.enableVertexAttribArray(attributes[name]);
     }
     const random = randomizer(42);
@@ -316,18 +333,16 @@ export function createParticles(canvas: HTMLCanvasElement, count: number) {
   const onLost = (event: Event) => {
     event.preventDefault();
     ready = false;
-  };
-  const onRestored = () => {
-    ready = setup();
+    program = null;
   };
   canvas.addEventListener("webglcontextlost", onLost);
-  canvas.addEventListener("webglcontextrestored", onRestored);
-  ready = setup();
-  if (!ready) return null;
+  canvas.addEventListener("webglcontextrestored", begin);
+  begin();
 
   return {
     count,
     get ready() {
+      ready ||= finish();
       return ready;
     },
     shape,
@@ -357,7 +372,7 @@ export function createParticles(canvas: HTMLCanvasElement, count: number) {
     },
     dispose() {
       canvas.removeEventListener("webglcontextlost", onLost);
-      canvas.removeEventListener("webglcontextrestored", onRestored);
+      canvas.removeEventListener("webglcontextrestored", begin);
     },
   };
 }

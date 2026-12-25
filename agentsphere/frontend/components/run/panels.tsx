@@ -49,7 +49,7 @@ function Writing({ node }: { node?: LiveNode }) {
   return (
     <ul className="run-text" data-from="top" aria-label="Searches">
       {(node?.searches ?? []).slice(-6).map((search) => (
-        <li key={search.query} className="truncate">
+        <li key={search.query} className="shrink-0 truncate">
           {search.status === "running" ? "Searching " : search.status === "error" ? "Not found: " : "Found "}
           <span className="font-semibold">{search.query}</span>
         </li>

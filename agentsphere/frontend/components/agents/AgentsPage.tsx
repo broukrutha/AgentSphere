@@ -13,6 +13,7 @@ import { fetchJson, reasonOf } from "@/lib/api";
 import { gsap, prefersReducedMotion } from "@/lib/motion";
 import { omit } from "@/lib/omit";
 import { getStage, withStage } from "@/lib/stage/store";
+import { screenShape, WORD_SHARE } from "@/lib/stage/screen";
 import { fitWord } from "@/lib/stage/words";
 
 const SHEET = 520;
@@ -89,7 +90,7 @@ export default function AgentsPage() {
   const fit = useCallback(() => {
     const room = words.current?.firstElementChild as HTMLElement | null;
     if (!room) return;
-    const tallest = window.innerHeight * (window.innerWidth <= 760 ? 0.2 : 0.4);
+    const tallest = window.innerHeight * Math.min(0.4, WORD_SHARE[screenShape(window.innerWidth, window.innerHeight)]);
     Array.from(words.current!.children).forEach((el) => fitWord(el as HTMLElement, (el as HTMLElement).dataset.text!, (el as HTMLElement).clientWidth, tallest));
     draw();
   }, [draw]);

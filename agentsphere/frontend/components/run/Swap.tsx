@@ -40,7 +40,7 @@ export default function Swap({ id, className, children }: { id: string; classNam
   return (
     <div ref={root} className={className}>
       {old && (
-        <div key={old.id} data-panel="old" {...INERT} className="pointer-events-none absolute inset-x-0 bottom-0 max-md:bottom-auto max-md:top-0">
+        <div key={old.id} data-panel="old" {...INERT} className="leaving-panel">
           {old.children}
         </div>
       )}

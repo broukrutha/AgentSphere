@@ -150,7 +150,7 @@ export default function RunScreen({
       {beat && (
         <>
           <Timeline beats={beats} ahead={upcomingWords(beats, steps)} live={live} tokens={tokens} isRunning={isRunning} onStop={onStop} />
-          <button type="button" onClick={() => onRead()} className="head-item absolute bottom-[86px] right-[calc(var(--gut)-8px)] max-md:bottom-[62px]" title="Every output, the live text, the graph and the log">
+          <button type="button" onClick={() => onRead()} className="head-item run-details" title="Every output, the live text, the graph and the log">
             <PanelRight size={18} strokeWidth={2.2} aria-hidden />
             Details
           </button>

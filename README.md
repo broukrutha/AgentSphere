@@ -14,9 +14,9 @@ back as real, previewable, downloadable files.
   plan such as `[["web_researcher", "coder"], "qa_reviewer"]`: inner lists run
   in parallel, outer steps in sequence.
 - **Live, token by token.** Answers stream over the WebSocket as they are
-  written. Each graph node shows what it is doing, a running timer, the model
-  answering (Groq or Gemini, with a fallback badge) and its latest line; the
-  **Live** tab follows the step writing right now.
+  written. The run plays out on a stage of particles: the prompt breaks into a
+  sphere, the sphere splits into the agents the plan picked, and the points land
+  as your result. Drag the timeline to go back through all of it.
 - **Grounded research with citations.** The web researcher plans focused
   queries, runs them in parallel with Google Search grounding (Gemini, with
   Groq Compound as a second backend), searches again to fill gaps, then writes
@@ -24,27 +24,29 @@ back as real, previewable, downloadable files.
 - **Two providers, no single point of failure.** Every call retries with
   backoff, watches for stalls (first token, idle, total), and falls back to the
   same tier on the other provider. One key is enough; two give failover.
-- **Explainable.** The graph, terminal and per-agent tabs show exactly who did
-  what, with which model, for how long.
+- **Explainable.** **Details** has the live text, the graph, every agent's output
+  and the event log: who did what, with which model, for how long.
 - **Human in the loop.** `coder` and `data_analyst` pause for approval before
   they run, and any MCP tool that is not marked read-only asks before it acts.
+  You hold the button to allow a step, so a stray tap cannot.
 - **Durable.** Runs are LangGraph checkpoints in Postgres, and a run keeps going
   if its tab closes. Reload or open a second tab and the run so far is replayed,
   then streams on. Come back tomorrow and the workspace rehydrates exactly where
   it was. **Stop** cancels a run and keeps the steps that finished.
 - **Refine instead of restart.** Re-run one agent with a change request and keep
-  every other generated file (the Auto-Route menu → *Refine <agent>*).
+  every other generated file (**Next prompt** → *Only <agent>*).
 - **Real files out.** The merger emits `### path` + fenced blocks. The UI renders
   code, previews HTML/SVG/Markdown/CSV, and exports a ZIP or uploads to S3.
 - **At home on any screen.** Light and dark themes, a command palette
   (<kbd>Ctrl</kbd>/<kbd>⌘</kbd> <kbd>K</kbd>) that reaches every page, workspace and
-  agent, and a one-pane layout with a tab bar on phones and tablets.
+  agent, and layouts for phones, phones held sideways, tablets and desktops.
+  Reduced motion and browsers without WebGL get the same app, only calmer.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    UI["Next.js 15 UI<br/>React Flow · GSAP"] <-->|"WebSocket /ws/{id}<br/>REST"| API[FastAPI]
+    UI["Next.js 15 UI<br/>GSAP · WebGL · React Flow"] <-->|"WebSocket /ws/{id}<br/>REST"| API[FastAPI]
     API --> G
     subgraph G[LangGraph StateGraph]
         O[orchestrator] --> R{router}
@@ -233,13 +235,13 @@ cd agentsphere/frontend && npm run typecheck && npm run lint && npm test && npm 
 |---|---|
 | Backend tests | 259 (250 without Postgres), ~7 s |
 | Backend coverage (`core` + `main`) | 94% with the Postgres suite (CI fails under 90%) |
-| Frontend tests (vitest) | 113, under 1 s |
+| Frontend tests (vitest) | 138, under 1 s |
 | Lint | ruff and ESLint (Next.js + React Hooks rules): clean |
 | `npm audit` | 0 vulnerabilities |
-| Accessibility (axe, WCAG 2.2 A/AA) | 0 violations on every page in both themes, on desktop and phone, and during a live run (streaming, paused, finished) |
-| Lighthouse, desktop | 98–100 performance; 100 accessibility, best practices, SEO |
-| Lighthouse, mobile | 93–97 performance on `/`, 93 on `/workspaces`, 85–86 on `/agents` (its prompt editor paints after the data loads); 100 accessibility, best practices, SEO |
-| Workspace route first-load JS | 249 kB (language grammars, previews and dialogs load on demand) |
+| Accessibility (axe, WCAG 2.2 A/AA) | 0 violations on every page in both themes, on desktop and phone, and during a live run (streaming, asking, finished, details, dialogs) |
+| Lighthouse, desktop | 99 performance; 100 accessibility, best practices, SEO |
+| Lighthouse, mobile | 82–86 performance on a machine without a GPU, where the CPU draws the particles; 97–99 with WebGL off. Largest paint 0.9 s; 100 accessibility, best practices, SEO |
+| First-load JS | 146–166 kB per route (the stage, language grammars, previews and dialogs load on demand) |
 
 Groq and Gemini are scripted in tests (streaming, retries, fallback, grounded
 search, stalls), so nothing is ever sent to either. CI runs both suites on
@@ -248,7 +250,7 @@ every push and pull request, with a real Postgres service.
 ### Changing the UI
 
 [`design-system/agentsphere/MASTER.md`](design-system/agentsphere/MASTER.md) has the
-colors, type, component classes, step states and motion rules. Claude Code also
+colors, type, the stage, component classes and motion rules. Claude Code also
 picks up the [UI/UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill)
 skill from `.claude/skills/ui-ux-pro-max` (MIT licensed; needs Python 3 for its search script).
 
@@ -256,7 +258,7 @@ skill from `.claude/skills/ui-ux-pro-max` (MIT licensed; needs Python 3 for its 
 
 ```
 .claude/skills/ui-ux-pro-max/ UI/UX guidance for Claude Code
-design-system/agentsphere/    Design tokens, components and motion rules
+design-system/agentsphere/    Design tokens, the stage, components and motion rules
 agentsphere/
 ├── backend/
 │   ├── main.py               FastAPI app: REST, WebSocket streaming, HITL, export
@@ -276,28 +278,27 @@ agentsphere/
 │   └── tests/                pytest suites (+ a tiny MCP echo server fixture)
 └── frontend/
     ├── app/                  Routes: /, /workspace/[id], /workspaces, /agents, /mcp, /logs
-    ├── components/           Canvas, live view, run bar, output viewer, command palette, dialogs, pages
-    ├── hooks/                useAgentSocket (WS + reconnect), useTicker (one shared clock), useMotion
-    ├── lib/                  Live run reducer, graph layout, artifact parsing, theme, API client, motion
+    ├── components/           Pages, stage/ (behind every page), run/ (prompt, timeline, approval, result), agents/, details, dialogs
+    ├── hooks/                useAgentSocket (WS + reconnect), useStory (a run as beats), useTicker (one shared clock), useMotion
+    ├── lib/                  stage/ (particles, giant words, the GSAP timeline), story, live run reducer, artifact parsing, theme, API client
     └── tests/                vitest suites
 ```
 
 ## Troubleshooting
 
 - **`DATABASE_URL is not set`**: copy `.env.example` to `.env` in `agentsphere/backend`.
-- **Stuck on "Reconnecting…"**: the backend is down or `NEXT_PUBLIC_WS_URL` is wrong.
+- **"The backend is not reachable"**: it is down or `NEXT_PUBLIC_WS_URL` is wrong.
   Use `ws://localhost:8000`, without `/ws`. If you serve the frontend from
   another address, add it to `ALLOWED_ORIGINS`: the backend logs
   `Rejected WebSocket from origin ...` when it is missing.
-- **"Add a model key to start"** in the Live tab, or grey Groq / Gemini chips in
-  the top bar: set `GROQ_API_KEY` and/or `GEMINI_API_KEY` in
+- **"No model key yet"** under the prompt box: set `GROQ_API_KEY` and/or `GEMINI_API_KEY` in
   `agentsphere/backend/.env` and restart the backend.
 - **`model ... not available`**: run `python check_llm.py` to see which models
   each key can use. The router substitutes an available model on the same
   provider, then falls back to the other provider.
 - **A step shows a "fallback" badge**: its first model failed (rate limit,
-  outage, stall) and the other provider answered. The terminal says why.
+  outage, stall) and the other provider answered. **Details** → *System events* says why.
 - **Warning about the `vector` extension**: harmless. Memory search uses
   Postgres full-text search, so pgvector is not needed.
-- **A run waits forever**: a node is pending approval. Approve or deny it in
-  the run bar or on the graph node.
+- **A run waits forever**: a step needs your permission. Hold the round button to
+  allow it, or choose *Deny and skip it*.
