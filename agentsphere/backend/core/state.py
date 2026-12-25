@@ -18,20 +18,26 @@ from typing import TypedDict, Annotated, List, Union
 RESET = "__RESET__"
 
 
-def reset_or_append(existing: List, new: List) -> List:
-    """List reducer. If `new` starts with the RESET sentinel, replace the
-    existing list entirely (dropping the sentinel) instead of appending."""
-    if new and new[0] == RESET:
-        return list(new[1:])
-    return (existing or []) + list(new)
+def reset_or_append(existing: List, new) -> List:
+    """List reducer. If `new` is a (RESET, values) tuple, replace the
+    existing list entirely instead of appending. Passing plain [RESET, ...]
+    is treated as normal data so a specialist emitting the sentinel string
+    cannot wipe state."""
+    if new is None:
+        return list(existing or [])
+    if isinstance(new, tuple) and len(new) == 2 and new[0] == RESET:
+        return list(new[1] or [])
+    return list(existing or []) + list(new)
 
 
 def reset_or_sum(existing: int, new) -> int:
     """Int reducer. `new` is either a plain int (added, same behavior as
     operator.add before) or a ("__RESET__", value) tuple, which replaces the
     running total outright instead of adding to it."""
+    if new is None:
+        return existing or 0
     if isinstance(new, tuple) and len(new) == 2 and new[0] == RESET:
-        return new[1]
+        return int(new[1] or 0)
     return (existing or 0) + new
 
 
@@ -39,6 +45,7 @@ class WorkspaceState(TypedDict):
     user_prompt: str
     file_context: str
     workspace_id: str
+    run_id: str
     mode: str
     rerun_target: str
     execution_queue: List[Union[str, List[str]]]

@@ -21,16 +21,19 @@ export interface LlmHealth {
 const NAMES: Record<string, string> = { groq: "Groq", gemini: "Gemini" };
 
 export function parseHealth(body: unknown): LlmHealth | null {
-  if (!body || typeof body !== "object") return null;
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
   const b = body as Record<string, unknown>;
-  const raw = b.providers && typeof b.providers === "object" ? (b.providers as Record<string, unknown>) : {};
+  const raw =
+    b.providers && typeof b.providers === "object" && !Array.isArray(b.providers)
+      ? (b.providers as Record<string, unknown>)
+      : {};
   const providers: ProviderHealth[] = Object.entries(raw)
-    .filter(([, v]) => v && typeof v === "object")
+    .filter(([, v]) => v && typeof v === "object" && !Array.isArray(v))
     .map(([id, v]) => {
       const p = v as Record<string, unknown>;
       return {
         id,
-        name: NAMES[id] ?? id,
+        name: Object.hasOwn(NAMES, id) ? NAMES[id] : id,
         configured: p.configured === true,
         keyEnv: typeof p.key_env === "string" ? p.key_env : `${id.toUpperCase()}_API_KEY`,
         fast: typeof p.fast === "string" ? p.fast : undefined,

@@ -34,8 +34,23 @@ describe("parseHealth", () => {
     expect(parseHealth("ok")).toBeNull();
   });
 
-  it("ignores malformed provider entries", () => {
-    expect(parseHealth({ providers: { groq: null, x: 3 }, search: [1, "gemini"] })?.providers).toEqual([]);
+  it("ignores malformed provider entries and array payloads", () => {
+    expect(parseHealth([])).toBeNull();
+    expect(parseHealth({ providers: [] })).toEqual({ providers: [], ready: false, search: [] });
+    expect(parseHealth({ providers: { groq: null, x: 3, arr: [] }, search: [1, "gemini"] })?.providers).toEqual([]);
     expect(parseHealth({ search: [1, "gemini"] })?.search).toEqual(["gemini"]);
+  });
+
+  it("does not leak Object.prototype properties as provider names", () => {
+    const health = parseHealth({
+      providers: {
+        constructor: { configured: true },
+        toString: { configured: false },
+      },
+    });
+    expect(health?.providers).toEqual([
+      { id: "constructor", name: "constructor", configured: true, keyEnv: "CONSTRUCTOR_API_KEY", fast: undefined, strong: undefined },
+      { id: "toString", name: "toString", configured: false, keyEnv: "TOSTRING_API_KEY", fast: undefined, strong: undefined },
+    ]);
   });
 });

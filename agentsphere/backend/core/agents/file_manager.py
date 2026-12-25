@@ -20,5 +20,5 @@ async def run_file_manager(state: WorkspaceState) -> AgentResult:
         model=MODEL_ID,
         system_prompt=SYSTEM_PROMPT,
         temperature=0.2,
-        max_tokens=1500,
+        max_tokens=2500,
     )

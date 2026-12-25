@@ -46,7 +46,10 @@ _GROQ_PREFIXES = (
     "llama", "meta-llama/", "qwen/", "qwen-", "moonshotai/", "groq/", "compound",
     "deepseek", "mistral", "allam", "openai/", "gemma2",
 )
-_FAST_HINTS = ("8b", "instant", "lite", "mini", "nano", "small")
+_FAST_HINT_RE = re.compile(r"(?:^|[^a-z0-9])(?:8b|instant|lite|mini|nano|small)(?:$|[^a-z0-9])")
+_EIGHT_B_RE = re.compile(r"(?:^|[^a-z0-9])8b(?:$|[^a-z0-9])")
+_EXP_RE = re.compile(r"(?:^|[^a-z0-9])(?:exp|experimental)(?:$|[^a-z0-9])")
+_MODELS_PREFIX_RE = re.compile(r"^models/", re.IGNORECASE)
 
 
 def key_for(provider: str) -> Optional[str]:
@@ -67,7 +70,9 @@ def configured_providers() -> list[str]:
 
 def parse_model(value: Optional[str]) -> Optional[ModelRef]:
     """`provider:id` or an unambiguous bare id -> ModelRef, else None."""
-    text = (value or "").strip()
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
     if not text:
         return None
     head, sep, rest = text.partition(":")
@@ -78,12 +83,17 @@ def parse_model(value: Optional[str]) -> Optional[ModelRef]:
             provider = "gemini"
         if provider in PROVIDERS and model_id:
             if provider == "gemini":
-                model_id = model_id.removeprefix("models/")
+                model_id = _MODELS_PREFIX_RE.sub("", model_id).strip()
+                if not model_id:
+                    return None
             return ModelRef(provider, model_id)
         return None
     lowered = text.lower()
     if lowered.startswith(("gemini", "models/gemini", "learnlm")):
-        return ModelRef("gemini", text.removeprefix("models/"))
+        model_id = _MODELS_PREFIX_RE.sub("", text).strip()
+        if not model_id:
+            return None
+        return ModelRef("gemini", model_id)
     if lowered.startswith(_GROQ_PREFIXES):
         return ModelRef("groq", text)
     return None
@@ -93,7 +103,9 @@ def normalize_model(value: Optional[str]) -> Optional[str]:
     """Canonical 'provider:id' string, or None when the value is not a Groq or
     Gemini model. Used by the API to reject unsupported providers."""
     ref = parse_model(value)
-    return str(ref) if ref else None
+    if not ref or is_legacy_openai_model(ref):
+        return None
+    return str(ref)
 
 
 def is_legacy_openai_model(ref: Optional[ModelRef]) -> bool:
@@ -105,8 +117,8 @@ def is_legacy_openai_model(ref: Optional[ModelRef]) -> bool:
 def tier_model(provider: str, tier: str) -> ModelRef:
     raw = (os.getenv(_TIER_ENV[(provider, tier)]) or "").strip()
     ref = parse_model(raw) if raw else None
-    if ref is None or ref.provider != provider:
-        ref = ModelRef(provider, raw.partition(":")[2] if ":" in raw else (raw or _TIER_DEFAULTS[(provider, tier)]))
+    if ref is None or ref.provider != provider or not ref.id or is_legacy_openai_model(ref):
+        return ModelRef(provider, _TIER_DEFAULTS[(provider, tier)])
     return ref
 
 
@@ -116,7 +128,7 @@ def tier_of(ref: ModelRef) -> str:
             return tier
     # "gemini" itself contains "mini", so look at the rest of the id only.
     lowered = ref.id.lower().replace("gemini", "")
-    return "fast" if any(h in lowered for h in _FAST_HINTS) else "strong"
+    return "fast" if _FAST_HINT_RE.search(lowered) else "strong"
 
 
 def _env_model(name: str, fallback: ModelRef) -> ModelRef:
@@ -152,18 +164,20 @@ def override() -> Optional[ModelRef]:
     still read for older .env files)."""
     for name in ("MODEL_OVERRIDE", "GROQ_MODEL_OVERRIDE"):
         ref = parse_model(os.getenv(name))
-        if ref:
+        if ref and not is_legacy_openai_model(ref):
             return ref
     return None
 
 
+_MAX_WARNED = 256
 _warned: set[str] = set()
 
 
 def _warn_once(key: str, message: str) -> None:
-    if key not in _warned:
-        _warned.add(key)
-        print(f"Warning: {message}")
+    if key in _warned or len(_warned) >= _MAX_WARNED:
+        return
+    _warned.add(key)
+    print(f"Warning: {message}")
 
 
 def resolve(value) -> ModelRef:
@@ -188,7 +202,10 @@ def resolve(value) -> ModelRef:
 
 def _env_fallbacks() -> list[ModelRef]:
     raw = os.getenv("LLM_FALLBACK_MODELS", "")
-    return [ref for ref in (parse_model(p) for p in raw.split(",")) if ref]
+    return [
+        ref for ref in (parse_model(p) for p in raw.split(","))
+        if ref and not is_legacy_openai_model(ref)
+    ]
 
 
 def fallback_chain(primary: ModelRef) -> list[ModelRef]:
@@ -223,8 +240,13 @@ def provider_status() -> dict:
 
 
 _VERSION_RE = re.compile(r"(\d+(?:\.\d+)?)")
-_NOT_CHAT = ("whisper", "guard", "tts", "orpheus", "embed", "playai", "image", "live", "audio",
-             "native", "computer-use", "robotics", "aqa", "veo", "imagen", "prompt-guard", "safeguard")
+_NOT_CHAT_RE = re.compile(
+    r"(?:^|[^a-z0-9])("
+    r"whisper|guard|tts|orpheus|embed(?:ding|dings)?|playai|image|imagen|live|"
+    r"audio|native-audio|computer-use|robotics|aqa|veo|prompt-guard|safeguard"
+    r")(?:$|[^a-z0-9])",
+    re.IGNORECASE,
+)
 _GROQ_PREFERENCE = {
     "strong": ("llama-3.3-70b-versatile", "meta-llama/llama-4-maverick-17b-128e-instruct",
                "moonshotai/kimi-k2-instruct", "qwen/qwen3-32b", "meta-llama/llama-4-scout-17b-16e-instruct"),
@@ -242,7 +264,7 @@ def _version(model_id: str) -> float:
 
 def pick_substitute(missing: ModelRef, available: list[str]) -> Optional[str]:
     """Best available chat model to stand in for one the key cannot use."""
-    usable = [m for m in available if m != missing.id and not any(x in m.lower() for x in _NOT_CHAT)]
+    usable = [m for m in available if m != missing.id and not _NOT_CHAT_RE.search(m)]
     if not usable:
         return None
     if missing.provider == "groq":
@@ -253,6 +275,7 @@ def pick_substitute(missing: ModelRef, available: list[str]) -> Optional[str]:
         return usable[0]
     # Gemini: same family (flash-lite / flash / pro), newest stable version first.
     lowered = missing.id.lower()
+    missing_8b = bool(_EIGHT_B_RE.search(lowered))
     family = "flash-lite" if "lite" in lowered else "flash" if "flash" in lowered else "pro" if "pro" in lowered else "flash"
     gemini = [m for m in usable if m.lower().startswith("gemini")]
 
@@ -262,6 +285,13 @@ def pick_substitute(missing: ModelRef, available: list[str]) -> Optional[str]:
             return "flash" in low and "lite" not in low
         return family in low
 
+    def sort_key(m: str) -> tuple:
+        low = m.lower()
+        is_8b = bool(_EIGHT_B_RE.search(low))
+        size_match = is_8b if missing_8b else not is_8b
+        stable = "preview" not in low and not _EXP_RE.search(low)
+        return (size_match, _version(m), stable, "latest" in low)
+
     candidates = [m for m in gemini if in_family(m)] or gemini or usable
-    candidates.sort(key=lambda m: (_version(m), "preview" not in m and "exp" not in m, "latest" in m), reverse=True)
+    candidates.sort(key=sort_key, reverse=True)
     return candidates[0]

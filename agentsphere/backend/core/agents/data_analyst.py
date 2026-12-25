@@ -21,5 +21,5 @@ async def run_data_analyst(state: WorkspaceState) -> AgentResult:
         model=MODEL_ID,
         system_prompt=SYSTEM_PROMPT,
         temperature=0.3,
-        max_tokens=3000,
+        max_tokens=4096,
     )

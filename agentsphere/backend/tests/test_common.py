@@ -38,11 +38,20 @@ def test_legacy_override_name_still_read(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "raw, expected",
-    [({"a": 1}, {"a": 1}), ('{"q": "x"}', {"q": "x"}), ("not json", {}), ("[1]", {}), ("", {}), (None, {})],
+    "raw, expected_args, expect_error",
+    [
+        ({"a": 1}, {"a": 1}, False),
+        ('{"q": "x"}', {"q": "x"}, False),
+        ("not json", None, True),
+        ("[1]", None, True),
+        ("", {}, False),
+        (None, {}, False),
+    ],
 )
-def test_parse_args(raw, expected):
-    assert common._parse_args(raw) == expected
+def test_parse_args(raw, expected_args, expect_error):
+    args, err = common._parse_args(raw)
+    assert args == expected_args
+    assert bool(err) is expect_error
 
 
 def test_require_llm_raises_without_any_key(monkeypatch):
@@ -64,10 +73,15 @@ class FakeMcp:
     def __init__(self, tools):
         self.tools = tools  # name -> read_only
         self.called = []
+        self.versions = {}
+
+    def server_version(self, server):
+        return self.versions.get(server, 1)
 
     def get(self, name):
         if name in self.tools:
-            return SimpleNamespace(read_only=self.tools[name])
+            server = name.split("__", 1)[0]
+            return SimpleNamespace(read_only=self.tools[name], server=server)
         return None
 
     def tool_specs(self, names):
@@ -104,10 +118,10 @@ def script(fake_providers, *responses, provider="groq"):
     return requests
 
 
-def run_tools(tool_names, temperature=0.7, max_tokens=100, model="groq:llama-3.1-8b-instant"):
+def run_tools(tool_names, temperature=0.7, max_tokens=100, model="groq:llama-3.1-8b-instant", messages=None):
     return asyncio.run(common.run_with_tools(
         system_prompt="sys", user_content="do it", model=model,
-        temperature=temperature, max_tokens=max_tokens, tool_names=tool_names,
+        temperature=temperature, max_tokens=max_tokens, tool_names=tool_names, messages=messages,
     ))
 
 
@@ -129,13 +143,13 @@ def test_read_only_tool_runs_without_approval(monkeypatch, fake_providers):
     monkeypatch.setattr(common, "get_mcp", lambda: mcp)
     monkeypatch.setattr(common, "interrupt", lambda payload: pytest.fail("should not ask"))
     requests = script(fake_providers, tool_round(("web__search", {"q": "groq"})), answer("final"))
-    result = run_tools(["web__search"])
+    result = run_tools(["web__search", "web__search"])
     assert result.artifact == "final"
     assert mcp.called == [("web__search", {"q": "groq"})]
     assert result.tool_calls[0]["status"] == "ok"
     assert result.tokens == 12
     assert requests[0].temperature == common.TOOL_TEMPERATURE_CAP
-    assert requests[0].tools[0]["function"]["name"] == "web__search"
+    assert [s["function"]["name"] for s in requests[0].tools] == ["web__search"]
     assert requests[1].messages[-1] == {
         "role": "tool", "tool_call_id": "call_0", "name": "web__search", "content": "result of web__search",
     }
@@ -164,7 +178,10 @@ def test_write_tool_asks_for_approval_and_respects_denial(monkeypatch, fake_prov
     monkeypatch.setattr(common, "interrupt", lambda payload: asked.append(payload) or {"approved": False})
     script(fake_providers, tool_round(("fs__write", {"path": "a"})), answer("done"))
     result = run_tools(["fs__write"])
-    assert asked[0] == {"type": "tool_approval", "tool": "fs__write", "arguments": {"path": "a"}}
+    assert asked[0]["type"] == "tool_approval"
+    assert asked[0]["tool"] == "fs__write"
+    assert asked[0]["arguments"] == {"path": "a"}
+    assert len(asked[0]["fingerprint"]) == 64
     assert mcp.called == []
     assert result.tool_calls[0]["status"] == "denied"
 
@@ -172,7 +189,7 @@ def test_write_tool_asks_for_approval_and_respects_denial(monkeypatch, fake_prov
 def test_write_tool_runs_when_approved(monkeypatch, fake_providers):
     mcp = FakeMcp({"fs__write": False})
     monkeypatch.setattr(common, "get_mcp", lambda: mcp)
-    monkeypatch.setattr(common, "interrupt", lambda payload: {"approved": True})
+    monkeypatch.setattr(common, "interrupt", lambda payload: {"approved": True, "fingerprint": payload["fingerprint"]})
     script(fake_providers, tool_round(("fs__write", {"path": "a"})), answer("done"))
     result = run_tools(["fs__write"])
     assert mcp.called == [("fs__write", {"path": "a"})]
@@ -180,13 +197,87 @@ def test_write_tool_runs_when_approved(monkeypatch, fake_providers):
     assert result.tool_calls[0]["read_only"] is False
 
 
-def test_unassigned_tool_is_refused(monkeypatch, fake_providers):
-    mcp = FakeMcp({"web__search": True, "fs__delete": False})
+def test_write_tool_rejects_mismatched_fingerprint(monkeypatch, fake_providers):
+    mcp = FakeMcp({"fs__write": False})
     monkeypatch.setattr(common, "get_mcp", lambda: mcp)
-    script(fake_providers, tool_round(("fs__delete", {})), answer("ok"))
-    result = run_tools(["web__search"])
+    monkeypatch.setattr(common, "interrupt", lambda _payload: {"approved": True, "fingerprint": "0" * 64})
+    script(fake_providers, tool_round(("fs__write", {"path": "a"})), answer("done"))
+    result = run_tools(["fs__write"])
     assert mcp.called == []
     assert result.tool_calls[0]["status"] == "error"
+
+
+def test_write_tool_rejects_reconfigured_server_after_approval(monkeypatch, fake_providers):
+    mcp = FakeMcp({"fs__write": False})
+    monkeypatch.setattr(common, "get_mcp", lambda: mcp)
+
+    def approve_and_bump(payload):
+        mcp.versions["fs"] = 99
+        return {"approved": True, "fingerprint": payload["fingerprint"]}
+
+    monkeypatch.setattr(common, "interrupt", approve_and_bump)
+    script(fake_providers, tool_round(("fs__write", {"path": "a"})), answer("done"))
+    result = run_tools(["fs__write"])
+    assert mcp.called == []
+    assert result.tool_calls[0]["status"] == "error"
+
+
+def test_parse_error_and_bad_json_args_do_not_call_mcp(monkeypatch, fake_providers):
+    mcp = FakeMcp({"web__search": True})
+    monkeypatch.setattr(common, "get_mcp", lambda: mcp)
+    tc = ToolCall(id="call_0", name="web__search", arguments={})
+    object.__setattr__(tc, "parse_error", "unterminated string")
+    bad_round = ChatResult(
+        text="", model=ModelRef("groq", "llama-3.1-8b-instant"), usage=Usage(total_tokens=5),
+        finish_reason="tool_calls",
+        tool_calls=[tc, ToolCall(id="call_1", name="web__search", arguments="[1,2]")],
+    )
+    requests = script(fake_providers, bad_round, answer("recovered"))
+    result = run_tools(["web__search"])
+    assert mcp.called == []
+    assert [c["status"] for c in result.tool_calls] == ["error", "error"]
+    assert "unterminated string" in requests[1].messages[-2]["content"]
+    assert "JSON object" in requests[1].messages[-1]["content"]
+
+
+def test_call_result_does_not_misclassify_error_prefix_text(monkeypatch, fake_providers):
+    class RichMcp(FakeMcp):
+        async def call_result(self, name, args):
+            self.called.append((name, args))
+            return "ERROR: just log output from a file", False
+
+    mcp = RichMcp({"fs__read": True})
+    monkeypatch.setattr(common, "get_mcp", lambda: mcp)
+    script(fake_providers, tool_round(("fs__read", {"path": "app.log"})), answer("ok"))
+    result = run_tools(["fs__read"])
+    assert result.tool_calls[0]["status"] == "ok"
+
+
+def test_tool_log_redacts_sensitive_arguments(monkeypatch, fake_providers):
+    mcp = FakeMcp({"web__search": True})
+    monkeypatch.setattr(common, "get_mcp", lambda: mcp)
+    script(
+        fake_providers,
+        tool_round(("web__search", {"api_key": "secret123", "nested": {"password": "pw", "q": "ok"}})),
+        answer("done"),
+    )
+    result = run_tools(["web__search"])
+    logged = result.tool_calls[0]["arguments"]
+    assert logged["api_key"] == "[REDACTED]"
+    assert logged["nested"]["password"] == "[REDACTED]"
+    assert logged["nested"]["q"] == "ok"
+
+
+def test_unassigned_tool_is_refused_and_capped(monkeypatch, fake_providers):
+    mcp = FakeMcp({"web__search": True, "fs__delete": False})
+    monkeypatch.setattr(common, "get_mcp", lambda: mcp)
+    monkeypatch.setattr(common, "MAX_TOOL_CALLS", 1)
+    bad_calls = [("fs__delete", {"i": i}) for i in range(15)]
+    script(fake_providers, tool_round(*bad_calls), answer("ok"))
+    result = run_tools(["web__search"])
+    assert mcp.called == []
+    assert len(result.tool_calls) == 8
+    assert all(c["status"] == "error" for c in result.tool_calls)
 
 
 def test_tool_errors_and_timeouts_are_reported_not_raised(monkeypatch, fake_providers):
@@ -206,7 +297,19 @@ def test_tool_errors_and_timeouts_are_reported_not_raised(monkeypatch, fake_prov
     assert [c["status"] for c in result.tool_calls] == ["error", "error", "error"]
 
 
-def test_tool_call_limit(monkeypatch, fake_providers):
+def test_tool_call_limit_stops_offering_tools_next_round(monkeypatch, fake_providers):
+    mcp = FakeMcp({"web__search": True})
+    monkeypatch.setattr(common, "get_mcp", lambda: mcp)
+    monkeypatch.setattr(common, "MAX_TOOL_CALLS", 1)
+    requests = script(fake_providers, tool_round(("web__search", {"q": 1})), answer("ok"))
+    result = run_tools(["web__search"], temperature=0.7)
+    assert len(mcp.called) == 1
+    assert requests[0].tools is not None and requests[0].temperature == common.TOOL_TEMPERATURE_CAP
+    assert requests[1].tools is None and requests[1].temperature == 0.7
+    assert [c["status"] for c in result.tool_calls] == ["ok"]
+
+
+def test_tool_call_limit_within_single_round(monkeypatch, fake_providers):
     mcp = FakeMcp({"web__search": True})
     monkeypatch.setattr(common, "get_mcp", lambda: mcp)
     monkeypatch.setattr(common, "MAX_TOOL_CALLS", 1)
@@ -216,13 +319,17 @@ def test_tool_call_limit(monkeypatch, fake_providers):
     assert [c["status"] for c in result.tool_calls] == ["ok", "error"]
 
 
-def test_step_limit_produces_placeholder_answer(monkeypatch, fake_providers):
+def test_step_limit_vs_empty_response_placeholder(monkeypatch, fake_providers):
     monkeypatch.setattr(common, "get_mcp", lambda: FakeMcp({"web__search": True}))
     monkeypatch.setattr(common, "MAX_TOOL_STEPS", 1)
     requests = script(fake_providers, tool_round(("web__search", {"q": 1})), tool_round(("web__search", {"q": 2})))
     result = run_tools(["web__search"])
     assert "tool step limit" in result.artifact
     assert requests[1].tools is None    # the last round may not call tools
+
+    script(fake_providers, tool_round(("web__search", {"q": 1})), answer("   "))
+    empty = run_tools(["web__search"])
+    assert "empty response" in empty.artifact
 
 
 def test_model_that_rejects_tools_answers_without_them(monkeypatch, fake_providers):
@@ -247,13 +354,31 @@ def test_truncation_and_token_estimate(monkeypatch, fake_providers):
     assert result.tokens == 5  # word-count estimate: "sys" + "do it" + "cut off"
 
 
-def test_failure_on_every_model_becomes_agent_execution_error(monkeypatch, fake_providers):
+def test_explicit_empty_messages_list_is_respected(monkeypatch, fake_providers):
     monkeypatch.setattr(common, "get_mcp", lambda: FakeMcp({}))
+    requests = script(fake_providers, answer("ok"))
+    run_tools([], messages=[])
+    assert requests[0].messages == []
+
+
+def test_failure_on_every_model_becomes_agent_execution_error_with_node_and_partial_stats(monkeypatch, fake_providers):
+    mcp = FakeMcp({"web__search": True})
+    monkeypatch.setattr(common, "get_mcp", lambda: mcp)
     monkeypatch.setenv("LLM_MAX_RETRIES", "0")
-    for provider in fake_providers.values():
-        provider.script = lambda model_id, req: LLMError("503 upstream", kind="unavailable", status=503)
-    with pytest.raises(common.AgentExecutionError, match="Every model failed"):
-        run_tools([])
+    token = events.bind("coder")
+    try:
+        fake_providers["groq"].script = lambda model_id, req: (
+            tool_round(("web__search", {"q": 1})) if len(fake_providers["groq"].calls) == 1
+            else LLMError("503 upstream", kind="unavailable", status=503)
+        )
+        fake_providers["gemini"].script = lambda model_id, req: LLMError("503 upstream", kind="unavailable", status=503)
+        with pytest.raises(common.AgentExecutionError, match="Every model failed") as exc_info:
+            run_tools(["web__search"])
+        assert exc_info.value.node_name == "coder"
+        assert exc_info.value.tokens == 5
+        assert len(exc_info.value.tool_calls) == 1
+    finally:
+        events.unbind(token)
 
 
 def test_falls_over_to_gemini_when_groq_is_down(monkeypatch, fake_providers):

@@ -1,6 +1,7 @@
 import time
 from typing import Optional, Union, List
 
+from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.state import CompiledStateGraph
@@ -22,11 +23,11 @@ from core.orchestrator import (
 from core.merger import run_merger
 from core.agents import AGENT_REGISTRY, AGENT_DEFAULTS, apply_boundary
 from core.registry import (
-    load_agent_config,
+    load_agent_state,
     reset_agent_config,
     set_agent_config,
     load_enabled_agent_ids,
-    load_all_agent_tools,
+    load_registry_snapshot,
 )
 from core.telemetry import record_agent_result
 
@@ -42,6 +43,19 @@ if _registry_keys != _valid_agent_keys:
 
 
 HITL_NODES = ["coder", "data_analyst"]
+_MODIFIER_MARKER = "--- Previous final artifact (this is what you are editing) ---"
+
+
+def _thread_id(state: WorkspaceState, config: Optional[RunnableConfig]) -> Optional[str]:
+    configurable = (config or {}).get("configurable") or {}
+    return configurable.get("thread_id") or state.get("workspace_id")
+
+
+def _strip_modifier_marker(file_context: str) -> str:
+    idx = file_context.find(_MODIFIER_MARKER)
+    if idx == -1:
+        return file_context
+    return file_context[:idx].rstrip()
 
 
 def _as_execution_error(exc: Exception, node_name: str) -> AgentExecutionError:
@@ -52,61 +66,69 @@ def _as_execution_error(exc: Exception, node_name: str) -> AgentExecutionError:
     return AgentExecutionError(str(exc), node_name=node_name)
 
 
-async def orchestrator_node(state: WorkspaceState):
+async def orchestrator_node(state: WorkspaceState, config: Optional[RunnableConfig] = None):
     """Plan a normal run or construct a direct single-agent modifier run."""
+    run_id = state.get("run_id") or ""
+    thread_id = _thread_id(state, config)
 
     # Modifier mode bypasses the planning LLM completely.
     if state.get("mode") == "modifier":
         rerun_target = state.get("rerun_target", "")
+        enabled_agents = await load_enabled_agent_ids()
         execution_queue, agent_tasks, reasoning = build_modifier_queue(
-            rerun_target, state.get("user_prompt", "")
+            rerun_target,
+            state.get("user_prompt", ""),
+            allowed_agents=enabled_agents,
         )
 
         # Fall back to the previous run's base if the last run never finished.
         previous_artifact = state.get("final_artifact") or state.get("base_artifact") or ""
-        file_context = state.get("file_context", "")
+        base_file_context = _strip_modifier_marker(state.get("file_context") or "")
 
-        if previous_artifact and previous_artifact.strip() not in file_context:
-            marker = "--- Previous final artifact (this is what you are editing) ---"
+        if previous_artifact and previous_artifact.strip() not in base_file_context:
             file_context = (
-                f"{file_context}\n\n{marker}\n{previous_artifact}"
-                if file_context
-                else f"{marker}\n{previous_artifact}"
+                f"{base_file_context}\n\n{_MODIFIER_MARKER}\n{previous_artifact}"
+                if base_file_context
+                else f"{_MODIFIER_MARKER}\n{previous_artifact}"
             )
+        else:
+            file_context = base_file_context
 
         return {
+            "run_id": run_id,
             "execution_queue": execution_queue,
             "execution_plan": execution_queue,
             "agent_tasks": agent_tasks,
             "orchestrator_reasoning": reasoning,
             "file_context": file_context,
             "base_artifact": previous_artifact,
-            "specialist_output": [RESET],
-            "specialist_name": [RESET],
+            "specialist_output": (RESET, []),
+            "specialist_name": (RESET, []),
             "final_artifact": "",
             "total_tokens": (RESET, 0),
             "total_latency": (RESET, 0),
-            "event_logs": [RESET, f"Orchestrator (modifier mode): {reasoning}"],
-            "tool_calls": [RESET],
-            "agent_meta": [RESET],
+            "event_logs": (RESET, [f"Orchestrator (modifier mode): {reasoning}"]),
+            "tool_calls": (RESET, []),
+            "agent_meta": (RESET, []),
         }
 
     started_at = time.perf_counter()
     token = events.bind("orchestrator")
     try:
-        enabled_agents = await load_enabled_agent_ids()
-        agent_tools = await load_all_agent_tools()
+        enabled_agents, agent_tools = await load_registry_snapshot()
         result, execution_queue, agent_tasks, reasoning = await run_orchestrator(
-            state["user_prompt"],
-            state.get("file_context", ""),
+            state.get("user_prompt") or "",
+            state.get("file_context") or "",
             agent_tools or None,
             enabled_agents,
         )
     except Exception as exc:
+        err_tokens = getattr(exc, "tokens", 0) or 0
         await record_agent_result(
             agent_name="orchestrator", workspace_id=state.get("workspace_id"),
-            thread_id=state.get("workspace_id"), success=False,
+            thread_id=thread_id, success=False,
             latency_ms=int((time.perf_counter() - started_at) * 1000),
+            tokens=err_tokens,
             error=str(exc), metadata={"mode": state.get("mode", "normal")},
         )
         raise _as_execution_error(exc, "orchestrator") from exc
@@ -115,40 +137,40 @@ async def orchestrator_node(state: WorkspaceState):
 
     await record_agent_result(
         agent_name="orchestrator", workspace_id=state.get("workspace_id"),
-        thread_id=state.get("workspace_id"), success=True,
+        thread_id=thread_id, success=True,
         latency_ms=result.latency_ms, tokens=result.tokens,
         model=result.model,
         metadata={"mode": state.get("mode", "normal"), "queue": execution_queue},
     )
 
     logs = [
-        RESET,
         f"Orchestrator planned sequence {execution_queue}: {reasoning}",
     ]
     if result.truncated:
         logs.append("Warning: orchestrator response looked truncated (hit max_tokens).")
 
     return {
+        "run_id": run_id,
         "execution_queue": execution_queue,
         "execution_plan": execution_queue,
         "agent_tasks": agent_tasks,
         "orchestrator_reasoning": reasoning,
         "base_artifact": "",
-        "specialist_output": [RESET],
-        "specialist_name": [RESET],
+        "specialist_output": (RESET, []),
+        "specialist_name": (RESET, []),
         "final_artifact": "",
         "total_tokens": (RESET, result.tokens),
         "total_latency": (RESET, result.latency_ms),
-        "event_logs": logs,
-        "tool_calls": [RESET],
-        "agent_meta": [RESET],
+        "event_logs": (RESET, logs),
+        "tool_calls": (RESET, []),
+        "agent_meta": (RESET, []),
         "orchestrator_model": result.model,
     }
 
 
 def router_node(state: WorkspaceState):
     """Pop the next sequential step or parallel batch from the queue."""
-    queue = list(state.get("execution_queue", []))
+    queue = list(state.get("execution_queue") or [])
 
     if not queue:
         return {
@@ -176,26 +198,42 @@ def router_node(state: WorkspaceState):
 def _make_specialist_node(agent_name: str, run_fn):
     """Wrap a registered specialist and normalize failures."""
 
-    async def _node(state: WorkspaceState):
+    async def _node(state: WorkspaceState, config: Optional[RunnableConfig] = None):
         config_token = None
         model_name = None
         temperature = None
         started_at = time.perf_counter()
+        thread_id = _thread_id(state, config)
         event_token = events.bind(agent_name)
         # A node re-runs from the top after an approval pause: clear any text
         # the UI kept from the first attempt.
         events.emit({"kind": "reset", "reason": "start"})
         try:
-            config = await load_agent_config(agent_name) or {}
+            config_row, disabled = await load_agent_state(agent_name)
+            if disabled:
+                msg = f"[Skipped — '{agent_name}' is disabled in agent_registry]"
+                await record_agent_result(
+                    agent_name=agent_name, workspace_id=state.get("workspace_id"),
+                    thread_id=thread_id, success=True,
+                    latency_ms=int((time.perf_counter() - started_at) * 1000),
+                    tokens=0, metadata={"skipped": True, "reason": "disabled"},
+                )
+                return {
+                    "specialist_output": [msg],
+                    "specialist_name": [agent_name],
+                    "event_logs": [f"Specialist '{agent_name}' skipped (disabled)."],
+                }
+
+            agent_cfg = config_row or {}
             defaults = AGENT_DEFAULTS.get(agent_name, {})
 
             # Always enforce the right boundary, even when the registry row is
             # missing or still holds an older boundary text.
-            base_prompt = config.get("system_prompt") or defaults.get("system_prompt", "")
-            config = {**config, "system_prompt": apply_boundary(agent_name, base_prompt)}
-            model_name = config.get("model") or defaults.get("model")
-            temperature = config.get("temperature", defaults.get("temperature"))
-            config_token = set_agent_config(config)
+            base_prompt = agent_cfg.get("system_prompt") or defaults.get("system_prompt", "")
+            agent_cfg = {**agent_cfg, "system_prompt": apply_boundary(agent_name, base_prompt)}
+            model_name = agent_cfg.get("model") or defaults.get("model")
+            temperature = agent_cfg.get("temperature", defaults.get("temperature"))
+            config_token = set_agent_config(agent_cfg)
 
             # Each parallel branch receives its own state copy via Send.
             delegated_task = (state.get("agent_tasks") or {}).get(agent_name)
@@ -206,11 +244,15 @@ def _make_specialist_node(agent_name: str, run_fn):
             # A human-approval pause (interrupt) is not a failure: let LangGraph handle it.
             raise
         except Exception as exc:
+            err_tokens = getattr(exc, "tokens", 0) or 0
+            err_tools = getattr(exc, "tool_calls", None) or []
             await record_agent_result(
                 agent_name=agent_name, workspace_id=state.get("workspace_id"),
-                thread_id=state.get("workspace_id"), success=False,
+                thread_id=thread_id, success=False,
                 latency_ms=int((time.perf_counter() - started_at) * 1000),
+                tokens=err_tokens,
                 error=str(exc), model=model_name,
+                metadata={"tool_calls": err_tools} if err_tools else None,
             )
             raise _as_execution_error(exc, agent_name) from exc
         finally:
@@ -224,7 +266,7 @@ def _make_specialist_node(agent_name: str, run_fn):
 
         await record_agent_result(
             agent_name=agent_name, workspace_id=state.get("workspace_id"),
-            thread_id=state.get("workspace_id"), success=True,
+            thread_id=thread_id, success=True,
             latency_ms=result.latency_ms, tokens=result.tokens,
             model=result.model or model_name,
             metadata={
@@ -251,15 +293,16 @@ def _make_specialist_node(agent_name: str, run_fn):
     return _node
 
 
-async def merger_node(state: WorkspaceState):
+async def merger_node(state: WorkspaceState, config: Optional[RunnableConfig] = None):
     """Run the final deterministic merger after the execution queue has drained."""
     started_at = time.perf_counter()
+    thread_id = _thread_id(state, config)
     try:
         result = await run_merger(state)
     except Exception as exc:
         await record_agent_result(
             agent_name="merger", workspace_id=state.get("workspace_id"),
-            thread_id=state.get("workspace_id"), success=False,
+            thread_id=thread_id, success=False,
             latency_ms=int((time.perf_counter() - started_at) * 1000),
             error=str(exc),
         )
@@ -267,7 +310,7 @@ async def merger_node(state: WorkspaceState):
 
     await record_agent_result(
         agent_name="merger", workspace_id=state.get("workspace_id"),
-        thread_id=state.get("workspace_id"), success=True,
+        thread_id=thread_id, success=True,
         latency_ms=result.latency_ms, tokens=result.tokens,
         model="programmatic",
         metadata={"truncated": result.truncated},
@@ -298,7 +341,9 @@ def route_from_router(state: WorkspaceState) -> Union[str, List[Send]]:
             return names[0]
         return [Send(name, state) for name in names]
 
-    return next_step
+    if next_step in AGENT_REGISTRY or next_step == "merger":
+        return next_step
+    return "merger"
 
 
 workflow = StateGraph(WorkspaceState)

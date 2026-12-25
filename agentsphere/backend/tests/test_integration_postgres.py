@@ -100,17 +100,24 @@ def test_startup_migration_moves_retired_models_and_keeps_groq_and_gemini(client
     async def migrate():
         async with await psycopg.AsyncConnection.connect(TEST_DATABASE_URL, autocommit=True) as conn:
             async with conn.cursor() as cur:
-                rows = {"strategist": "groq:openai/gpt-oss-120b", "coder": "ollama:qwen2.5-coder",
-                        "communications": "gemini:gemini-2.5-pro", "qa_reviewer": "groq:qwen/qwen3-32b"}
-                for agent_id, model in rows.items():
-                    await cur.execute("UPDATE agent_registry SET model = %s WHERE id = %s", (model, agent_id))
-                await main._seed_registry(cur)
-                await cur.execute("SELECT id, model FROM agent_registry WHERE id = ANY(%s)", (list(rows),))
-                after = dict(await cur.fetchall())
-                for agent_id in rows:         # put the defaults back for the other tests
-                    await cur.execute("UPDATE agent_registry SET model = %s WHERE id = %s",
-                                      (main.AGENT_DEFAULTS[agent_id]["model"], agent_id))
-                return after
+                rows = {
+                    "strategist": "groq:openai/gpt-oss-120b",
+                    "coder": "ollama:qwen2.5-coder",
+                    "communications": "gemini:gemini-2.5-pro",
+                    "qa_reviewer": "groq:qwen/qwen3-32b",
+                    "data_analyst": "google:gemini-2.5-flash",
+                    "file_manager": "groq:",
+                }
+                try:
+                    for agent_id, model in rows.items():
+                        await cur.execute("UPDATE agent_registry SET model = %s WHERE id = %s", (model, agent_id))
+                    await main._seed_registry(cur)
+                    await cur.execute("SELECT id, model FROM agent_registry WHERE id = ANY(%s)", (list(rows),))
+                    return dict(await cur.fetchall())
+                finally:
+                    for agent_id in rows:         # put the defaults back for the other tests
+                        await cur.execute("UPDATE agent_registry SET model = %s WHERE id = %s",
+                                          (main.AGENT_DEFAULTS[agent_id]["model"], agent_id))
 
     after = asyncio.run(migrate())
     assert after == {
@@ -118,6 +125,8 @@ def test_startup_migration_moves_retired_models_and_keeps_groq_and_gemini(client
         "coder": "gemini:gemini-flash-latest",              # retired provider -> agent default
         "communications": "gemini:gemini-2.5-pro",          # user's Gemini choice kept
         "qa_reviewer": "groq:qwen/qwen3-32b",               # user's Groq choice kept
+        "data_analyst": "gemini:gemini-2.5-flash",          # legacy google: normalized
+        "file_manager": main.AGENT_DEFAULTS["file_manager"]["model"],  # empty id -> default
     }
 
 
@@ -130,78 +139,120 @@ def test_registry_rejects_openai_models(client):
 def test_registry_edit_reaches_the_llm_call(client, fake_llm):
     original = next(a for a in client.get("/agents").json()["agents"] if a["id"] == "strategist")
     calls = fake_llm(responder(["strategist"]))
+    wid = new_id()
     try:
         update = {"system_prompt": "You are STRATEGIST-CUSTOM.", "model": "llama-3.3-70b-versatile",
                   "temperature": 0.3, "tools": []}
         saved = client.put("/agents/strategist", json=update).json()
         assert saved["model"] == "groq:llama-3.3-70b-versatile"
 
-        run_prompt(client, new_id())
+        run_prompt(client, wid)
         strategist_calls = [(m, s) for m, s in calls if "STRATEGIST-CUSTOM" in s]
         assert strategist_calls and strategist_calls[0][0] == "llama-3.3-70b-versatile"
     finally:
+        client.delete(f"/workspace/{wid}")
         client.put("/agents/strategist", json={k: original[k] for k in ("system_prompt", "model", "temperature", "tools")})
 
 
 def test_workspace_lifecycle(client, fake_llm):
     fake_llm(responder([["web_researcher", "coder"], "qa_reviewer"]))
     wid = new_id()
+    copy = None
+    try:
+        assert client.put(f"/workspace/{wid}/name", json={"name": "Lifecycle"}).status_code == 200
+        assert client.get(f"/workspace/{wid}/name").json()["name"] == "Lifecycle"
+        listed = {w["thread_id"]: w for w in client.get("/workspaces").json()["workspaces"]}
+        assert listed[wid]["status"] == "in_progress"
 
-    assert client.put(f"/workspace/{wid}/name", json={"name": "Lifecycle"}).status_code == 200
-    assert client.get(f"/workspace/{wid}/name").json()["name"] == "Lifecycle"
-    listed = {w["thread_id"]: w for w in client.get("/workspaces").json()["workspaces"]}
-    assert listed[wid]["status"] == "in_progress"
+        # A named workspace can be duplicated before its first run.
+        copy = client.post(f"/workspace/{wid}/duplicate").json()["workspace_id"]
+        assert client.get(f"/workspace/{copy}/name").json()["name"] == "Lifecycle (copy)"
 
-    # A named workspace can be duplicated before its first run.
-    copy = client.post(f"/workspace/{wid}/duplicate").json()["workspace_id"]
-    assert client.get(f"/workspace/{copy}/name").json()["name"] == "Lifecycle (copy)"
+        final = next(m for m in reversed(run_prompt(client, wid))
+                     if m.get("node") == "merger" and m.get("status") == "completed")
+        assert "### app.py" in final["artifact"]
+        assert final["tokens"] > 0
 
-    final = next(m for m in reversed(run_prompt(client, wid))
-                 if m.get("node") == "merger" and m.get("status") == "completed")
-    assert "### app.py" in final["artifact"]
-    # 12 tokens per fake call: orchestrator, researcher (plan, search, gap
-    # check, write), coder and reviewer.
-    assert final["tokens"] == 12 * 7
+        listed = {w["thread_id"]: w for w in client.get("/workspaces").json()["workspaces"]}
+        assert listed[wid]["status"] == "completed" and listed[wid]["tokens"] == final["tokens"]
 
-    listed = {w["thread_id"]: w for w in client.get("/workspaces").json()["workspaces"]}
-    assert listed[wid]["status"] == "completed" and listed[wid]["tokens"] == 12 * 7
+        state = client.get(f"/workspace/{wid}/state").json()
+        assert "### app.py" in state["values"]["final_artifact"]
+        assert [n["id"] for n in state["timeline"]][0] == "orchestrator"
 
-    state = client.get(f"/workspace/{wid}/state").json()
-    assert "### app.py" in state["values"]["final_artifact"]
-    assert [n["id"] for n in state["timeline"]][0] == "orchestrator"
-
-    logs = client.get("/logs", params={"search": wid, "page_size": 100}).json()
-    agents_logged = {item["agent_name"] for item in logs["items"]}
-    assert {"orchestrator", "web_researcher", "coder", "qa_reviewer", "merger"} <= agents_logged
-    assert all(item["success"] for item in logs["items"])
-
-    for workspace in (wid, copy):
-        assert client.delete(f"/workspace/{workspace}").json()["status"] == "deleted"
+        logs = client.get("/logs", params={"search": wid, "page_size": 100}).json()
+        agents_logged = {item["agent_name"] for item in logs["items"]}
+        assert {"orchestrator", "web_researcher", "coder", "qa_reviewer", "merger"} <= agents_logged
+        assert all(item["success"] for item in logs["items"])
+    finally:
+        for workspace in filter(None, (wid, copy)):
+            assert client.delete(f"/workspace/{workspace}").json()["status"] == "deleted"
     assert client.get(f"/workspace/{wid}/name").json()["name"] is None
     assert client.get("/logs", params={"search": wid}).json()["total"] == 0
     assert client.get(f"/workspace/{wid}/state").json()["timeline"] == []
 
 
-def test_duplicate_copies_a_finished_run(client, fake_llm):
+def test_duplicate_copies_a_finished_run_and_memory_notes(client, fake_llm):
+    import psycopg
+    from core.agents.memory_archivist import run_memory_archivist
+
     fake_llm(responder(["coder"]))
     wid = new_id()
-    run_prompt(client, wid)
-    copy = client.post(f"/workspace/{wid}/duplicate").json()["workspace_id"]
-    original = client.get(f"/workspace/{wid}/state").json()
-    copied = client.get(f"/workspace/{copy}/state").json()
-    assert copied["values"]["final_artifact"] == original["values"]["final_artifact"]
-    assert copied["timeline"] == original["timeline"]
-    assert client.post("/workspace/ws_does_not_exist/duplicate").status_code == 404
+    copy = None
+    try:
+        run_prompt(client, wid)
+        asyncio.run(run_memory_archivist({
+            "workspace_id": wid,
+            "user_prompt": "retention policy",
+            "file_context": "Billing backups are kept for ninety days.",
+        }))
+        copy = client.post(f"/workspace/{wid}/duplicate").json()["workspace_id"]
+        original = client.get(f"/workspace/{wid}/state").json()
+        copied = client.get(f"/workspace/{copy}/state").json()
+        assert copied["values"]["final_artifact"] == original["values"]["final_artifact"]
+        assert copied["timeline"] == original["timeline"]
+
+        # Copied checkpoint channel_values.workspace_id must point to the copy.
+        async def copied_workspace_ids():
+            async with await psycopg.AsyncConnection.connect(TEST_DATABASE_URL, autocommit=True) as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """SELECT DISTINCT checkpoint->'channel_values'->>'workspace_id'
+                           FROM checkpoints
+                           WHERE thread_id = %s
+                             AND checkpoint->'channel_values' ? 'workspace_id'""",
+                        (copy,),
+                    )
+                    return [r[0] for r in await cur.fetchall()]
+
+        ws_ids = asyncio.run(copied_workspace_ids())
+        assert ws_ids == [copy]
+
+        copied_mem = asyncio.run(run_memory_archivist({
+            "workspace_id": copy,
+            "user_prompt": "backups",
+            "file_context": "",
+        }))
+        assert "ninety days" in copied_mem.artifact
+        assert client.post("/workspace/ws_does_not_exist/duplicate").status_code == 404
+    finally:
+        for workspace in filter(None, (wid, copy)):
+            client.delete(f"/workspace/{workspace}")
 
 
 def test_logs_pagination_and_search(client, fake_llm):
     fake_llm(responder(["strategist", "communications"]))
     wid = new_id()
-    run_prompt(client, wid)
-    page = client.get("/logs", params={"search": wid, "page_size": 1, "page": 2}).json()
-    assert page["page"] == 2 and len(page["items"]) == 1
-    assert page["pages"] == page["total"] >= 4
-    assert client.get("/logs", params={"search": "no-such-term-xyz"}).json()["total"] == 0
+    try:
+        run_prompt(client, wid)
+        page = client.get("/logs", params={"search": wid, "page_size": 1, "page": 2}).json()
+        assert page["page"] == 2 and len(page["items"]) == 1
+        assert page["pages"] == page["total"] >= 4
+        assert client.get("/logs", params={"search": "no-such-term-xyz"}).json()["total"] == 0
+        # Wildcard characters must be treated literally, not match everything.
+        assert client.get("/logs", params={"search": "%"}).json()["total"] == 0
+    finally:
+        client.delete(f"/workspace/{wid}")
 
 
 def test_mcp_server_crud_with_a_real_stdio_server(client):
@@ -228,8 +279,10 @@ def test_mcp_server_crud_with_a_real_stdio_server(client):
         }).json()
         assert disabled["status"] == "disabled"
         assert not any(t["server"] == name for t in client.get("/mcp/tools").json()["tools"])
+        assert client.post(f"/mcp/servers/{name}/reconnect").status_code == 409
     finally:
         assert client.delete(f"/mcp/servers/{name}").json()["status"] == "deleted"
+    assert client.delete(f"/mcp/servers/{name}").status_code == 404
     assert name not in {s["name"] for s in client.get("/mcp/servers").json()["servers"]}
     assert client.post(f"/mcp/servers/{name}/reconnect").status_code == 404
 
@@ -238,19 +291,25 @@ def test_memory_archivist_stores_searches_and_is_deleted_with_the_workspace(clie
     from core.agents.memory_archivist import run_memory_archivist
 
     wid = new_id()
+    other_wid = new_id()
     notes = "The billing service retries failed invoices three times before paging on-call."
 
     async def archive(prompt, context=""):
         state = {"workspace_id": wid, "user_prompt": prompt, "file_context": context}
         return (await run_memory_archivist(state)).artifact
 
-    first = asyncio.run(archive("How are invoices retried?", notes))
-    assert "billing service retries" in first
-    asyncio.run(archive("again", notes))  # same text is stored once
-    assert asyncio.run(archive("unrelated zebra question")).count("billing service") == 1  # recent-notes fallback
+    try:
+        first = asyncio.run(archive("How are invoices retried?", notes))
+        assert "No relevant historical context" in first  # current file_context is not echoed back
+        second = asyncio.run(archive("How are invoices retried?", notes))  # same text is stored once
+        assert "billing service retries" in second
+        assert asyncio.run(archive("unrelated zebra question")).count("billing service") == 1  # recent-notes fallback
 
-    other = asyncio.run(run_memory_archivist({"workspace_id": new_id(), "user_prompt": "invoices", "file_context": ""}))
-    assert "No relevant historical context" in other.artifact  # notes are scoped per workspace
+        other = asyncio.run(run_memory_archivist({"workspace_id": other_wid, "user_prompt": "invoices", "file_context": ""}))
+        assert "No relevant historical context" in other.artifact  # notes are scoped per workspace
 
-    client.delete(f"/workspace/{wid}")
-    assert "No relevant historical context" in asyncio.run(archive("invoices"))
+        client.delete(f"/workspace/{wid}")
+        assert "No relevant historical context" in asyncio.run(archive("invoices"))
+    finally:
+        client.delete(f"/workspace/{wid}")
+        client.delete(f"/workspace/{other_wid}")

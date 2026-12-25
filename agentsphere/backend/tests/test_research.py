@@ -209,7 +209,7 @@ def test_failed_gemini_search_falls_back_to_groq_compound(fake_providers):
         return ChatResult(text="Groq says see [Docs](https://docs.dev/x) and [Blog](https://blog.dev/y).",
                           model=ModelRef("groq", model_id), usage=Usage(total_tokens=5))
 
-    script, log = research_script(plan=["q1"], searches={})
+    script, _ = research_script(plan=["q1"], searches={})
 
     def routed(model_id, req):
         if "Google Search" in req.messages[0]["content"]:
@@ -289,3 +289,117 @@ def test_web_researcher_agent_uses_deep_research(fake_providers):
                                              "specialist_output": []}))
     assert log["plan"] == 1 and log["search"]
     assert result.sources and "## Sources" in result.artifact
+
+
+# --- Audit regression tests -----------------------------------------------------------
+
+def test_source_book_url_safety_redirect_host_and_markdown_escaping():
+    book = research.SourceBook()
+    assert book.add(Source("evil", "javascript:alert(1)", "")) == 0
+    assert book.add(Source("data", "data:text/html,hi", "")) == 0
+    # Path case is preserved for non-redirect URLs, scheme/host are lowercased
+    assert book.add(Source("Upper", "HTTPS://Example.COM/Wiki/Python", "example.com")) == 1
+    assert book.add(Source("Lower", "https://example.com/Wiki/python", "example.com")) == 2
+    # Empty-title redirects fall back to URL rather than colliding
+    r = "https://vertexaisearch.cloud.google.com/grounding-api-redirect/"
+    assert book.add(Source("", r + "one", "a.com")) == 3
+    assert book.add(Source("", r + "two", "a.com")) == 4
+    # Redirect substring only in path must NOT be treated as redirect host
+    assert book.add(Source("Same", "https://blog.dev/vertexaisearch/post-1", "blog.dev")) == 5
+    assert book.add(Source("Same", "https://blog.dev/vertexaisearch/post-2", "blog.dev")) == 6
+    # Escape brackets/newlines in titles and parens/spaces in URLs
+    assert book.add(Source("Line [1]\nLine 2", "https://en.wikipedia.org/wiki/Python_(lang) test", "wikipedia.org")) == 7
+    section = research._sources_section(book)
+    assert r"Line \[1\] Line 2" in section
+    assert "Python_%28lang%29%20test" in section
+    assert "javascript:" not in section
+
+
+def test_insert_citations_snaps_before_deduping():
+    text = "日本"
+    # Bytes 1 and 2 both fall inside the first 3-byte character "日"
+    out = research.insert_citations(text, [(1, [1]), (2, [0])], {0: 1, 1: 2})
+    assert out == "日[1][2]本"
+
+
+def test_groq_fallback_remaps_inline_citations_to_global_ids(fake_providers, emitted):
+    book = research.SourceBook()
+    book.add(Source("Gemini Src", "https://gemini.example/1", "gemini.example"))
+
+    def groq_script(model_id, req):
+        return ChatResult(
+            text="Groq claim [1] and [2].",
+            model=ModelRef("groq", model_id),
+            grounding=Grounding(sources=[
+                Source("G1", "https://groq.example/1", "groq.example"),
+                Source("G2", "https://groq.example/2", "groq.example"),
+            ]),
+        )
+
+    fake_providers["groq"].script = groq_script
+    finding = asyncio.run(research._search_one("q2", book, ["groq"]))
+    assert finding.source_ids == [2, 3]
+    assert finding.text == "Groq claim [2] and [3]."
+
+
+def test_empty_search_text_falls_back_to_next_backend(fake_providers, emitted):
+    fake_providers["gemini"].script = lambda m, r: ChatResult(text="   ", model=ModelRef("gemini", m))
+    fake_providers["groq"].script = lambda m, r: ChatResult(
+        text="See [Wiki](https://en.wikipedia.org/wiki/Python_(programming_language)).",
+        model=ModelRef("groq", m),
+    )
+    book = research.SourceBook()
+    finding = asyncio.run(research._search_one("python", book, ["gemini", "groq"]))
+    assert finding.error is None
+    assert "Python_(programming_language)" in finding.text
+    assert book.items[0].domain == "en.wikipedia.org"
+
+
+def test_json_list_case_insensitive_fence_raw_decode_and_case_dedup():
+    raw = '```JSON\n{"queries": ["Alpha", "alpha", "Beta"]}\n```'
+    assert research._json_list(raw, "queries") == ["Alpha", "Beta"]
+    assert research._json_list('note ["One", "one", "Two"] trailing {bad}', "queries") == ["One", "Two"]
+    assert research._json_list('prose {"queries": ["x"]} {"extra": 1}', "queries") == ["x"]
+
+
+def test_strip_sources_section_preserves_fences_and_later_headings():
+    doc = (
+        "## Sources\n1. fake\n\n"
+        "## Open Questions\nWhat next?\n\n"
+        "```markdown\n## Sources\nkeep inside fence\n```\n\n"
+        "## references:\n- drop me\n### Sub\n- also drop\n\n"
+        "## Conclusion\nFinal."
+    )
+    stripped = research._strip_sources_section(doc)
+    assert "fake" not in stripped and "drop me" not in stripped and "also drop" not in stripped
+    assert "## Open Questions\nWhat next?" in stripped
+    assert "keep inside fence" in stripped
+    assert "## Conclusion\nFinal." in stripped
+
+
+def test_search_backends_order_bool_env_and_groq_model_parse(monkeypatch):
+    monkeypatch.setenv("SEARCH_MODEL", "groq:groq/compound")
+    assert research.search_backends() == ["groq", "gemini"]
+    monkeypatch.setenv("RESEARCH_GROQ_SEARCH", "0")
+    assert research.search_backends() == ["gemini"]
+    monkeypatch.setenv("SEARCH_MODEL", "gemini:gemini-2.5-flash")
+    monkeypatch.setenv("GROQ_SEARCH_MODEL", "gemini:gemini-2.5-flash")
+    assert str(research._groq_search_model()) == "groq:groq/compound-mini"
+    monkeypatch.setenv("GROQ_SEARCH_MODEL", "groq:groq/compound")
+    assert str(research._groq_search_model()) == "groq:groq/compound"
+
+
+def test_cap_findings_and_empty_objective_guard(fake_providers):
+    findings = [research.Finding(query=f"q{i}", text="x" * 10000) for i in range(5)]
+    capped = research._cap_findings(findings)
+    assert len(capped) <= research.MAX_FINDINGS_CHARS + 20
+
+    with pytest.raises(AgentExecutionError, match="empty"):
+        run(objective="   ")
+
+
+def test_no_empty_sources_event_emitted(fake_providers, emitted):
+    fake_providers["gemini"].script = lambda m, r: ChatResult(text="No links here.", model=ModelRef("gemini", m))
+    book = research.SourceBook()
+    asyncio.run(research._search_one("q", book, ["gemini"]))
+    assert not any(e["kind"] == "sources" for e in emitted)

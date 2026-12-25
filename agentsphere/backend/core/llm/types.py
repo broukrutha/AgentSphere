@@ -24,6 +24,7 @@ class ToolCall:
     id: str
     name: str
     arguments: dict
+    parse_error: Optional[str] = None
 
 
 @dataclass
@@ -33,8 +34,11 @@ class Usage:
     total_tokens: int = 0
 
     def __post_init__(self) -> None:
-        if not self.total_tokens:
-            self.total_tokens = (self.prompt_tokens or 0) + (self.completion_tokens or 0)
+        self.prompt_tokens = max(0, int(self.prompt_tokens or 0))
+        self.completion_tokens = max(0, int(self.completion_tokens or 0))
+        self.total_tokens = max(0, int(self.total_tokens or 0))
+        if self.total_tokens == 0 and (self.prompt_tokens + self.completion_tokens) > 0:
+            self.total_tokens = self.prompt_tokens + self.completion_tokens
 
 
 @dataclass

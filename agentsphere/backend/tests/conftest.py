@@ -11,12 +11,26 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+import dotenv
+
+# Prevent any developer .env file from leaking into tests.
+dotenv.load_dotenv = lambda *args, **kwargs: False
+
 # Keys only have to be present; no request ever leaves the process.
 os.environ["GROQ_API_KEY"] = "test-groq-key"
 os.environ["GEMINI_API_KEY"] = "test-gemini-key"
-for _name in ("MODEL_OVERRIDE", "GROQ_MODEL_OVERRIDE", "GOOGLE_API_KEY", "DEFAULT_FAST_MODEL",
-              "DEFAULT_STRONG_MODEL", "ORCHESTRATOR_MODEL", "SEARCH_MODEL", "LLM_FALLBACK_MODELS",
-              "GROQ_FAST_MODEL", "GROQ_STRONG_MODEL", "GEMINI_FAST_MODEL", "GEMINI_STRONG_MODEL"):
+for _name in (
+    "MODEL_OVERRIDE", "GROQ_MODEL_OVERRIDE", "GOOGLE_API_KEY", "DEFAULT_FAST_MODEL",
+    "DEFAULT_STRONG_MODEL", "ORCHESTRATOR_MODEL", "SEARCH_MODEL", "LLM_FALLBACK_MODELS",
+    "GROQ_FAST_MODEL", "GROQ_STRONG_MODEL", "GEMINI_FAST_MODEL", "GEMINI_STRONG_MODEL",
+    "GROQ_BASE_URL", "GEMINI_THINKING", "RESEARCH_BREADTH", "RESEARCH_DEPTH",
+    "LLM_FALLBACK", "LLM_IDLE_TIMEOUT", "LLM_FIRST_TOKEN_TIMEOUT", "LLM_REQUEST_TIMEOUT",
+    "MAX_TOKENS_CODER", "MCP_ALLOW_PRIVATE_HTTP", "MCP_ALLOW_INSECURE_HTTP",
+    "MCP_ALLOWED_ENV_VARS", "GRAPH_RECURSION_LIMIT", "ALLOWED_ORIGINS",
+    "AWS_S3_BUCKET", "AWS_S3_PREFIX",
+):
+    os.environ.pop(_name, None)
+for _name in [k for k in os.environ if k.startswith("MAX_TOKENS_")]:
     os.environ.pop(_name, None)
 # Fail fast instead of waiting on real backoff in retry tests.
 os.environ.setdefault("LLM_MAX_RETRIES", "1")

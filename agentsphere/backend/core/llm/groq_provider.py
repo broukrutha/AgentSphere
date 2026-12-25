@@ -1,9 +1,16 @@
 """Groq provider (official `groq` SDK, streamed chat completions)."""
 from __future__ import annotations
 
+import inspect
 import json
+import math
 import os
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any, Callable, Optional
+from urllib.parse import urlsplit
+
+import httpx
 
 from core.llm.models import key_for
 from core.llm.text import ThinkFilter, strip_think
@@ -23,11 +30,53 @@ def _attr(obj: Any, name: str, default=None):
 
 
 def _domain(url: str) -> str:
-    host = url.split("//", 1)[-1].split("/", 1)[0]
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        host = ""
     return host.removeprefix("www.")
 
 
-def classify(exc: Exception, model: str = "") -> LLMError:
+def _env_timeout(name: str = "LLM_REQUEST_TIMEOUT", default: float = 180.0) -> float:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return default
+    return val if math.isfinite(val) and val > 0 else default
+
+
+def _parse_retry_after(headers: Any) -> Optional[float]:
+    if not headers or not hasattr(headers, "items"):
+        return None
+    raw = None
+    for k, v in headers.items():
+        if isinstance(k, str) and k.lower() == "retry-after":
+            raw = v
+            break
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    try:
+        val = float(text)
+        return max(0.0, val) if math.isfinite(val) else None
+    except ValueError:
+        pass
+    try:
+        dt = parsedate_to_datetime(text)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        delay = (dt - datetime.now(timezone.utc)).total_seconds()
+        return max(0.0, delay) if math.isfinite(delay) else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def classify(exc: Exception, model: Optional[str] = "") -> LLMError:
     """Map a Groq SDK (or httpx) exception to an LLMError kind."""
     if isinstance(exc, LLMError):
         return exc
@@ -35,28 +84,38 @@ def classify(exc: Exception, model: str = "") -> LLMError:
     text = str(exc)
     low = text.lower()
     name = type(exc).__name__
-    retry_after = None
     response = _attr(exc, "response")
     headers = _attr(response, "headers") or {}
-    try:
-        raw = headers.get("retry-after") if hasattr(headers, "get") else None
-        retry_after = float(raw) if raw else None
-    except (TypeError, ValueError):
-        retry_after = None
+    retry_after = _parse_retry_after(headers)
 
-    if name in {"APITimeoutError", "TimeoutException", "ReadTimeout", "TimeoutError"}:
+    if isinstance(exc, httpx.TimeoutException) or name in {
+        "APITimeoutError", "TimeoutException", "ReadTimeout", "ConnectTimeout",
+        "WriteTimeout", "PoolTimeout", "TimeoutError",
+    }:
         kind = "timeout"
-    elif name in {"APIConnectionError", "ConnectError", "RemoteProtocolError"}:
+    elif isinstance(exc, httpx.TransportError) or name in {
+        "APIConnectionError", "ConnectError", "RemoteProtocolError", "NetworkError", "TransportError",
+    }:
         kind = "unavailable"
     elif status == 429 or name == "RateLimitError":
         kind = "rate_limit"
     elif status in (401, 403) or name in {"AuthenticationError", "PermissionDeniedError"}:
         kind = "auth"
-    elif status == 404 or "model_not_found" in low or ("model" in low and "does not exist" in low):
+    elif (
+        status == 404
+        or "model_not_found" in low
+        or "model_decommissioned" in low
+        or ("model" in low and ("does not exist" in low or "decommissioned" in low))
+    ):
         kind = "model_missing"
     elif status is not None and status >= 500:
         kind = "unavailable"
-    elif status in (400, 413, 422):
+    elif status == 413:
+        if any(tok in low for tok in ("tokens per minute", "tpm", "rate limit", "rate_limit")):
+            kind = "rate_limit"
+        else:
+            kind = "bad_request"
+    elif status in (400, 422):
         if "tool" in low or "function" in low:
             kind = "unsupported_tools"
         elif "response_format" in low or "json mode" in low or "json_object" in low:
@@ -74,14 +133,22 @@ def _clean_messages(messages: list[dict]) -> list[dict]:
     for m in messages:
         msg = {k: v for k, v in m.items() if not k.startswith("_")}
         if msg.get("role") == "assistant" and msg.get("tool_calls"):
-            msg["tool_calls"] = [
-                {"id": tc["id"], "type": "function",
-                 "function": {"name": tc["function"]["name"],
-                              "arguments": tc["function"]["arguments"]
-                              if isinstance(tc["function"]["arguments"], str)
-                              else json.dumps(tc["function"]["arguments"])}}
-                for tc in msg["tool_calls"]
-            ]
+            cleaned_calls = []
+            for tc in msg["tool_calls"]:
+                fn = tc.get("function") or {}
+                raw_args = fn.get("arguments")
+                if raw_args is None:
+                    args_str = "{}"
+                elif isinstance(raw_args, str):
+                    args_str = raw_args
+                else:
+                    args_str = json.dumps(raw_args)
+                cleaned_calls.append({
+                    "id": tc.get("id", ""),
+                    "type": "function",
+                    "function": {"name": fn.get("name", ""), "arguments": args_str},
+                })
+            msg["tool_calls"] = cleaned_calls
         out.append(msg)
     return out
 
@@ -91,25 +158,41 @@ class GroqProvider:
 
     def __init__(self, client_factory: Optional[Callable[[], Any]] = None):
         self._client = None
+        self._client_config: Optional[tuple[str, Optional[str]]] = None
         self._factory = client_factory
 
     def _get_client(self):
-        if self._client is None:
-            if self._factory is not None:
+        if self._factory is not None:
+            if self._client is None:
                 self._client = self._factory()
-            else:
-                key = key_for("groq")
-                if not key:
-                    raise LLMError("GROQ_API_KEY is not set.", kind="no_key")
-                from groq import AsyncGroq  # imported lazily: optional at import time
+            return self._client
+        key = key_for("groq")
+        base_url = os.getenv("GROQ_BASE_URL") or None
+        if not key:
+            self._client = None
+            self._client_config = None
+            raise LLMError("GROQ_API_KEY is not set.", kind="no_key")
+        if self._client is None or self._client_config != (key, base_url):
+            from groq import AsyncGroq  # imported lazily: optional at import time
 
-                self._client = AsyncGroq(
-                    api_key=key,
-                    base_url=os.getenv("GROQ_BASE_URL") or None,
-                    max_retries=0,          # the router owns retries and fallback
-                    timeout=float(os.getenv("LLM_REQUEST_TIMEOUT", "180")),
-                )
+            self._client = AsyncGroq(
+                api_key=key,
+                base_url=base_url,
+                max_retries=0,          # the router owns retries and fallback
+                timeout=_env_timeout("LLM_REQUEST_TIMEOUT", 180.0),
+            )
+            self._client_config = (key, base_url)
         return self._client
+
+    async def aclose(self) -> None:
+        client, self._client, self._client_config = self._client, None, None
+        if client is None:
+            return
+        closer = getattr(client, "close", None) or getattr(client, "aclose", None)
+        if callable(closer):
+            res = closer()
+            if inspect.isawaitable(res):
+                await res
 
     def build_kwargs(self, model_id: str, req: ChatRequest) -> dict:
         kwargs: dict = {
@@ -131,27 +214,50 @@ class GroqProvider:
     async def stream(self, model_id: str, req: ChatRequest, on_delta: Optional[DeltaFn] = None,
                      heartbeat: Optional[Callable[[], None]] = None) -> ChatResult:
         kwargs = self.build_kwargs(model_id, req)
+        text_parts: list[str] = []
+        calls: dict[int, dict] = {}
+        sources: dict[str, Source] = {}
+        finish = None
+        usage = None
+        think = ThinkFilter()
+        stream = None
         try:
-            stream = await self._get_client().chat.completions.create(**kwargs)
-            text_parts: list[str] = []
-            calls: dict[int, dict] = {}
-            sources: dict[str, Source] = {}
-            finish = None
-            usage = None
-            think = ThinkFilter()
-            async for chunk in stream:
-                if heartbeat:
-                    heartbeat()
+            try:
+                stream = await self._get_client().chat.completions.create(**kwargs)
+                iterator = stream.__aiter__()
+            except LLMError:
+                raise
+            except Exception as exc:  # SDK, network and validation errors
+                raise classify(exc, model_id) from exc
+
+            while True:
+                try:
+                    chunk = await iterator.__anext__()
+                except StopAsyncIteration:
+                    break
+                except LLMError:
+                    raise
+                except Exception as exc:  # SDK, network and validation errors
+                    raise classify(exc, model_id) from exc
+
+                chunk_usage = _attr(chunk, "usage") or _attr(_attr(chunk, "x_groq"), "usage")
+                meaningful = bool(chunk_usage)
+                pending_visible: list[str] = []
                 for choice in _attr(chunk, "choices") or []:
                     delta = _attr(choice, "delta")
                     content = _attr(delta, "content")
                     if content:
+                        meaningful = True
                         text_parts.append(content)
                         visible = think.feed(content)
-                        if visible and on_delta:
-                            await on_delta(visible)
+                        if visible:
+                            pending_visible.append(visible)
                     for tc in _attr(delta, "tool_calls") or []:
-                        slot = calls.setdefault(_attr(tc, "index", len(calls)), {"id": "", "name": "", "args": ""})
+                        meaningful = True
+                        idx = _attr(tc, "index")
+                        if idx is None:
+                            idx = len(calls)
+                        slot = calls.setdefault(idx, {"id": "", "name": "", "args": ""})
                         if _attr(tc, "id"):
                             slot["id"] = _attr(tc, "id")
                         fn = _attr(tc, "function")
@@ -161,30 +267,63 @@ class GroqProvider:
                             slot["args"] += _attr(fn, "arguments")
                     for tool in _attr(delta, "executed_tools") or []:
                         results = _attr(_attr(tool, "search_results"), "results") or []
+                        if results:
+                            meaningful = True
                         for r in results:
                             url = _attr(r, "url")
                             if url and url not in sources:
-                                sources[url] = Source(title=_attr(r, "title") or _domain(url), url=url, domain=_domain(url))
+                                dom = _domain(url)
+                                sources[url] = Source(title=_attr(r, "title") or dom, url=url, domain=dom)
                     if _attr(choice, "finish_reason"):
+                        meaningful = True
                         finish = _attr(choice, "finish_reason")
-                usage = _attr(chunk, "usage") or _attr(_attr(chunk, "x_groq"), "usage") or usage
+                usage = chunk_usage or usage
+                if meaningful and heartbeat:
+                    heartbeat()
+                if pending_visible and on_delta:
+                    await on_delta("".join(pending_visible))
+
             tail = think.flush()
             if tail and on_delta:
                 await on_delta(tail)
-        except LLMError:
-            raise
-        except Exception as exc:  # SDK, network and validation errors
-            raise classify(exc, model_id) from exc
+        finally:
+            if stream is not None:
+                closer = getattr(stream, "close", None) or getattr(stream, "aclose", None)
+                if callable(closer):
+                    try:
+                        res = closer()
+                        if inspect.isawaitable(res):
+                            await res
+                    except Exception:
+                        pass
 
         tool_calls = []
         for idx in sorted(calls):
             slot = calls[idx]
-            try:
-                args = json.loads(slot["args"]) if slot["args"].strip() else {}
-            except json.JSONDecodeError:
+            name = (slot["name"] or "").strip()
+            if not name:
+                continue
+            raw_args = slot["args"]
+            parse_error: Optional[str] = None
+            if raw_args.strip():
+                try:
+                    parsed = json.loads(raw_args)
+                    if isinstance(parsed, dict):
+                        args = parsed
+                    else:
+                        args = {}
+                        parse_error = f"Invalid JSON arguments: expected object, got {type(parsed).__name__}"
+                except json.JSONDecodeError as exc:
+                    args = {}
+                    parse_error = f"Invalid JSON arguments: {exc.msg}"
+            else:
                 args = {}
-            tool_calls.append(ToolCall(id=slot["id"] or f"call_{idx}", name=slot["name"],
-                                       arguments=args if isinstance(args, dict) else {}))
+            tool_calls.append(ToolCall(
+                id=slot["id"] or f"call_{idx}",
+                name=name,
+                arguments=args,
+                parse_error=parse_error,
+            ))
 
         return ChatResult(
             text=strip_think("".join(text_parts)),
@@ -203,5 +342,5 @@ class GroqProvider:
         try:
             page = await self._get_client().models.list()
         except Exception as exc:
-            raise classify(exc) from exc
-        return [m.id for m in _attr(page, "data") or []]
+            raise classify(exc, model=None) from exc
+        return [mid for m in (_attr(page, "data") or []) if (mid := _attr(m, "id"))]

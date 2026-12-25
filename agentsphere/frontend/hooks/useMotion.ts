@@ -22,7 +22,8 @@ export function useStaggerIn(
         .filter((el) => !el.dataset.staggered);
       if (!fresh.length) return;
 
-      gsap.matchMedia().add(MOTION_OK, () => {
+      const mm = gsap.matchMedia();
+      mm.add(MOTION_OK, () => {
         gsap.fromTo(
           fresh.slice(0, 40),
           { opacity: 0, y: 10 },
@@ -37,6 +38,7 @@ export function useStaggerIn(
           }
         );
       });
+      return () => mm.revert();
     },
     { scope, dependencies }
   );

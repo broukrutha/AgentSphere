@@ -1,4 +1,5 @@
 import json
+import re
 import time
 from typing import Dict, List, Optional, Tuple, Union
 
@@ -28,12 +29,14 @@ VALID_AGENTS = [
 DEFAULT_AGENT = "strategist"  # fallback if the model returns something unusable
 
 MAX_PLANNER_CONTEXT_CHARS = 12000
+MAX_QUEUE_STEPS = 12
 
 # Agents that consume other agents' output: always forced AFTER the agents
 # they review/organize, never inside the same parallel batch.
 _LATE_AGENTS = ["qa_reviewer", "file_manager"]
 # Retrieves history for the others: always forced BEFORE them.
 _EARLY_AGENT = "memory_archivist"
+_CODE_AGENTS = {"coder", "designer_architect"}
 
 AGENT_CAPABILITIES = {
     "web_researcher": "runs live Google-grounded web searches in parallel and writes a cited research brief. Use it for anything current, factual or comparative. Output: research brief with numbered sources (prose).",
@@ -99,18 +102,33 @@ SYSTEM_PROMPT = (
 
 
 def build_modifier_queue(
-    rerun_target: str, user_prompt: str = ""
+    rerun_target: str,
+    user_prompt: str = "",
+    allowed_agents: Optional[List[str]] = None,
 ) -> Tuple[List[str], Dict[str, str], str]:
     """Modifier mode: single-agent queue straight from the user's chosen
     rerun_target, with NO planning LLM call. The user's actual change request
     is embedded in the task so the specialist knows what to do."""
+    if rerun_target == _EARLY_AGENT:
+        raise ValueError(f"'{_EARLY_AGENT}' cannot be re-run in modifier mode.")
     target = rerun_target if rerun_target in VALID_AGENTS else DEFAULT_AGENT
+    if allowed_agents is not None and target not in allowed_agents:
+        raise ValueError(f"Modifier target '{target}' is not enabled.")
 
-    task = (
-        f"Perform the requested work as the {target} specialist only. "
-        "Existing files are provided in the shared context: edit them, reuse their exact "
-        "filenames, and return the complete updated content. Return only your deliverable."
-    )
+    if target in _CODE_AGENTS:
+        task = (
+            f"Perform the requested work as the {target} specialist only. "
+            "Existing files are provided in the shared context: edit them, reuse their exact "
+            "filenames (`### path/filename.ext` followed by a fenced code block), and return "
+            "the complete updated content. Return only your deliverable."
+        )
+    else:
+        task = (
+            f"Perform the requested work as the {target} specialist only. "
+            "Existing content is provided in the shared context: revise it directly in plain "
+            "markdown to satisfy the change request (do not add file headings or fenced code "
+            "blocks). Return only your deliverable."
+        )
     if user_prompt:
         task += f"\n\nUser's requested change:\n{user_prompt}"
 
@@ -126,35 +144,42 @@ def build_modifier_queue(
 
 def _parse_routing_json(raw: str) -> dict:
     """Best-effort extraction of the JSON object from the model's response."""
-    text = raw.strip()
+    text = (raw or "").strip()
 
     if text.startswith("```"):
-        text = text.strip("`")
-        text = text.replace("json\n", "", 1).replace("json", "", 1).strip()
+        text = re.sub(r"^```(?:json)?[ \t]*\r?\n?", "", text, count=1, flags=re.IGNORECASE)
+        text = re.sub(r"\r?\n?```$", "", text).strip()
 
     try:
         parsed = json.loads(text)
         return parsed if isinstance(parsed, dict) else {}
     except json.JSONDecodeError:
-        start, end = text.find("{"), text.rfind("}")
-        if start != -1 and end != -1 and end > start:
+        decoder = json.JSONDecoder()
+        pos = text.find("{")
+        while pos != -1:
             try:
-                parsed = json.loads(text[start : end + 1])
-                return parsed if isinstance(parsed, dict) else {}
+                parsed, _ = decoder.raw_decode(text, pos)
+                if isinstance(parsed, dict):
+                    return parsed
             except json.JSONDecodeError:
                 pass
+            pos = text.find("{", pos + 1)
     return {}
+
+
+def _step_key(step: Union[str, List[str]]) -> frozenset:
+    return frozenset(step) if isinstance(step, list) else frozenset((step,))
 
 
 def _dedupe_consecutive_steps(
     queue: List[Union[str, List[str]]]
 ) -> Tuple[List[Union[str, List[str]]], List]:
-    """Collapses consecutive identical top-level steps."""
+    """Collapses consecutive identical top-level steps (comparing batches as sets)."""
     deduped: List[Union[str, List[str]]] = []
     dropped: List[Union[str, List[str]]] = []
 
     for step in queue:
-        if deduped and deduped[-1] == step:
+        if deduped and _step_key(deduped[-1]) == _step_key(step):
             dropped.append(step)
             continue
         deduped.append(step)
@@ -165,24 +190,36 @@ def _dedupe_consecutive_steps(
 def _enforce_dependencies(
     queue: List[Union[str, List[str]]]
 ) -> Tuple[List[Union[str, List[str]]], bool]:
-    """Inside a parallel batch, pull memory_archivist out in front and
-    qa_reviewer / file_manager out behind, so a reviewer never runs
-    simultaneously with the work it is supposed to review."""
-    result: List[Union[str, List[str]]] = []
+    """Enforce global stage ordering: memory_archivist runs first and alone,
+    producer steps run next (deduplicating non-consecutive repeats), and
+    qa_reviewer / file_manager run after all producers."""
+    early_present = False
+    late_seen: List[str] = []
+    core_steps: List[Union[str, List[str]]] = []
+    seen_agents: set[str] = set()
+
     for step in queue:
-        if not isinstance(step, list):
-            result.append(step)
-            continue
-        early = [a for a in step if a == _EARLY_AGENT]
-        late = [a for a in _LATE_AGENTS if a in step]
-        core = [a for a in step if a != _EARLY_AGENT and a not in _LATE_AGENTS]
-        if not early and not late:
-            result.append(step)
-            continue
-        result.extend(early)
-        if core:
-            result.append(core if len(core) > 1 else core[0])
-        result.extend(late)
+        items = step if isinstance(step, list) else [step]
+        core_batch: List[str] = []
+        for agent in items:
+            if agent == _EARLY_AGENT:
+                early_present = True
+            elif agent in _LATE_AGENTS:
+                if agent not in late_seen:
+                    late_seen.append(agent)
+            elif agent not in seen_agents:
+                seen_agents.add(agent)
+                core_batch.append(agent)
+        if core_batch:
+            core_steps.append(core_batch if len(core_batch) > 1 else core_batch[0])
+
+    result: List[Union[str, List[str]]] = []
+    if early_present:
+        result.append(_EARLY_AGENT)
+    result.extend(core_steps)
+    for agent in _LATE_AGENTS:
+        if agent in late_seen:
+            result.append(agent)
     return result, result != queue
 
 
@@ -191,7 +228,13 @@ def _validate_queue(
 ) -> Tuple[List[Union[str, List[str]]], str]:
     """Filters execution_queue down to valid, enabled agent keys, preserving
     order and sub-lists, then enforces dependency ordering."""
-    permitted = [a for a in VALID_AGENTS if allowed is None or a in allowed] or list(VALID_AGENTS)
+    if allowed is None:
+        permitted = list(VALID_AGENTS)
+    else:
+        permitted = [a for a in VALID_AGENTS if a in allowed]
+    if not permitted:
+        return [], f"No agents are enabled; cannot plan a run. {reasoning}".strip()
+
     fallback = DEFAULT_AGENT if DEFAULT_AGENT in permitted else permitted[0]
 
     if not isinstance(raw_queue, list):
@@ -225,12 +268,16 @@ def _validate_queue(
             f"defaulted to ['{fallback}']. {reasoning}"
         ).strip()
 
+    valid_queue, repeat_drops = _dedupe_consecutive_steps(valid_queue)
+    dropped.extend(repeat_drops)
+
     valid_queue, reordered = _enforce_dependencies(valid_queue)
     if reordered:
         reasoning = f"Reordered so reviewers/memory run in the right stage. {reasoning}".strip()
 
-    valid_queue, repeat_drops = _dedupe_consecutive_steps(valid_queue)
-    dropped.extend(repeat_drops)
+    if len(valid_queue) > MAX_QUEUE_STEPS:
+        dropped.extend(valid_queue[MAX_QUEUE_STEPS:])
+        valid_queue = valid_queue[:MAX_QUEUE_STEPS]
 
     if dropped:
         reasoning = f"Dropped invalid/repeated queue entries {dropped!r}. {reasoning}".strip()
@@ -252,11 +299,15 @@ def _validate_agent_tasks(
             if agent not in queued_agents:
                 queued_agents.append(agent)
 
-    tasks = {
-        agent: task.strip()
-        for agent, task in raw_tasks.items()
-        if agent in queued_agents and isinstance(task, str) and task.strip()
-    }
+    tasks: Dict[str, str] = {}
+    for raw_agent, task in raw_tasks.items():
+        if not isinstance(raw_agent, str) or not isinstance(task, str):
+            continue
+        agent = raw_agent.strip()
+        cleaned = task.strip()
+        if agent in queued_agents and cleaned and agent not in tasks:
+            tasks[agent] = cleaned
+
     for agent in queued_agents:
         if agent not in tasks:
             tasks[agent] = (
@@ -303,6 +354,7 @@ async def run_orchestrator(
         user_content += f"\n\nShared file context:\n{context}"
     user_content += _format_agent_tools(agent_tools)
 
+    model_id = str(orchestrator_model())
     events.activity("Planning the run", phase="plan")
     try:
         completion = await chat(
@@ -315,7 +367,7 @@ async def run_orchestrator(
                 temperature=0.0,  # deterministic routing
                 json_mode=True,
             ),
-            MODEL_ID,
+            model_id,
             on_event=events.model_event,
         )
     except LLMError as exc:
@@ -332,7 +384,9 @@ async def run_orchestrator(
     execution_queue, reasoning = _validate_queue(raw_queue, reasoning, allowed_agents)
     agent_tasks = _validate_agent_tasks(raw_tasks, execution_queue, user_prompt)
 
-    tokens = completion.usage.total_tokens or (len(raw.split()) + len(user_content.split()))
+    tokens = completion.usage.total_tokens or (
+        len(SYSTEM_PROMPT.split()) + len(user_content.split()) + len(raw.split())
+    )
     result = AgentResult(
         artifact=raw, tokens=tokens,
         latency_ms=int((time.perf_counter() - start) * 1000),

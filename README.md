@@ -21,21 +21,26 @@ back as real, previewable, downloadable files.
   queries, runs them in parallel with Google Search grounding (Gemini, with
   Groq Compound as a second backend), searches again to fill gaps, then writes
   a brief whose `[n]` markers link to a numbered source list.
-- **Two providers, no single point of failure.** Every call retries with
-  backoff, watches for stalls (first token, idle, total), and falls back to the
-  same tier on the other provider. One key is enough; two give failover.
+- **Two providers, no single point of failure.** Every standard model call retries
+  with backoff, watches for stalls (first token, idle, total), and falls back to
+  the same tier on the other provider. Grounded searches try Gemini Search and
+  Groq Compound sequentially so one outage does not block research. One key is
+  enough; two give failover.
 - **Explainable.** The graph, terminal and per-agent tabs show exactly who did
   what, with which model, for how long.
 - **Human in the loop.** `coder` and `data_analyst` pause for approval before
-  they run, and any MCP tool that is not marked read-only asks before it acts.
+  they run, and any MCP tool that is not marked read-only asks before it acts
+  (bound to a SHA-256 fingerprint of the tool, arguments, and server version).
 - **Durable.** Runs are LangGraph checkpoints in Postgres, and a run keeps going
-  if its tab closes. Reload or open a second tab and the run so far is replayed,
-  then streams on. Come back tomorrow and the workspace rehydrates exactly where
-  it was. **Stop** cancels a run and keeps the steps that finished.
+  if its tab closes. Reload or open a second tab and the run so far is replayed
+  atomically with monotonic sequence numbers, then streams on. Come back
+  tomorrow and the workspace rehydrates exactly where it was. **Stop** cancels
+  a running or paused run and keeps the steps that finished.
 - **Refine instead of restart.** Re-run one agent with a change request and keep
   every other generated file (the Auto-Route menu → *Refine <agent>*).
-- **Real files out.** The merger emits `### path` + fenced blocks. The UI renders
-  code, previews HTML/SVG/Markdown/CSV, and exports a ZIP or uploads to S3.
+- **Real files out.** The merger emits `### path` + CommonMark-length fenced
+  blocks. The UI renders code, previews HTML/SVG/Markdown/CSV, and exports a ZIP
+  or uploads to S3.
 
 ## Architecture
 
@@ -80,9 +85,9 @@ picked per agent.
 Prompts, models, temperature and tools for every agent are editable at runtime
 on the **Agent Registry** page (`agent_registry` table). Changes apply to the
 next run without a restart. Groq and Gemini are the only providers: there is
-no OpenAI dependency, and the API rejects any other model with HTTP 400. Rows
-left on retired models (such as Groq's `openai/gpt-oss-*`) move to each agent's
-default on startup.
+no OpenAI dependency, and the API rejects any other model with HTTP 400. On
+startup, legacy `groq:openai/*` rows or empty model IDs (e.g. `groq:`) move to
+each agent's default, and `google:gemini-*` prefixes normalize to `gemini:*`.
 
 ## Quick start
 
@@ -130,65 +135,74 @@ Every backend setting is documented in
 | `DEFAULT_FAST_MODEL` / `DEFAULT_STRONG_MODEL` | `groq:llama-3.1-8b-instant` / `groq:llama-3.3-70b-versatile` | Seed models for the registry |
 | `ORCHESTRATOR_MODEL` / `SEARCH_MODEL` | `groq:llama-3.3-70b-versatile` / `gemini:gemini-flash-latest` | Planner and grounded-search models |
 | `GEMINI_THINKING` | `low` | Gemini thinking budget: `off`, `low`, `high` or `auto` |
-| `RESEARCH_BREADTH` / `RESEARCH_DEPTH` | `3` / `2` | Parallel searches per round, and rounds |
-| `LLM_FIRST_TOKEN_TIMEOUT` / `LLM_IDLE_TIMEOUT` | `45` / `60` s | Stall detection before retry or fallback |
-| `MODEL_OVERRIDE` | — | Force one model for every call |
-| `ALLOWED_ORIGINS` | `http://localhost:3000,...` | Frontend origins allowed by CORS and on the WebSocket |
+| `RESEARCH_BREADTH` / `RESEARCH_DEPTH` | `3` / `2` | Parallel searches per round (`1–6`), and rounds (`1–3`) |
+| `LLM_FIRST_TOKEN_TIMEOUT` / `LLM_IDLE_TIMEOUT` / `LLM_REQUEST_TIMEOUT` | `45` / `60` / `180` s | Stall and total request timeouts before retry or fallback |
+| `GRAPH_RECURSION_LIMIT` | `40` | Max LangGraph supersteps per run |
+| `MIGRATE_LEGACY_MODELS` | `true` | Move legacy `groq:openai/*` and empty model rows to defaults on startup |
+| `MODEL_OVERRIDE` | — | Force one model for every call (disables Google Search grounding unless set to Gemini) |
+| `GROQ_BASE_URL` | — | Optional custom OpenAI-compatible base URL for Groq |
+| `MCP_ALLOW_PRIVATE_HTTP` / `MCP_ALLOW_INSECURE_HTTP` / `MCP_ALLOWED_ENV_VARS` | `false` / `false` / — | Opt-in overrides for private/plaintext HTTP MCP servers and env var allowlist |
+| `ALLOWED_ORIGINS` | `http://localhost:3000,...` | Frontend origins allowed by CORS, mutating REST CSRF checks, and the WebSocket (`*` disables credentials) |
 | `AWS_S3_BUCKET` | — | Upload exports to S3 instead of downloading a ZIP |
 
 Frontend: `NEXT_PUBLIC_API_URL` (default `http://localhost:8000`) and
-`NEXT_PUBLIC_WS_URL` (default `ws://localhost:8000`, with no `/ws` suffix).
+`NEXT_PUBLIC_WS_URL` (default `ws://localhost:8000`, with no `/ws` or trailing `/`).
 
 ### MCP tools
 
 Add [Model Context Protocol](https://modelcontextprotocol.io) servers on the
 **MCP Servers** page (stdio command or streamable HTTP URL), then assign their
 tools to agents in the registry. Secrets stay in the backend `.env` and are
-referenced **by name**: a stdio server only receives the env vars you list.
-Tools annotated `readOnlyHint` run freely; anything else pauses the run for
-your approval.
+referenced **by name**: core backend secrets and runtime-hijack env vars
+(`DATABASE_URL`, `GROQ_API_KEY`, `GEMINI_API_KEY`, `AWS_*`, `LD_*`, `PATH`,
+`PYTHONPATH`, `NODE_OPTIONS`, etc.) are blocked by default, and stdio servers
+start in a dedicated temporary working directory instead of `agentsphere/backend/`.
+Tools annotated `readOnlyHint` (without `destructiveHint`) run freely; anything
+else pauses the run for your approval.
 
 ## API
 
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/health` | Liveness and readiness (database, graph, agents, MCP, model providers, search) |
-| `WS` | `/ws/{workspace_id}` | Run, stream, approve or deny (see below) |
-| `GET` | `/workspace/{id}/state` | Latest checkpoint: timeline, artifact, pending approvals |
+| `WS` | `/ws/{workspace_id}` | Run, stream, approve, deny or stop (see below) |
+| `GET` | `/workspace/{id}/state` | Latest checkpoint: timeline, artifact, pending approvals (including tool details) |
 | `GET` / `PUT` | `/workspace/{id}/name` | Workspace display name |
-| `POST` | `/workspace/{id}/duplicate` | Copy a workspace, including its run history |
-| `DELETE` | `/workspace/{id}` | Delete checkpoints, telemetry, name and memory notes |
+| `POST` | `/workspace/{id}/duplicate` | Copy a workspace transactionally, including run history and memory notes |
+| `DELETE` | `/workspace/{id}` | Delete checkpoints, telemetry, name, memory notes and replay buffer |
 | `GET` | `/workspaces` | All workspaces, with status and token totals |
 | `GET` | `/logs?page=&page_size=&search=` | Agent telemetry, paginated and searchable |
 | `GET` / `PUT` | `/agents`, `/agents/{id}` | Agent registry |
 | `GET` / `POST` / `DELETE` | `/mcp/servers[/{name}]` | MCP server config (`POST .../reconnect` too) |
 | `GET` | `/mcp/tools` | Tools from all connected MCP servers |
-| `POST` | `/deploy/export` | Validate files, then return a ZIP or upload to S3 |
+| `POST` | `/deploy/export` | Validate IDs, paths and sizes, then return a ZIP or upload to S3 |
 
 ### WebSocket protocol
 
-On connect the server sends `{"type": "REHYDRATE_STATE", ...}` with the saved
-timeline and artifact. The client then sends:
+On connect the server sends `{"type": "REHYDRATE_STATE", "ts": ..., ...}` with
+the saved timeline, artifact, and any pending approvals (including tool names
+and arguments). The client then sends:
 
 ```jsonc
 {"prompt": "Build a landing page", "file_context": "...", "mode": "creator"}
 {"prompt": "Make the hero copy shorter", "mode": "modifier", "rerun_target": "communications"}
-{"action": "approve"}   // or {"action": "deny"} while a node is pending
-{"action": "cancel"}    // stop the run; finished steps are kept
+{"action": "approve"}   // or {"action": "deny"} while a node or tool is pending
+{"action": "cancel"}    // or {"action": "stop"}; cancels running or paused runs
 ```
 
-The server streams (every message carries `ts`; ones replayed to a late tab
-also carry `replay: true`):
+The server streams (messages carry `ts`; run events also carry a monotonic `seq`,
+and ones replayed to a late tab carry `replay: true`):
 
 | Type | Fields | Meaning |
 |---|---|---|
-| `RUN_STATUS` | `status`: `running` \| `paused` \| `completed` \| `cancelled` \| `error`, `tokens`, `elapsed_ms` | The run as a whole |
-| `NODE_UPDATE` | `node`, `status`: `running` \| `pending` \| `completed` \| `error` \| `cancelled`, `log`, `depth`, `model`, `latency_ms`, `sources` | A step started or finished. `pending` carries `gated`: only gated steps ask for approval |
-| `NODE_STREAM` | `node`, `delta` (or `reset: true`) | Text the step is writing, batched every 50 ms |
-| `NODE_ACTIVITY` | `node`, `phase`: `model` \| `fallback` \| `retry` \| `plan` \| `search` \| `sources` \| `tool` …, `label` | Progress notes: model answering, fallback, queries, sources |
+| `RUN_STATUS` | `status`: `idle` \| `running` \| `paused` \| `completed` \| `cancelled` \| `error`, `tokens`, `elapsed_ms`, `message` | The run as a whole |
+| `NODE_UPDATE` | `node`, `status`: `running` \| `pending` \| `completed` \| `error` \| `cancelled`, `log`, `depth`, `model`, `latency_ms`, `compute_ms`, `tokens`, `sources`, `owner`, `tool` | A step started or finished. `pending` carries `gated`: only gated steps ask for approval |
+| `NODE_STREAM` | `node`, `delta` (or `reset: true`, `reason`) | Text the step is writing, batched every 50 ms |
+| `NODE_ACTIVITY` | `node`, `phase`: `model` \| `fallback` \| `retry` \| `plan` \| `search` \| `sources` \| `tool` …, `label` | Progress notes: model answering, fallback, queries, sources, tool calls |
 
-Per-node extras: `execution_plan` (orchestrator), `artifact` and `tool_calls`
-(specialists), and `artifact`, `tokens`, `latency_ms` (merger).
+Per-node extras: `execution_plan`, `execution_queue`, and `reasoning`
+(orchestrator), `artifact`, `tokens`, and `tool_calls` (specialists), and
+`artifact`, `tokens`, `latency_ms`, and `compute_ms` (merger).
 
 ## Security
 
@@ -200,18 +214,27 @@ an authenticating proxy or VPN.
 
 Within that model:
 
-- The WebSocket only accepts browsers from `ALLOWED_ORIGINS`, so other websites
-  you visit cannot drive your local instance. (CORS does not cover WebSockets.)
-- Cross-site form posts are rejected: the API only parses JSON bodies, and CORS
-  blocks JSON requests from other origins.
-- Generated HTML previews run in a sandboxed iframe without same-origin access,
-  SVG renders through `<img>` (scripts never run), and Markdown never renders
-  raw HTML. Citation and source links only accept `http(s)` URLs and open in a
-  new tab with `noopener`.
-- Exports reject absolute paths, `..` and duplicates, and cap file and package
-  sizes.
-- MCP servers only receive the environment variables you name, and any tool not
-  marked read-only waits for your approval.
+- Both WebSocket handshakes and mutating REST endpoints (`POST`, `PUT`, `DELETE`,
+  `PATCH`) reject browser requests whose `Origin` header is not in
+  `ALLOWED_ORIGINS` (case-normalized). CORS disables `allow_credentials` when
+  `ALLOWED_ORIGINS` contains `*`.
+- The frontend sets `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'`,
+  `X-Content-Type-Options: nosniff`, and `Referrer-Policy: strict-origin-when-cross-origin`.
+- Generated HTML previews run in a sandboxed iframe (`sandbox="allow-scripts"`,
+  no `allow-same-origin`, `allow-forms`, or `allow-popups`) with a strict
+  injected CSP and escaped `</style` / `</script` closing tags. SVG renders
+  through `<img>` (scripts never run), Markdown never renders raw HTML and
+  restricts links to `http(s)` / `#` anchors (opening external links in a new
+  tab with `noopener noreferrer`), and remote Markdown images are not
+  auto-loaded.
+- Exports validate `workspace_id` (`^[A-Za-z0-9_-]{1,128}$`) and reject absolute,
+  drive-letter, control-character, traversal, and case-insensitive duplicate
+  paths, and cap file/package sizes (5 MB/file, 20 MB total).
+- MCP configs block secret/hijack env vars (`DATABASE_URL`, `GROQ_API_KEY`,
+  `GEMINI_API_KEY`, `AWS_*`, `LD_*`, `PATH`, etc.), validate HTTP URLs against
+  cloud-metadata/private IPs and plaintext HTTP by default, run stdio servers
+  in a temporary directory instead of `backend/`, and bind non-read-only tool
+  approvals to a SHA-256 fingerprint of the tool, arguments, and server version.
 
 ## Development
 
@@ -220,7 +243,7 @@ Within that model:
 cd agentsphere/backend && pip install -r requirements-dev.txt && ruff check . && pytest
 
 # backend: also run the Postgres integration suite against a throwaway database
-TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/agentsphere_test pytest --cov=core --cov=main
+TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/agentsphere_test pytest --cov=core --cov=main --cov-fail-under=90
 
 # frontend
 cd agentsphere/frontend && npm run typecheck && npm run lint && npm test && npm run build
@@ -228,19 +251,18 @@ cd agentsphere/frontend && npm run typecheck && npm run lint && npm test && npm 
 
 | Metric | Value |
 |---|---|
-| Backend tests | 259 (250 without Postgres), ~6 s |
-| Backend coverage (`core` + `main`) | 94% with the Postgres suite (CI fails under 90%) |
-| Frontend tests (vitest) | 78, under 1 s |
+| Backend tests | 383 (374 without Postgres), ~36 s with Postgres |
+| Backend coverage (`core` + `main`) | 90.2% with the Postgres suite (CI fails under 90%) |
+| Frontend tests (vitest) | 116, ~1 s |
 | Lint | ruff and ESLint (Next.js + React Hooks rules): clean |
 | `npm audit` | 0 vulnerabilities |
-| Accessibility (axe, WCAG 2 A/AA) | 0 violations, including a live run (paused, streaming, finished) |
-| Lighthouse, desktop | 100 performance, accessibility, best practices, SEO |
-| Lighthouse, mobile | 98 performance on `/` and `/agents`, 86–91 on `/workspaces` (its list paints after the data loads); 100 accessibility, best practices, SEO |
-| Workspace route first-load JS | 282 kB (language grammars load on demand) |
+| Workspace route first-load JS | 298 kB (language grammars load on demand) |
+| Accessibility & Lighthouse | Axe/Lighthouse audits were run manually prior to the latest refactor; not yet enforced in CI |
 
 Groq and Gemini are scripted in tests (streaming, retries, fallback, grounded
 search, stalls), so nothing is ever sent to either. CI runs both suites on
-every push and pull request, with a real Postgres service.
+every push to `main`, `feature/**`, and `fix/**` and on pull requests, with a
+real Postgres service.
 
 ## Project layout
 
@@ -273,19 +295,21 @@ agentsphere/
 ## Troubleshooting
 
 - **`DATABASE_URL is not set`**: copy `.env.example` to `.env` in `agentsphere/backend`.
-- **Stuck on "Reconnecting…"**: the backend is down or `NEXT_PUBLIC_WS_URL` is wrong.
-  Use `ws://localhost:8000`, without `/ws`. If you serve the frontend from
-  another address, add it to `ALLOWED_ORIGINS`: the backend logs
-  `Rejected WebSocket from origin ...` when it is missing.
+- **Stuck on "Connecting" or "Disconnected"**: the backend is down or `NEXT_PUBLIC_WS_URL`
+  is wrong. Use `ws://localhost:8000`, without `/ws` or a trailing slash. After 5
+  failed retries (or immediately on origin rejection, close code `1008`), auto-retry
+  stops. If you serve the frontend from another address, add it to `ALLOWED_ORIGINS`:
+  the backend logs `Rejected WebSocket from origin ...` when it is missing.
 - **"Add a model key to start"** in the Live tab, or grey Groq / Gemini chips in
   the top bar: set `GROQ_API_KEY` and/or `GEMINI_API_KEY` in
   `agentsphere/backend/.env` and restart the backend.
-- **`model ... not available`**: run `python check_llm.py` to see which models
-  each key can use. The router substitutes an available model on the same
-  provider, then falls back to the other provider.
+- **`Warning: <ref> is not available to this key; using <sub>.`**: run
+  `python check_llm.py` to see which models each key can use. The router
+  substitutes an available model on the same provider, then falls back to the
+  other provider.
 - **A step shows a "fallback" badge**: its first model failed (rate limit,
   outage, stall) and the other provider answered. The terminal says why.
-- **Warning about the `vector` extension**: harmless. Memory search uses
-  Postgres full-text search, so pgvector is not needed.
-- **A run waits forever**: a node is pending approval. Approve or deny it in
-  the output panel or on the graph node.
+- **Memory search setup**: `memory_archivist` uses Postgres full-text search, so
+  `pgvector` is not required.
+- **A run waits forever**: a node or tool call is pending approval. Approve, deny,
+  or stop it in the output panel, the run progress bar, or on the graph node.

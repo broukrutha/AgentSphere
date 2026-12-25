@@ -42,6 +42,18 @@ NON_CODING_BOUNDARY = (
     + " Write plain markdown (headings, lists, tables). Do not add file headings or "
     "fenced blocks; your output is saved as a markdown document automatically."
 )
+REVIEW_BOUNDARY = (
+    "\n\nCRITICAL: You are a code reviewer and QA specialist, NOT a project scaffolder. "
+    "Write plain markdown (headings, lists, tables). Concise inline code snippets or short "
+    "patch examples are allowed when giving concrete fixes, but do not emit standalone "
+    "source-file headings (`### path/file.ext`) or full-file rewrites."
+)
+COMMUNICATIONS_BOUNDARY = (
+    "\n\nCRITICAL: You are a communications and documentation writer, NOT a software engineer. "
+    "Write clear markdown prose (headings, lists, tables). Short usage examples or CLI commands "
+    "are allowed when drafting docs or READMEs, but do not emit standalone source-file headings "
+    "(`### path/file.ext`) or full implementations."
+)
 CODING_BOUNDARY = (
     "\n\nCRITICAL: You are a pure software engineer. DO NOT write planning documents, "
     "research briefs, or conversational filler. Output ONLY code files. " + _FILE_RULE
@@ -54,6 +66,8 @@ DESIGNER_BOUNDARY = (
 
 _ALL_BOUNDARIES = [
     NON_CODING_BOUNDARY,
+    REVIEW_BOUNDARY,
+    COMMUNICATIONS_BOUNDARY,
     CODING_BOUNDARY,
     DESIGNER_BOUNDARY,
     _LEGACY_NON_CODING,
@@ -66,6 +80,10 @@ def boundary_for(agent_name: str) -> str:
         return CODING_BOUNDARY
     if agent_name == "designer_architect":
         return DESIGNER_BOUNDARY
+    if agent_name == "qa_reviewer":
+        return REVIEW_BOUNDARY
+    if agent_name == "communications":
+        return COMMUNICATIONS_BOUNDARY
     return NON_CODING_BOUNDARY
 
 
@@ -100,12 +118,13 @@ AGENT_REGISTRY = {
 }
 
 _MEMORY_PROMPT = (
-    "You retrieve relevant historical context for this workspace from the vector store. "
-    "No language model is called."
+    "You retrieve relevant historical context for this workspace from "
+    "workspace history (Postgres full-text search). No language model is called."
 )
+MEMORY_SYSTEM_PROMPT = _MEMORY_PROMPT
 
 AGENT_DEFAULTS = {
-    "web_researcher": {"system_prompt": apply_boundary("web_researcher", WEB_RESEARCHER_SYSTEM_PROMPT), "model": WEB_RESEARCHER_MODEL_ID, "temperature": 0.4, "tools": []},
+    "web_researcher": {"system_prompt": apply_boundary("web_researcher", WEB_RESEARCHER_SYSTEM_PROMPT), "model": WEB_RESEARCHER_MODEL_ID, "temperature": 0.3, "tools": []},
     "coder": {"system_prompt": apply_boundary("coder", CODER_SYSTEM_PROMPT), "model": CODER_MODEL_ID, "temperature": 0.1, "tools": []},
     "data_analyst": {"system_prompt": apply_boundary("data_analyst", DATA_ANALYST_SYSTEM_PROMPT), "model": DATA_ANALYST_MODEL_ID, "temperature": 0.3, "tools": []},
     "communications": {"system_prompt": apply_boundary("communications", COMMUNICATIONS_SYSTEM_PROMPT), "model": COMMUNICATIONS_MODEL_ID, "temperature": 0.6, "tools": []},
@@ -113,5 +132,5 @@ AGENT_DEFAULTS = {
     "file_manager": {"system_prompt": apply_boundary("file_manager", FILE_MANAGER_SYSTEM_PROMPT), "model": FILE_MANAGER_MODEL_ID, "temperature": 0.2, "tools": []},
     "strategist": {"system_prompt": apply_boundary("strategist", STRATEGIST_SYSTEM_PROMPT), "model": STRATEGIST_MODEL_ID, "temperature": 0.6, "tools": []},
     "qa_reviewer": {"system_prompt": apply_boundary("qa_reviewer", QA_REVIEWER_SYSTEM_PROMPT), "model": QA_REVIEWER_MODEL_ID, "temperature": 0.1, "tools": []},
-    "memory_archivist": {"system_prompt": _MEMORY_PROMPT, "model": DEFAULT_FAST_MODEL, "temperature": 0.2, "tools": []},
+    "memory_archivist": {"system_prompt": MEMORY_SYSTEM_PROMPT, "model": DEFAULT_FAST_MODEL, "temperature": 0.2, "tools": []},
 }

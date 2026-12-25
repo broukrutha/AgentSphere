@@ -8,7 +8,11 @@ database, so it is safe to run before the backend is set up.
 import asyncio
 import time
 
-from core.llm import (
+from dotenv import load_dotenv
+
+load_dotenv()
+
+from core.llm import (  # noqa: E402
     ChatRequest,
     LLMError,
     chat,
@@ -17,14 +21,15 @@ from core.llm import (
     provider_status,
     tier_model,
 )
-from core.research import _search_gemini, _search_groq, search_backends
+from core.research import _search_gemini, _search_groq, search_backends  # noqa: E402
 
 
-def _line(ok: bool, label: str, detail: str) -> None:
+def _line(ok: bool, label: str, detail: str) -> bool:
     print(f"{'OK  ' if ok else 'FAIL'} {label:<28} {detail}")
+    return ok
 
 
-async def _ping(provider: str, tier: str) -> None:
+async def _ping(provider: str, tier: str) -> bool:
     ref = tier_model(provider, tier)
     started = time.perf_counter()
     try:
@@ -38,20 +43,24 @@ async def _ping(provider: str, tier: str) -> None:
             fallback=False,
         )
         ms = int((time.perf_counter() - started) * 1000)
-        _line(True, f"{provider} {tier}", f"{ref.id} -> {result.text.strip()[:40]!r} in {ms} ms")
+        return _line(True, f"{provider} {tier}", f"{ref.id} -> {result.text.strip()[:40]!r} in {ms} ms")
     except LLMError as exc:
-        _line(False, f"{provider} {tier}", f"{ref.id} -> {exc.short()}")
+        return _line(False, f"{provider} {tier}", f"{ref.id} -> {exc.short()}")
 
 
-async def _search(backend: str) -> None:
+async def _search(backend: str) -> bool:
     started = time.perf_counter()
     try:
         search = _search_gemini if backend == "gemini" else _search_groq
         text, sources, _supports, _tokens = await search("Latest stable Python release")
         ms = int((time.perf_counter() - started) * 1000)
-        _line(bool(text), f"{backend} grounded search", f"{len(sources)} sources in {ms} ms")
+        if not text:
+            return _line(False, f"{backend} grounded search", f"empty response in {ms} ms")
+        if not sources:
+            return _line(False, f"{backend} grounded search", f"0 sources returned (warning) in {ms} ms")
+        return _line(True, f"{backend} grounded search", f"{len(sources)} sources in {ms} ms")
     except LLMError as exc:
-        _line(False, f"{backend} grounded search", exc.short())
+        return _line(False, f"{backend} grounded search", exc.short())
 
 
 async def main() -> int:
@@ -59,6 +68,7 @@ async def main() -> int:
     if not providers:
         print("No provider key found. Set GROQ_API_KEY and/or GEMINI_API_KEY in backend/.env.")
         return 1
+    failures = 0
     for name, info in provider_status().items():
         state = "key found" if info["configured"] else f"no key ({info['key_env']})"
         print(f"{name:<7} {state:<28} fast={info['fast']} strong={info['strong']}")
@@ -66,16 +76,19 @@ async def main() -> int:
     for provider in providers:
         try:
             models = sorted(await get_provider(provider).list_models())
-            _line(True, f"{provider} models", f"{len(models)} available, e.g. {', '.join(models[:6])}")
+            if not _line(True, f"{provider} models", f"{len(models)} available, e.g. {', '.join(models[:6])}"):
+                failures += 1
         except LLMError as exc:
             _line(False, f"{provider} models", exc.short())
+            failures += 1
         for tier in ("fast", "strong"):
-            await _ping(provider, tier)
+            if not await _ping(provider, tier):
+                failures += 1
     for backend in search_backends():
-        await _search(backend)
-    return 0
+        if not await _search(backend):
+            failures += 1
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":
-    # core.common (imported through core.research) loads backend/.env.
     raise SystemExit(asyncio.run(main()))

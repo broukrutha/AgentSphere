@@ -3,7 +3,7 @@ from core.common import AgentResult, DEFAULT_GEMINI_MODEL
 from core.research import deep_research
 from core.state import WorkspaceState
 
-# Gemini answers the synthesis; searches use Gemini + Google Search grounding.
+# Gemini answers the synthesis; searches use Gemini + Google Search grounding (or Groq Compound fallback).
 MODEL_ID = DEFAULT_GEMINI_MODEL
 SYSTEM_PROMPT = (
     "You are the Web Researcher specialist in AgentSphere. "

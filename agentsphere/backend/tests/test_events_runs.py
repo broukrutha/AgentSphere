@@ -95,30 +95,64 @@ def test_delta_stream_batches_by_size(emitted):
     assert [e["text"] for e in emitted] == ["abcdefghij", "k"]
 
 
-def test_delta_stream_flushes_text_left_before_a_pause(emitted):
+def test_delta_stream_flushes_on_timer_deterministically(emitted, monkeypatch):
     async def go():
+        scheduled = []
+
+        class FakeHandle:
+            def __init__(self, cb):
+                self.cb = cb
+                self.cancelled = False
+
+            def cancel(self):
+                self.cancelled = True
+
+        loop = asyncio.get_running_loop()
+        orig_call_later = loop.call_later
+
+        def fake_call_later(delay, cb, *args):
+            handle = FakeHandle(lambda: cb(*args))
+            scheduled.append((delay, handle))
+            return handle
+
+        monkeypatch.setattr(loop, "call_later", fake_call_later)
         token = events.bind("coder")
         try:
-            ds = events.DeltaStream(interval=0.02, max_chars=1000)
-            await ds("first")          # within the interval of creation: buffered
+            ds = events.DeltaStream(interval=10.0, max_chars=1000)
+            await ds("first")          # buffered and scheduled
             assert emitted == []
-            await asyncio.sleep(0.06)  # model pauses; the timer flushes anyway
+            assert len(scheduled) == 1
+            scheduled[0][1].cb()       # fire the scheduled callback deterministically
             assert [e["text"] for e in emitted] == ["first"]
             await ds("")               # empty chunks are ignored
+            ds.close()
         finally:
+            monkeypatch.setattr(loop, "call_later", orig_call_later)
             events.unbind(token)
 
     asyncio.run(go())
 
 
-def test_delta_stream_reset_drops_the_buffer_and_cancels_the_timer(emitted):
+def test_delta_stream_reset_and_close_cancel_pending_timer(emitted):
     async def go():
         token = events.bind("coder")
         try:
-            ds = events.DeltaStream(interval=0.02, max_chars=1000)
+            ds = events.DeltaStream(interval=60.0, max_chars=1000)
             await ds("thinking out loud")
+            timer = ds._timer
+            assert timer is not None and not timer.cancelled()
             ds.reset("tool_round")
-            await asyncio.sleep(0.05)
+            assert timer.cancelled()
+            assert ds._timer is None
+
+            await ds("more")
+            timer2 = ds._timer
+            assert timer2 is not None and not timer2.cancelled()
+            ds.close()
+            assert timer2.cancelled()
+            await ds("after close")
+            ds.flush()
+            ds.reset("ignored")
         finally:
             events.unbind(token)
 
@@ -149,6 +183,81 @@ def test_channel_records_statuses_and_live_text():
 
     asyncio.run(ch.publish({"type": "NODE_UPDATE", "node": "coder", "status": "completed"}))
     assert ch.running_nodes == set() and ch.live_text == {}
+
+
+def test_channel_seq_no_mutation_compaction_and_terminal_cleanup():
+    from core import runs as runs_mod
+
+    ch = RunChannel("w")
+    live_got = []
+
+    async def listener(ev):
+        live_got.append(ev)
+
+    ch.subscribers.add(listener)
+    big = "A" * (runs_mod.MAX_REPLAY_FIELD_CHARS + 100)
+    raw = {"type": "NODE_UPDATE", "node": "coder", "status": "running", "artifact": big}
+
+    async def go():
+        await ch.publish(raw)
+        assert "seq" not in raw and "ts" not in raw  # caller dict not mutated
+        assert live_got[0]["artifact"] == big        # live subscriber gets full payload
+        assert live_got[0]["seq"] == 1
+        assert "artifact" not in ch.events[0]
+        assert ch.events[0]["artifact_truncated"] is True
+
+        await ch.publish({"type": "NODE_UPDATE", "status": "running"})  # missing node ignored safely
+        assert ch.running_nodes == {"coder"}
+        await ch.publish({"type": "NODE_STREAM", "node": "coder", "delta": "x" * (runs_mod.MAX_LIVE_CHARS + 50)})
+        assert len(ch.live_text["coder"]) == runs_mod.MAX_LIVE_CHARS
+        await ch.publish({"type": "RUN_STATUS", "status": "cancelled"})
+        assert ch.running_nodes == set() and ch.live_text == {}
+
+        prev_seq = ch.seq
+        ch.clear_replay()
+        assert ch.events == [] and ch.seq == prev_seq
+
+    asyncio.run(go())
+
+
+def test_channel_subscribe_with_replay_has_no_gaps_or_dups_and_drops_slow_client():
+    from core import runs as runs_mod
+
+    ch = RunChannel("w")
+    got = []
+
+    async def good(ev):
+        got.append(ev)
+
+    async def go():
+        await ch.publish({"type": "NODE_UPDATE", "node": "orchestrator", "status": "completed"})
+        await ch.publish({"type": "NODE_STREAM", "node": "coder", "delta": "ab"})
+        _, writer = await ch.subscribe_with_replay(good)
+        await ch.publish({"type": "NODE_UPDATE", "node": "coder", "status": "completed"})
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        ch.unsubscribe(good)
+        await writer
+
+        seqs = [e.get("seq") for e in got if not e.get("replay")]
+        assert seqs == [3]
+        assert [e["type"] for e in got] == ["NODE_UPDATE", "NODE_STREAM", "NODE_UPDATE"]
+
+        # Slow subscriber whose bounded queue overflows is dropped without blocking publish().
+        gate = asyncio.Event()
+
+        async def slow(_ev):
+            await gate.wait()
+
+        _, slow_writer = await ch.subscribe_with_replay(slow)
+        for i in range(runs_mod.SUBSCRIBER_QUEUE_SIZE + 10):
+            await ch.publish({"type": "NODE_ACTIVITY", "node": "coder", "label": str(i)})
+        assert slow not in ch.subscribers
+        gate.set()
+        with pytest.raises(asyncio.CancelledError):
+            await slow_writer
+
+    asyncio.run(go())
 
 
 def test_channel_fans_out_and_drops_dead_subscribers():
@@ -207,6 +316,34 @@ def test_one_run_per_workspace_and_cancel():
         return cancelled
 
     assert asyncio.run(go()) == ["w"]
+
+
+def test_cancel_propagates_when_caller_is_cancelled():
+    mgr = RunManager()
+
+    async def go():
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def stubborn(_ch):
+            started.set()
+            try:
+                await asyncio.sleep(10)
+            except asyncio.CancelledError:
+                await release.wait()
+                raise
+
+        mgr.start("w", stubborn, fresh=True)
+        await started.wait()
+        canceller = asyncio.create_task(mgr.cancel("w"))
+        await asyncio.sleep(0)
+        canceller.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await canceller
+        release.set()
+        await asyncio.sleep(0)
+
+    asyncio.run(go())
 
 
 def test_fresh_start_clears_history_but_resume_keeps_it():

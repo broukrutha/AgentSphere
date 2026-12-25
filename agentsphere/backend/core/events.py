@@ -86,10 +86,11 @@ class DeltaStream:
         self._size = 0
         self._last = time.monotonic()
         self._timer: Optional[asyncio.TimerHandle] = None
+        self._closed = False
         self.total_chars = 0
 
     async def __call__(self, text: str) -> None:
-        if not text:
+        if not text or self._closed:
             return
         self._buf.append(text)
         self._size += len(text)
@@ -99,7 +100,7 @@ class DeltaStream:
             self.flush()
         elif self._timer is None:
             # Context (graph writer, node binding) is copied into the callback.
-            self._timer = asyncio.get_running_loop().call_later(self.interval - waited, self.flush)
+            self._timer = asyncio.get_running_loop().call_later(max(0.0, self.interval - waited), self.flush)
 
     def _cancel_timer(self) -> None:
         if self._timer is not None:
@@ -108,6 +109,8 @@ class DeltaStream:
 
     def flush(self) -> None:
         self._cancel_timer()
+        if self._closed:
+            return
         if self._buf:
             emit({"kind": "delta", "text": "".join(self._buf)})
             self._buf.clear()
@@ -118,4 +121,14 @@ class DeltaStream:
         self._cancel_timer()
         self._buf.clear()
         self._size = 0
-        emit({"kind": "reset", "reason": reason})
+        if not self._closed:
+            emit({"kind": "reset", "reason": reason})
+
+    def close(self, *, flush: bool = False) -> None:
+        """Cancel any pending timer and prevent any further flushes."""
+        if flush and not self._closed:
+            self.flush()
+        self._closed = True
+        self._cancel_timer()
+        self._buf.clear()
+        self._size = 0

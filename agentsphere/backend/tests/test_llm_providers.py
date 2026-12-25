@@ -242,6 +242,7 @@ def test_gemini_reuses_raw_parts_for_thought_signatures():
 
 
 def test_gemini_config_for_search_tools_json_and_thinking(monkeypatch):
+    monkeypatch.setenv("GEMINI_THINKING", "low")
     msgs = [{"role": "system", "content": "sys"}, {"role": "user", "content": "u"}]
     search = gp.build_config("gemini-flash-latest", ChatRequest(messages=msgs, json_mode=True, web_search=True))
     assert search.tools[0].google_search is not None
@@ -301,9 +302,9 @@ def test_gemini_grounding_metadata_is_parsed():
     assert gp.parse_grounding(NS(grounding_chunks=[], grounding_supports=[], web_search_queries=[])) is None
 
 
-def gemini_chunk(parts=(), finish=None, usage=None, grounding=None):
+def gemini_chunk(parts=(), finish=None, usage=None, grounding=None, prompt_feedback=None):
     cand = NS(content=NS(parts=list(parts)), finish_reason=finish, grounding_metadata=grounding)
-    return NS(candidates=[cand], usage_metadata=usage)
+    return NS(candidates=[cand], usage_metadata=usage, prompt_feedback=prompt_feedback)
 
 
 class FakeGenai:
@@ -324,7 +325,8 @@ class FakeGenai:
         return AsyncIter(self.listed)
 
 
-def test_gemini_streams_text_skips_thoughts_and_maps_finish():
+def test_gemini_streams_text_skips_thoughts_and_maps_finish(monkeypatch):
+    monkeypatch.setenv("GEMINI_THINKING", "low")
     client = FakeGenai([
         gemini_chunk([NS(text="secret reasoning", thought=True, function_call=None)]),
         gemini_chunk([NS(text="Hello ", thought=None, function_call=None)]),
@@ -341,7 +343,8 @@ def test_gemini_streams_text_skips_thoughts_and_maps_finish():
     assert len(result.raw_parts) == 2
 
 
-def test_gemini_function_calls_and_grounding():
+def test_gemini_function_calls_and_grounding(monkeypatch):
+    monkeypatch.setenv("GEMINI_THINKING", "low")
     fc = NS(id=None, name="web__search", args={"q": "x"})
     meta = NS(grounding_chunks=[NS(web=NS(uri="https://v/1", title="a.com", domain=None))],
               grounding_supports=[], web_search_queries=["x"])
@@ -354,7 +357,8 @@ def test_gemini_function_calls_and_grounding():
     assert client.calls[0][1] == [" "]        # an empty conversation still sends valid contents
 
 
-def test_gemini_safety_block_without_output_is_an_error():
+def test_gemini_safety_block_without_output_is_an_error(monkeypatch):
+    monkeypatch.setenv("GEMINI_THINKING", "low")
     client = FakeGenai([gemini_chunk([], finish="SAFETY")])
     with pytest.raises(LLMError) as err:
         run(gp.GeminiProvider(lambda: client).stream("gemini-flash-latest", ChatRequest(messages=[]), None, None))
@@ -364,6 +368,7 @@ def test_gemini_safety_block_without_output_is_an_error():
 def test_gemini_retries_without_thinking_when_the_model_rejects_it(monkeypatch):
     from google.genai import errors
 
+    monkeypatch.setenv("GEMINI_THINKING", "low")
     monkeypatch.setattr(gp, "_NO_THINKING", set())
     rejected = errors.ClientError(400, {"error": {"code": 400, "status": "INVALID_ARGUMENT",
                                                   "message": "Thinking level is not supported for this model."}})
@@ -373,7 +378,7 @@ def test_gemini_retries_without_thinking_when_the_model_rejects_it(monkeypatch):
     assert result.text == "ok"
     assert client.calls[0][2].thinking_config is not None
     assert client.calls[1][2].thinking_config is None
-    assert "gemini-x-lite" in gp._NO_THINKING        # remembered for later calls
+    assert ("gemini-x-lite", "low") in gp._NO_THINKING        # remembered per (model_id, mode)
 
 
 def test_gemini_classifies_sdk_errors():
@@ -409,3 +414,275 @@ def test_gemini_missing_key_is_reported(monkeypatch):
     with pytest.raises(LLMError) as err:
         run(gp.GeminiProvider().stream("gemini-flash-latest", ChatRequest(messages=[]), None, None))
     assert err.value.kind == "no_key"
+
+
+# --- Audit regression tests -----------------------------------------------------------
+
+def test_think_filter_unicode_expansion_and_whitespace_alignment():
+    # Turkish capital dotted I expands from 1 char to 2 chars under .lower().
+    f = ThinkFilter()
+    chunks = ["İstanbul <think>İİİ</think>", "\n\nAnswer", " after"]
+    out = "".join(f.feed(c) for c in chunks) + f.flush()
+    assert out == "İstanbul Answer after"
+    assert strip_think("İstanbul <think>İİİ</think>\n\nAnswer after") == "İstanbul Answer after"
+
+    # Leading whitespace after </think> is stripped even across chunk boundaries.
+    f2 = ThinkFilter()
+    assert (f2.feed("<think>a</think>") + f2.feed("   ") + f2.feed("\nNext") + f2.flush()) == "Next"
+
+    # Mid-response think block strips whitespace after </think>, matching strip_think.
+    f3 = ThinkFilter()
+    raw = "Para 1.\n\n<think>hmm</think>\n\nPara 2."
+    assert (f3.feed("Para 1.\n\n<think>hmm</think>") + f3.feed("\n\nPara 2.") + f3.flush()) == strip_think(raw)
+
+
+def test_groq_tool_call_parse_error_index_none_and_skip_empty_name():
+    def tc(index, id=None, name=None, args=None):
+        return NS(index=index, id=id, function=NS(name=name, arguments=args))
+
+    client = FakeGroqClient([
+        groq_chunk(tool_calls=[
+            tc(None, "c0", "bad_json", "{truncated"),
+            tc(None, "c1", "non_dict", "[1, 2]"),
+            tc(None, "c2", "", "{}"),
+        ], finish="tool_calls"),
+    ])
+    result = run(qp.GroqProvider(lambda: client).stream("m", ChatRequest(messages=[]), None, None))
+    assert [c.name for c in result.tool_calls] == ["bad_json", "non_dict"]
+    assert result.tool_calls[0].arguments == {} and result.tool_calls[0].parse_error
+    assert "Invalid JSON arguments" in result.tool_calls[0].parse_error
+    assert result.tool_calls[1].arguments == {} and "expected object" in result.tool_calls[1].parse_error
+
+
+def test_groq_stream_and_client_close_and_callback_isolation():
+    closed = {"stream": 0, "client": 0}
+
+    class ClosingStream(AsyncIter):
+        async def close(self):
+            closed["stream"] += 1
+
+    class ClosingClient(FakeGroqClient):
+        async def _create(self, **kwargs):
+            return ClosingStream(self._chunks)
+
+        async def close(self):
+            closed["client"] += 1
+
+    client = ClosingClient([groq_chunk("hi", finish="stop")])
+    provider = qp.GroqProvider(lambda: client)
+
+    async def boom(_text):
+        raise ValueError("ui bug")
+
+    with pytest.raises(ValueError, match="ui bug"):
+        run(provider.stream("m", ChatRequest(messages=[]), boom, None))
+    assert closed["stream"] == 1
+    run(provider.aclose())
+    assert closed["client"] == 1
+
+
+def test_groq_classify_413_decommissioned_httpx_and_retry_after_date():
+    import groq
+    from datetime import datetime, timedelta, timezone
+    from email.utils import format_datetime
+
+    assert qp.classify(_status_error(groq.APIStatusError, 413, "Request too large for tool call")).kind == "bad_request"
+    assert qp.classify(_status_error(groq.APIStatusError, 413, "TPM limit exceeded (tokens per minute)")).kind == "rate_limit"
+    assert qp.classify(_status_error(groq.BadRequestError, 400, "The model was model_decommissioned")).kind == "model_missing"
+    assert qp.classify(httpx.WriteTimeout("w")).kind == "timeout"
+    assert qp.classify(httpx.ConnectError("c")).kind == "unavailable"
+    assert qp.classify(_status_error(groq.RateLimitError, 429, "slow", {"Retry-After": "nan"})).retry_after is None
+
+    future = datetime.now(timezone.utc) + timedelta(seconds=30)
+    ra = qp.classify(_status_error(groq.RateLimitError, 429, "slow", {"Retry-After": format_datetime(future)}))
+    assert ra.retry_after is not None and 20.0 <= ra.retry_after <= 35.0
+    assert qp._domain("https://WWW.Example.COM:8443/path?q=1") == "example.com"
+
+
+def test_groq_clean_messages_none_args_and_list_models_dict():
+    cleaned = qp._clean_messages([{
+        "role": "assistant", "content": "",
+        "tool_calls": [{"id": "c1", "function": {"name": "t", "arguments": None}}],
+    }])
+    assert cleaned[0]["tool_calls"][0]["function"]["arguments"] == "{}"
+
+    class DictModelsClient(FakeGroqClient):
+        async def _list(self):
+            return {"data": [{"id": "m1"}, {"id": ""}, {}]}
+
+    assert run(qp.GroqProvider(lambda: DictModelsClient()).list_models()) == ["m1"]
+
+
+def test_groq_client_invalidated_on_env_change(monkeypatch):
+    created = []
+
+    class DummyAsyncGroq:
+        def __init__(self, **kwargs):
+            created.append(kwargs)
+
+    fake_mod = NS(AsyncGroq=DummyAsyncGroq)
+    monkeypatch.setitem(__import__("sys").modules, "groq", fake_mod)
+    monkeypatch.setenv("GROQ_API_KEY", "k1")
+    monkeypatch.delenv("GROQ_BASE_URL", raising=False)
+    p = qp.GroqProvider()
+    p._get_client()
+    p._get_client()
+    assert len(created) == 1
+    monkeypatch.setenv("GROQ_API_KEY", "k2")
+    p._get_client()
+    assert len(created) == 2
+    monkeypatch.setenv("GROQ_BASE_URL", "https://proxy.example")
+    p._get_client()
+    assert len(created) == 3
+
+
+def test_gemini_tightened_400_and_retry_delay_and_thinking_cap(monkeypatch):
+    from google.genai import errors
+
+    def client_error(code, message, status="INVALID_ARGUMENT"):
+        return errors.ClientError(code, {"error": {"code": code, "message": message, "status": status}})
+
+    assert gp.classify(client_error(400, "Invalid JSON payload received.")).kind == "bad_request"
+    assert gp.classify(client_error(400, "Invalid tool schema property type")).kind == "bad_request"
+    assert gp.classify(client_error(400, "search query malformed")).kind == "bad_request"
+    assert gp.classify(client_error(400, "Thinking budget must be <= 24576")).kind == "unsupported_thinking"
+    err_429 = client_error(429, "Quota exceeded. retryDelay: 4.5s", "RESOURCE_EXHAUSTED")
+    assert gp.classify(err_429).retry_after == 4.5
+
+    monkeypatch.setenv("GEMINI_THINKING", "low")
+    gp.reset_caches()
+    assert gp.thinking_config("gemini-2.5-flash", max_tokens=512) is None
+    assert gp.thinking_config("gemini-2.5-flash", max_tokens=600).thinking_budget == 344
+    assert gp.thinking_config("gemini-2.5-flash", max_tokens=2048).thinking_budget == 512
+
+
+def test_gemini_prompt_feedback_block_malformed_fc_grounding_merge_and_close(monkeypatch):
+    monkeypatch.setenv("GEMINI_THINKING", "low")
+    closed = {"stream": 0, "pager": 0}
+
+    class ClosingIter(AsyncIter):
+        def __init__(self, items, key):
+            super().__init__(items)
+            self._key = key
+
+        async def aclose(self):
+            closed[self._key] += 1
+
+    class ClosingGenai(FakeGenai):
+        async def _stream(self, *, model, contents, config):
+            out = self.responses.pop(0)
+            return ClosingIter(out, "stream")
+
+        async def _list(self):
+            return ClosingIter(self.listed, "pager")
+
+    # prompt_feedback.block_reason with no output -> bad_request
+    c1 = ClosingGenai([NS(candidates=[], usage_metadata=None, prompt_feedback=NS(block_reason="SAFETY"))])
+    with pytest.raises(LLMError) as err:
+        run(gp.GeminiProvider(lambda: c1).stream("gemini-flash-latest", ChatRequest(messages=[]), None, None))
+    assert err.value.kind == "bad_request"
+    assert closed["stream"] == 1
+
+    # MALFORMED_FUNCTION_CALL with empty output -> bad_request
+    c2 = ClosingGenai([gemini_chunk([], finish="MALFORMED_FUNCTION_CALL")])
+    with pytest.raises(LLMError) as err:
+        run(gp.GeminiProvider(lambda: c2).stream("gemini-flash-latest", ChatRequest(messages=[]), None, None))
+    assert err.value.kind == "bad_request"
+
+    # Grounding metadata merges across chunks + tool_use_prompt_token_count included
+    gm1 = NS(
+        grounding_chunks=[NS(web=NS(uri="https://www.example.com/a", title=None, domain=None))],
+        grounding_supports=[],
+        web_search_queries=["q1"],
+    )
+    gm2 = NS(
+        grounding_chunks=[],
+        grounding_supports=[NS(segment=NS(end_index=5), grounding_chunk_indices=[0, True])],
+        web_search_queries=["q2"],
+    )
+    c3 = ClosingGenai([
+        gemini_chunk([NS(text="Hello", thought=None, function_call=None)], grounding=gm1),
+        gemini_chunk([], grounding=gm2, finish="STOP",
+                     usage=NS(prompt_token_count=3, tool_use_prompt_token_count=2,
+                              candidates_token_count=4, thoughts_token_count=1, total_token_count=0)),
+    ])
+    res = run(gp.GeminiProvider(lambda: c3).stream("gemini-flash-latest", ChatRequest(messages=[]), None, None))
+    assert res.grounding is not None
+    assert [(s.url, s.domain) for s in res.grounding.sources] == [("https://www.example.com/a", "example.com")]
+    assert res.grounding.supports == [(5, [0])]  # bool True rejected
+    assert res.grounding.queries == ["q1", "q2"]
+    assert res.usage.prompt_tokens == 5
+    assert res.usage.total_tokens == 10
+
+    # List pager closed cleanly
+    c3.listed = [NS(name="models/gemini-2.5-flash", supported_actions=["generateContent"])]
+    assert run(gp.GeminiProvider(lambda: c3).list_models()) == ["gemini-2.5-flash"]
+    assert closed["pager"] == 1
+
+
+def test_gemini_parse_grounding_rejects_non_http_and_bool():
+    meta = NS(
+        grounding_chunks=[
+            NS(web=NS(uri="javascript:alert(1)", title="bad", domain=None)),
+            NS(web=NS(uri="https://docs.example.org/p", title="Docs", domain=None)),
+        ],
+        grounding_supports=[NS(segment=NS(end_index=4), grounding_chunk_indices=[True, False, 1])],
+        web_search_queries=[],
+    )
+    g = gp.parse_grounding(meta)
+    assert g.sources[0].url == ""
+    assert (g.sources[1].url, g.sources[1].domain) == ("https://docs.example.org/p", "docs.example.org")
+    assert g.supports == [(4, [1])]
+
+
+def test_gemini_emits_reset_before_retrying_without_thinking_after_partial_output(monkeypatch):
+    monkeypatch.setenv("GEMINI_THINKING", "low")
+    gp.reset_caches()
+    events = []
+    calls = {"n": 0}
+
+    class PartialThenFail(FakeGenai):
+        async def _stream(self, *, model, contents, config):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                async def gen():
+                    yield gemini_chunk([NS(text="partial", thought=None, function_call=None)])
+                    raise LLMError("thinking rejected", kind="unsupported_thinking")
+                return gen()
+            return AsyncIter([gemini_chunk([NS(text="clean", thought=None, function_call=None)], finish="STOP")])
+
+    async def on_event(ev):
+        events.append(ev)
+
+    seen, on_delta = collect()
+    res = run(gp.GeminiProvider(lambda: PartialThenFail()).stream(
+        "gemini-x-test", ChatRequest(messages=[]), on_delta, None, on_event=on_event))
+    assert res.text == "clean"
+    assert events == [{"kind": "reset", "reason": "unsupported_thinking", "model": "gemini:gemini-x-test"}]
+    gp.reset_caches()
+
+
+def test_gemini_callback_error_not_classified_and_env_nan_timeout_safe(monkeypatch):
+    monkeypatch.setenv("GEMINI_THINKING", "low")
+    monkeypatch.setenv("LLM_REQUEST_TIMEOUT", "nan")
+    assert gp._env_timeout() == 180.0
+
+    client = FakeGenai([gemini_chunk([NS(text="ok", thought=None, function_call=None)], finish="STOP")])
+
+    async def bad_delta(_text):
+        raise RuntimeError("consumer crashed")
+
+    with pytest.raises(RuntimeError, match="consumer crashed"):
+        run(gp.GeminiProvider(lambda: client).stream("gemini-flash-latest", ChatRequest(messages=[]), bad_delta, None))
+
+
+def test_gemini_grounding_preserves_leading_whitespace_without_think_tag(monkeypatch):
+    monkeypatch.setenv("GEMINI_THINKING", "low")
+    gm = NS(
+        grounding_chunks=[NS(web=NS(uri="https://example.com", title="ex", domain="example.com"))],
+        grounding_supports=[NS(segment=NS(end_index=7), grounding_chunk_indices=[0])],
+        web_search_queries=["q"],
+    )
+    client = FakeGenai([gemini_chunk([NS(text="  Hello", thought=None, function_call=None)], finish="STOP", grounding=gm)])
+    res = run(gp.GeminiProvider(lambda: client).stream("gemini-flash-latest", ChatRequest(messages=[]), None, None))
+    assert res.text == "  Hello"

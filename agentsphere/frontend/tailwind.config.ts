@@ -6,6 +6,7 @@ const config: Config = {
     "./app/**/*.{ts,tsx}",
     "./components/**/*.{ts,tsx}",
     "./hooks/**/*.{ts,tsx}",
+    "./lib/**/*.{ts,tsx}",
   ],
   theme: {
     extend: {
@@ -17,6 +18,8 @@ const config: Config = {
         accent: {
           DEFAULT: "#7c3aed",
           soft: "#a78bfa",
+          surface: "#ede9fe",
+          strong: "#6d28d9",
           dim: "#5b21b6",
         },
         status: {
@@ -32,7 +35,7 @@ const config: Config = {
       },
       boxShadow: {
         glow: "0 6px 16px -6px rgba(124, 58, 237, 0.45)",
-        card: "0 1px 0 rgba(255,255,255,0.02) inset, 0 8px 24px rgba(0,0,0,0.35)",
+        card: "0 1px 2px rgba(15, 23, 42, 0.04), 0 14px 32px -18px rgba(15, 23, 42, 0.24), 0 6px 18px -14px rgba(76, 29, 149, 0.12)",
       },
       keyframes: {
         pulseDot: {
@@ -40,9 +43,9 @@ const config: Config = {
           "50%": { opacity: "0.7", boxShadow: "0 0 0 6px rgba(16,185,129,0)" },
         },
         pulseRing: {
-          "0%": { boxShadow: "0 0 0 0 rgba(56,189,248,0.45)" },
-          "70%": { boxShadow: "0 0 0 10px rgba(56,189,248,0)" },
-          "100%": { boxShadow: "0 0 0 0 rgba(56,189,248,0)" },
+          "0%": { boxShadow: "0 0 0 0 rgba(124, 58, 237, 0.45)" },
+          "70%": { boxShadow: "0 0 0 10px rgba(124, 58, 237, 0)" },
+          "100%": { boxShadow: "0 0 0 0 rgba(124, 58, 237, 0)" },
         },
       },
       animation: {

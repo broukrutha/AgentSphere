@@ -5,12 +5,14 @@ from __future__ import annotations
 import re
 
 _OPEN, _CLOSE = "<think>", "</think>"
-_THINK_RE = re.compile(r"<think>.*?(?:</think>\s*|$)", re.DOTALL | re.IGNORECASE)
+_OPEN_RE = re.compile(r"<think>", re.IGNORECASE | re.ASCII)
+_CLOSE_RE = re.compile(r"</think>", re.IGNORECASE | re.ASCII)
+_THINK_RE = re.compile(r"<think>.*?(?:</think>\s*|$)", re.DOTALL | re.IGNORECASE | re.ASCII)
 
 
 def strip_think(text: str) -> str:
     """Remove <think>...</think> blocks (and an unclosed trailing one)."""
-    if not text or "<think" not in text.lower():
+    if not text or not _OPEN_RE.search(text):
         return text or ""
     return _THINK_RE.sub("", text).lstrip()
 
@@ -23,7 +25,7 @@ class ThinkFilter:
     def __init__(self) -> None:
         self._inside = False
         self._pending = ""
-        self._started = False
+        self._strip_ws = False
 
     def feed(self, chunk: str) -> str:
         text = self._pending + (chunk or "")
@@ -31,38 +33,48 @@ class ThinkFilter:
         out: list[str] = []
         while text:
             if self._inside:
-                idx = text.lower().find(_CLOSE)
-                if idx == -1:
+                match = _CLOSE_RE.search(text)
+                if match is None:
                     self._pending = _partial_tail(text, _CLOSE)
                     return "".join(out)
-                text = text[idx + len(_CLOSE):].lstrip() if not out else text[idx + len(_CLOSE):]
+                text = text[match.end():]
                 self._inside = False
+                self._strip_ws = True
                 continue
-            idx = text.lower().find(_OPEN)
-            if idx == -1:
+            if self._strip_ws:
+                text = text.lstrip()
+                if not text:
+                    break
+                self._strip_ws = False
+            match = _OPEN_RE.search(text)
+            if match is None:
                 tail = _partial_tail(text, _OPEN)
                 emit = text[: len(text) - len(tail)]
                 self._pending = tail
-                out.append(emit)
+                if emit:
+                    out.append(emit)
                 break
-            out.append(text[:idx])
-            text = text[idx + len(_OPEN):]
+            if match.start() > 0:
+                out.append(text[:match.start()])
+            text = text[match.end():]
             self._inside = True
-        result = "".join(out)
-        if not self._started:
-            result = result.lstrip()
-            self._started = bool(result)
-        return result
+        return "".join(out)
 
     def flush(self) -> str:
         rest, self._pending = self._pending, ""
-        return "" if self._inside else rest
+        if self._inside:
+            return ""
+        if self._strip_ws:
+            rest = rest.lstrip()
+            if rest:
+                self._strip_ws = False
+        return rest
 
 
 def _partial_tail(text: str, tag: str) -> str:
-    """Longest suffix of `text` that is a proper prefix of `tag`."""
-    lowered = text.lower()
+    """Longest ASCII suffix of `text` that is a proper prefix of `tag`."""
     for size in range(min(len(tag) - 1, len(text)), 0, -1):
-        if tag.startswith(lowered[-size:]):
-            return text[-size:]
+        suffix = text[-size:]
+        if suffix.isascii() and tag.startswith(suffix.lower()):
+            return suffix
     return ""

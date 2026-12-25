@@ -10,67 +10,52 @@ import {
   Rocket,
   ScrollText,
   Sparkles,
+  Trash2,
   UploadCloud,
+  X,
   type LucideIcon,
 } from "lucide-react";
-import { useState, type ChangeEvent } from "react";
-import { useRouter } from "next/navigation";
-import type { AgentRole, ProjectStatus, Workspace, WorkspaceEntry } from "@/lib/types";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useEffect, useId, useRef, useState, type ChangeEvent } from "react";
+import { createPortal } from "react-dom";
+import type { Workspace, WorkspaceEntry } from "@/lib/types";
 
 interface LeftDrawerProps {
   workspaces: Workspace[];
   activeWorkspaceId: string;
   onSelectWorkspace: (id: string) => void;
   onNewWorkspace: () => void;
-  onDeleteWorkspace: (id: string) => void;
+  onDeleteWorkspace: (id: string) => void | boolean | Promise<void | boolean>;
   entries: WorkspaceEntry[];
   onImportFiles: (files: File[]) => void;
-  activeFilters: AgentRole[];
-  onToggleFilter: (role: AgentRole) => void;
   onDeploymentClick: () => void;
   onOpenFile: (entry: WorkspaceEntry) => void;
+  onCloseMobile?: () => void;
 }
 
 const REPO_URL = "https://github.com/broukrutha/AgentSphere";
 
-// Primary application navigation.
-const NAV_ITEMS: { id: string; label: string; icon: LucideIcon }[] = [
-  { id: "orchestration", label: "Orchestration", icon: Sparkles },
-  { id: "registry", label: "Agent Registry", icon: ListTree },
-  { id: "workspaces", label: "Workspaces", icon: LayoutGrid },
-  { id: "mcp", label: "MCP Servers", icon: Plug },
+type NavItem =
+  | { id: string; label: string; icon: LucideIcon; href: string }
+  | { id: "deployment"; label: string; icon: LucideIcon; href?: undefined };
+
+const NAV_ITEMS: NavItem[] = [
+  { id: "orchestration", label: "Orchestration", icon: Sparkles, href: "/" },
+  { id: "registry", label: "Agent Registry", icon: ListTree, href: "/agents" },
+  { id: "workspaces", label: "Workspaces", icon: LayoutGrid, href: "/workspaces" },
+  { id: "mcp", label: "MCP Servers", icon: Plug, href: "/mcp" },
   { id: "deployment", label: "Deployment", icon: Rocket },
-  { id: "logs", label: "Logs", icon: ScrollText },
+  { id: "logs", label: "Logs", icon: ScrollText, href: "/logs" },
 ];
 
-const STATUS_DOT: Record<ProjectStatus, string> = {
-  stable: "bg-status-stable",
-  active: "bg-status-running",
-  attention: "bg-status-pending",
-};
-
-// Deterministic, decorative-only project metadata derived from a workspace id
-// — mirrors how the original file already showed a static "$0.00" placeholder.
-// No real version-control or status data exists on the backend for this yet.
-function deriveProjectMeta(id: string): { version: string; status: ProjectStatus } {
-  let hash = 0;
-  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
-  const statuses: ProjectStatus[] = ["stable", "active", "attention"];
-  return {
-    version: `v${1 + (hash % 4)}.${hash % 10}`,
-    status: statuses[hash % statuses.length],
-  };
+function isNavActive(pathname: string, item: Extract<NavItem, { href: string }>): boolean {
+  if (item.href === "/") {
+    return pathname === "/" || pathname.startsWith("/workspace/");
+  }
+  return pathname === item.href || pathname.startsWith(`${item.href}/`);
 }
 
-// UPDATED (req #5): "Registry Filters" and the "+ New Agent" button have been
-// removed from the rendered UI. The Orchestrator picks specialists on its
-// own, so a manual agent-role filter row and a manual "create agent" action
-// were both dead ends that didn't map to anything the backend does.
-//
-// `onNewWorkspace`, `activeFilters`, and `onToggleFilter` are kept in the
-// props signature (unused below) so `page.tsx` doesn't need to change and
-// nothing else that depends on this component's interface breaks; they can
-// be dropped from the signature later if/when page.tsx is cleaned up too.
 export default function LeftDrawer({
   workspaces,
   activeWorkspaceId,
@@ -81,9 +66,63 @@ export default function LeftDrawer({
   onImportFiles,
   onDeploymentClick,
   onOpenFile,
+  onCloseMobile,
 }: LeftDrawerProps) {
-  const [activeNav, setActiveNav] = useState("orchestration");
-  const router = useRouter();
+  const pathname = usePathname() || "/";
+  const [confirmTarget, setConfirmTarget] = useState<Workspace | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const cancelBtnRef = useRef<HTMLButtonElement>(null);
+  const returnFocusRef = useRef<HTMLButtonElement | null>(null);
+  const [portalReady, setPortalReady] = useState(false);
+  const titleId = useId();
+  const descId = useId();
+
+  useEffect(() => {
+    setPortalReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (!confirmTarget) return;
+    const raf = window.requestAnimationFrame(() => {
+      cancelBtnRef.current?.focus();
+    });
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !deleting) {
+        event.preventDefault();
+        setConfirmTarget(null);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [confirmTarget, deleting]);
+
+  const closeConfirm = () => {
+    if (deleting) return;
+    const trigger = returnFocusRef.current;
+    setConfirmTarget(null);
+    window.requestAnimationFrame(() => {
+      trigger?.focus();
+    });
+  };
+
+  const confirmDelete = async () => {
+    if (!confirmTarget || deleting) return;
+    const targetId = confirmTarget.id;
+    setDeleting(true);
+    try {
+      const ok = await onDeleteWorkspace(targetId);
+      if (ok === false) {
+        setDeleting(false);
+        return;
+      }
+      setConfirmTarget(null);
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const handleFileSelection = (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
@@ -93,31 +132,57 @@ export default function LeftDrawer({
 
   return (
     <aside className="flex h-full w-full flex-col overflow-hidden bg-transparent">
-      <nav className="px-3 pt-3">
+      {onCloseMobile && (
+        <div className="flex shrink-0 items-center justify-between border-b border-white/45 px-3 py-2.5 md:hidden">
+          <span className="text-xs font-semibold text-gray-800">Workspace Menu</span>
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            aria-label="Close navigation menu"
+            className="rounded-md p-1.5 text-gray-600 transition-colors hover:bg-white/60 hover:text-gray-900"
+          >
+            <X size={15} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      <nav className="px-3 pt-3" aria-label="Primary navigation">
         <ul className="space-y-0.5">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
-            const isActive = activeNav === item.id;
+            if (!item.href) {
+              return (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDeploymentClick();
+                      onCloseMobile?.();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] font-medium text-gray-600 transition-colors hover:bg-card/60 hover:text-gray-900"
+                  >
+                    <Icon size={14} aria-hidden="true" />
+                    {item.label}
+                  </button>
+                </li>
+              );
+            }
+            const isActive = isNavActive(pathname, item);
             return (
               <li key={item.id}>
-                <button
-                  onClick={() => {
-                    setActiveNav(item.id);
-                    if (item.id === "registry") router.push("/agents");
-                    if (item.id === "workspaces") router.push("/workspaces");
-                    if (item.id === "logs") router.push("/logs");
-                    if (item.id === "mcp") router.push("/mcp");
-                    if (item.id === "deployment") onDeploymentClick();
-                  }}
-                  className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors ${
+                <Link
+                  href={item.href}
+                  aria-current={isActive ? "page" : undefined}
+                  onClick={() => onCloseMobile?.()}
+                  className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] font-medium transition-colors ${
                     isActive
-                      ? "bg-accent/15 text-accent-soft"
-                      : "text-gray-500 hover:bg-card/60 hover:text-gray-700"
+                      ? "bg-violet-100 text-violet-700"
+                      : "text-gray-600 hover:bg-card/60 hover:text-gray-900"
                   }`}
                 >
-                  <Icon size={14} />
+                  <Icon size={14} aria-hidden="true" />
                   {item.label}
-                </button>
+                </Link>
               </li>
             );
           })}
@@ -126,14 +191,14 @@ export default function LeftDrawer({
 
       <div className="mt-4 flex-1 overflow-y-auto px-3">
         <div className="mb-1.5 flex items-center justify-between px-1">
-          <p className="text-[11px] font-medium uppercase tracking-wider text-gray-500">
+          <p className="text-[11px] font-medium uppercase tracking-wider text-gray-600">
             Workspace Files
           </p>
-          <span className="text-[10px] text-gray-500">{entries.length}</span>
+          <span className="text-[10px] tabular-nums text-gray-600">{entries.length}</span>
         </div>
         <div className="grid grid-cols-1 gap-1.5">
-          <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-border bg-card px-2 py-1.5 text-[11px] text-gray-500 transition-colors hover:border-accent/50 hover:text-gray-700">
-            <FileUp size={13} />
+          <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-border bg-card px-2 py-1.5 text-[11px] font-medium text-gray-600 transition-colors focus-within:ring-2 focus-within:ring-accent/50 hover:border-accent/50 hover:text-gray-900">
+            <FileUp size={13} aria-hidden="true" />
             Add files
             <input
               type="file"
@@ -150,37 +215,40 @@ export default function LeftDrawer({
               key={entry.id}
               type="button"
               title={entry.path}
-              onClick={() => entry.kind === "file" && onOpenFile(entry)}
+              onClick={() => {
+                if (entry.kind === "file") {
+                  onOpenFile(entry);
+                  onCloseMobile?.();
+                }
+              }}
               disabled={entry.kind !== "file"}
-              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-gray-500 transition-colors enabled:hover:bg-card/60 enabled:hover:text-gray-800 disabled:cursor-default"
+              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-gray-600 transition-colors enabled:hover:bg-card/60 enabled:hover:text-gray-900 disabled:cursor-default"
             >
               {entry.kind === "folder" ? (
-                <UploadCloud size={13} className="shrink-0 text-accent-soft" />
+                <UploadCloud size={13} className="shrink-0 text-violet-700" aria-hidden="true" />
               ) : (
-                <FileUp size={13} className="shrink-0 text-gray-500" />
+                <FileUp size={13} className="shrink-0 text-gray-600" aria-hidden="true" />
               )}
               <span className="truncate">{entry.path}</span>
             </button>
           ))}
           {entries.length === 0 && (
-            <p className="px-2 py-1 text-[11px] text-gray-500">Import files from your device</p>
+            <p className="px-2 py-1 text-[11px] text-gray-600">Import files from your device</p>
           )}
         </div>
 
-        {/* Active Projects — same workspaces[] / onSelectWorkspace switching
-            logic as before, restyled as a project list with a status dot and
-            a decorative version tag (see deriveProjectMeta above). */}
-        {/* Replace your existing <p> tag for Active Projects with this: */}
-        <div className="mb-1.5 mt-6 px-1 flex items-center justify-between">
-          <p className="text-[11px] font-medium uppercase tracking-wider text-gray-500">
+        <div className="mb-1.5 mt-6 flex items-center justify-between px-1">
+          <p className="text-[11px] font-medium uppercase tracking-wider text-gray-600">
             Active Projects
           </p>
           <button
+            type="button"
             onClick={onNewWorkspace}
-            className="p-1 rounded text-gray-400 hover:text-purple-600 hover:bg-purple-50/50 transition-colors"
-            title="Create New Workspace"
+            aria-label="New workspace"
+            className="rounded p-1 text-gray-600 transition-colors hover:bg-violet-50 hover:text-violet-700"
+            title="Create new workspace"
           >
-            <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+            <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
             </svg>
           </button>
@@ -188,34 +256,44 @@ export default function LeftDrawer({
         <ul className="space-y-1">
           {workspaces.map((ws) => {
             const isActive = ws.id === activeWorkspaceId;
-            const meta = deriveProjectMeta(ws.id);
             return (
               <li key={ws.id} className="group flex items-center gap-1">
                 <button
-                  onClick={() => onSelectWorkspace(ws.id)}
-                  className={`flex flex-1 items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors ${
+                  type="button"
+                  aria-current={isActive ? "true" : undefined}
+                  onClick={() => {
+                    onSelectWorkspace(ws.id);
+                    onCloseMobile?.();
+                  }}
+                  className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors ${
                     isActive
-                      ? "bg-card text-gray-800 shadow-glow ring-1 ring-accent/40"
-                      : "text-gray-500 hover:bg-card/60 hover:text-gray-700"
+                      ? "bg-card font-medium text-gray-900 shadow-glow ring-1 ring-accent/40"
+                      : "text-gray-600 hover:bg-card/60 hover:text-gray-900"
                   }`}
                 >
-                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${STATUS_DOT[meta.status]}`} />
-                  <span className="min-w-0 flex-1 truncate">{ws.name}</span>
-                  <span className="shrink-0 font-mono text-[10px] text-gray-500">{meta.version}</span>
+                  <span
+                    aria-hidden="true"
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      isActive ? "bg-violet-700" : "bg-gray-400"
+                    }`}
+                  />
+                  <span className="min-w-0 flex-1 truncate" title={ws.name}>
+                    {ws.name}
+                  </span>
                 </button>
-                
-                {/* THE NEW DELETE BUTTON */}
+
                 <button
+                  type="button"
+                  aria-label={`Delete ${ws.name}`}
                   onClick={(e) => {
-                    e.stopPropagation(); // Prevents selecting the workspace when clicking delete
-                    onDeleteWorkspace(ws.id);
+                    e.stopPropagation();
+                    returnFocusRef.current = e.currentTarget;
+                    setConfirmTarget(ws);
                   }}
-                  className="hidden p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded group-hover:block transition-colors"
-                  title="Delete Workspace"
+                  className="shrink-0 rounded p-1.5 text-gray-600 opacity-0 transition-opacity hover:bg-red-50 hover:text-[#b91c1c] focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
+                  title={`Delete ${ws.name}`}
                 >
-                  <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                  </svg>
+                  <Trash2 size={14} aria-hidden="true" />
                 </button>
               </li>
             );
@@ -223,26 +301,73 @@ export default function LeftDrawer({
         </ul>
       </div>
 
-      <div className="flex items-center gap-3 border-t border-white/45 px-3 py-3 text-[11px] text-gray-500">
+      <div className="flex items-center gap-3 border-t border-white/45 px-3 py-3 text-[11px] text-gray-600">
         <a
           href={`${REPO_URL}#readme`}
           target="_blank"
-          rel="noreferrer"
-          className="flex items-center gap-1.5 transition-colors hover:text-gray-700"
+          rel="noopener noreferrer"
+          className="flex items-center gap-1.5 transition-colors hover:text-gray-900"
         >
-          <BookOpen size={13} />
+          <BookOpen size={13} aria-hidden="true" />
           Documentation
+          <span className="sr-only"> (opens in new tab)</span>
         </a>
         <a
           href={`${REPO_URL}/issues`}
           target="_blank"
-          rel="noreferrer"
-          className="flex items-center gap-1.5 transition-colors hover:text-gray-700"
+          rel="noopener noreferrer"
+          className="flex items-center gap-1.5 transition-colors hover:text-gray-900"
         >
-          <LifeBuoy size={13} />
+          <LifeBuoy size={13} aria-hidden="true" />
           Support
+          <span className="sr-only"> (opens in new tab)</span>
         </a>
       </div>
+
+      {portalReady && confirmTarget && createPortal(
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-sm"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !deleting) closeConfirm();
+          }}
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby={titleId}
+            aria-describedby={descId}
+            className="w-full max-w-sm rounded-xl border border-white/60 bg-white p-5 shadow-2xl"
+          >
+            <h2 id={titleId} className="text-sm font-semibold text-gray-900">
+              Delete workspace?
+            </h2>
+            <p id={descId} className="mt-1.5 text-xs leading-relaxed text-gray-600">
+              Permanently delete <span className="font-semibold text-gray-900">{confirmTarget.name}</span> and its
+              saved backend state? This action cannot be undone.
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                ref={cancelBtnRef}
+                type="button"
+                disabled={deleting}
+                onClick={closeConfirm}
+                className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={confirmDelete}
+                className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-red-800 disabled:opacity-50"
+              >
+                {deleting ? "Deleting…" : "Delete"}
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
     </aside>
   );
 }

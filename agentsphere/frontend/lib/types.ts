@@ -3,10 +3,16 @@ export type NodeStatus = "idle" | "pending" | "running" | "completed" | "error" 
 
 export type ConnectionStatus = "connected" | "connecting" | "disconnected";
 
-export type AgentRole = "CODER" | "RESEARCHER" | "ANALYST" | "REVIEWER" | string;
+export type AgentRole = "CODER" | "RESEARCHER" | "ANALYST" | "REVIEWER" | (string & {});
 
 export type AgentKind = "orchestrator" | "specialist" | "merger";
 export type ExecutionPlan = Array<string | string[]>;
+
+export interface ToolApprovalInfo {
+  name: string;
+  arguments?: Record<string, unknown>;
+  fingerprint?: string;
+}
 
 // Live Canvas Timeline Node
 export interface AgentTimelineNode {
@@ -23,6 +29,7 @@ export interface AgentTimelineNode {
   owner?: string; // shown on cards awaiting approval, e.g. "DB Admin"
   gated?: boolean; // false: paused only because a sibling in its step awaits approval
   depth?: number; // graph row: 0 = orchestrator, then one row per plan step
+  tool?: ToolApprovalInfo; // populated when pausing for MCP tool approval
 }
 
 // Specialist Tab Data for OutputPanel

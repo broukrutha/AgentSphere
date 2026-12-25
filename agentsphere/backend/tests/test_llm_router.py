@@ -7,6 +7,7 @@ from core.llm import models, router
 from core.llm.types import ChatRequest, ChatResult, LLMError, ModelRef, Usage
 
 REQ = ChatRequest(messages=[{"role": "user", "content": "hi"}])
+_REAL_BACKOFF = router._backoff
 
 
 @pytest.fixture(autouse=True)
@@ -310,11 +311,15 @@ def test_idle_stream_times_out(monkeypatch):
 def test_concurrency_is_capped_per_provider(fake_providers, monkeypatch):
     monkeypatch.setenv("GROQ_MAX_CONCURRENCY", "2")
     live = {"now": 0, "peak": 0}
+    both_entered = asyncio.Event()
 
     async def slow(model_id, req):
         live["now"] += 1
         live["peak"] = max(live["peak"], live["now"])
-        await asyncio.sleep(0.02)
+        if live["now"] == 2:
+            both_entered.set()
+        await asyncio.wait_for(both_entered.wait(), timeout=2.0)
+        await asyncio.sleep(0)
         live["now"] -= 1
         return "ok"
 
@@ -329,17 +334,15 @@ def test_concurrency_is_capped_per_provider(fake_providers, monkeypatch):
 
 
 def test_real_backoff_values():
-    import importlib
-
-    fresh = importlib.reload(router)
-    try:
-        assert fresh._backoff(0, 3.0) == 3.0
-        assert fresh._backoff(0, 99.0) == 10.0
-        assert fresh._backoff(0, 0.01) == 0.2
-        assert 0.6 <= fresh._backoff(0, None) <= 0.9
-        assert fresh._backoff(10, None) <= 6.3
-    finally:
-        importlib.reload(router)
+    assert _REAL_BACKOFF(0, 3.0) == 3.0
+    assert _REAL_BACKOFF(0, 99.0) == 10.0
+    assert _REAL_BACKOFF(0, 0.01) == 0.2
+    assert _REAL_BACKOFF(0, 0.0) == 0.2
+    assert 0.6 <= _REAL_BACKOFF(0, float("nan")) <= 0.9
+    assert 0.6 <= _REAL_BACKOFF(0, float("inf")) <= 0.9
+    assert 0.6 <= _REAL_BACKOFF(0, None) <= 0.9
+    assert _REAL_BACKOFF(10, None) <= 6.3
+    assert _REAL_BACKOFF(1000, None) <= 6.3
 
 
 def test_result_usage_and_truncation_flags():
@@ -349,3 +352,239 @@ def test_result_usage_and_truncation_flags():
     assert not ChatResult(text="x", model=ModelRef("groq", "m"), finish_reason="stop").truncated
     assert LLMError("x" * 500, kind="timeout").retryable
     assert len(LLMError("line one\nline two").short()) <= 240
+
+
+# --- Audit regression tests -----------------------------------------------------------
+
+def test_usage_clamps_negatives_and_tool_call_parse_error():
+    u = Usage(prompt_tokens=-3, completion_tokens=5, total_tokens=-10)
+    assert (u.prompt_tokens, u.completion_tokens, u.total_tokens) == (0, 5, 5)
+    from core.llm.types import ToolCall
+    tc = ToolCall(id="1", name="t", arguments={}, parse_error="Invalid JSON arguments: bad")
+    assert tc.parse_error == "Invalid JSON arguments: bad"
+
+
+def test_models_parsing_openai_filtering_tiers_warning_bound_and_substitute(monkeypatch):
+    assert models.parse_model(123) is None
+    assert models.parse_model("gemini:models/") is None
+    assert models.parse_model("gemini:MODELS/") is None
+    assert models.parse_model("gemini:MODELS/gemini-2.5-flash") == ModelRef("gemini", "gemini-2.5-flash")
+    assert models.normalize_model("openai/gpt-4o") is None
+
+    monkeypatch.setenv("MODEL_OVERRIDE", "groq:openai/gpt-oss-120b")
+    assert models.override() is None
+    monkeypatch.setenv("LLM_FALLBACK_MODELS", "groq:openai/gpt-oss-120b,groq:qwen/qwen3-32b")
+    assert [str(r) for r in models._env_fallbacks()] == ["groq:qwen/qwen3-32b"]
+    monkeypatch.setenv("GROQ_STRONG_MODEL", "groq:openai/gpt-oss-120b")
+    assert str(models.tier_model("groq", "strong")) == "groq:llama-3.3-70b-versatile"
+    monkeypatch.setenv("GROQ_FAST_MODEL", "gemini:gemini-2.5-flash")
+    assert str(models.tier_model("groq", "fast")) == "groq:llama-3.1-8b-instant"
+
+    # Boundary regex for "8b" must not misclassify 128b/18b/38b as fast
+    assert models.tier_of(ModelRef("groq", "llama-128b-instruct")) == "strong"
+    assert models.tier_of(ModelRef("groq", "model-18b")) == "strong"
+    assert models.tier_of(ModelRef("groq", "model-38b")) == "strong"
+    assert models.tier_of(ModelRef("groq", "llama-3.1-8b-instant")) == "fast"
+
+    # pick_substitute: case-insensitive preview/exp, flash beats flash-8b, _NOT_CHAT tightened
+    assert models.pick_substitute(
+        ModelRef("gemini", "gemini-2.5-flash"),
+        ["gemini-2.5-flash-8b", "gemini-2.5-flash-PREVIEW", "gemini-2.5-flash-EXP"],
+    ) == "gemini-2.5-flash-PREVIEW"
+    assert models.pick_substitute(
+        ModelRef("gemini", "gemini-2.5-flash"),
+        ["gemini-2.5-flash-8b", "gemini-2.0-flash"],
+    ) == "gemini-2.0-flash"
+    assert models.pick_substitute(
+        ModelRef("groq", "missing"),
+        ["delivery-chat-70b", "whisper-large-v3"],
+    ) == "delivery-chat-70b"
+
+    # _warned is bounded at _MAX_WARNED
+    monkeypatch.setattr(models, "_warned", set())
+    for i in range(models._MAX_WARNED + 50):
+        models._warn_once(f"bad-{i}", "msg")
+    assert len(models._warned) == models._MAX_WARNED
+
+
+def test_router_unknown_provider_close_all_and_reset_caches(monkeypatch):
+    with pytest.raises(ValueError, match="Unknown LLM provider"):
+        router.get_provider("openai")
+
+    from core.llm import gemini_provider as gp
+    gp._NO_THINKING.add(("gemini-x", "low"))
+    closed = {"n": 0}
+
+    class Closable:
+        async def aclose(self):
+            closed["n"] += 1
+
+    router.set_provider("groq", Closable())
+    asyncio.run(router.close_all())
+    assert closed["n"] == 1
+    assert gp._NO_THINKING == set()
+
+
+def test_router_set_provider_clears_substitutes_and_dedups_fallback_chain(fake_providers, monkeypatch):
+    monkeypatch.setenv("LLM_FALLBACK_MODELS", "groq:qwen/qwen3-32b")
+    router._substitutes["groq:llama-3.3-70b-versatile"] = ModelRef("groq", "qwen/qwen3-32b")
+    fake_providers["groq"].script = lambda m, r: LLMError("fail", kind="auth")
+    fake_providers["gemini"].script = lambda m, r: "gemini ok"
+    result, _, _ = chat()
+    assert result.text == "gemini ok"
+    # qwen/qwen3-32b ran once via substitution, NOT a second time via LLM_FALLBACK_MODELS
+    assert [m for m, _ in fake_providers["groq"].calls] == ["qwen/qwen3-32b"]
+
+    router.set_provider("groq", fake_providers["groq"])
+    assert "groq:llama-3.3-70b-versatile" not in router._substitutes
+
+
+def test_router_resets_req_on_substitution_and_avoids_ping_pong(fake_providers, monkeypatch):
+    monkeypatch.setenv("LLM_FALLBACK", "false")
+    tools = [{"type": "function", "function": {"name": "t", "parameters": {}}}]
+    seen_tools = []
+    fake_providers["groq"].models = ["llama-3.3-70b-versatile", "qwen/qwen3-32b"]
+
+    def reply(model_id, req):
+        seen_tools.append((model_id, bool(req.tools), req.json_mode))
+        if model_id == "llama-3.3-70b-versatile":
+            if req.tools:
+                return LLMError("no tools", kind="unsupported_tools")
+            return LLMError("gone", kind="model_missing")
+        return "ok"
+
+    fake_providers["groq"].script = reply
+    result, events, _ = chat(req=ChatRequest(messages=REQ.messages, tools=tools, json_mode=True))
+    assert result.text == "ok"
+    # Substitute receives the original request (tools and json_mode restored)!
+    assert seen_tools[-1] == ("qwen/qwen3-32b", True, True)
+    assert "qwen/qwen3-32b" == router._substitutes["groq:llama-3.3-70b-versatile"].id
+
+
+def test_router_no_duplicate_model_events_and_json_notice(fake_providers):
+    tools = [{"type": "function", "function": {"name": "t", "parameters": {}}}]
+
+    def reply(model_id, req):
+        if req.tools:
+            return LLMError("no tools", kind="unsupported_tools")
+        if req.json_mode:
+            return LLMError("no json", kind="unsupported_json")
+        return "plain"
+
+    fake_providers["groq"].script = reply
+    _, events, _ = chat(req=ChatRequest(messages=REQ.messages, tools=tools, json_mode=True))
+    assert kinds(events) == ["model", "notice", "notice"]
+
+
+def test_router_emits_reset_on_unexpected_provider_error(fake_providers):
+    class CrashesMidStream:
+        name = "groq"
+
+        async def stream(self, model_id, req, on_delta, heartbeat):
+            await on_delta("partial")
+            raise RuntimeError("boom")
+
+    router.set_provider("groq", CrashesMidStream())
+    fake_providers["gemini"].script = lambda m, r: "recovered"
+    result, events, _ = chat()
+    assert result.text == "recovered"
+    assert {"kind": "reset", "reason": "error", "model": "groq:llama-3.3-70b-versatile"} in events
+
+
+def test_router_total_timeout_message_and_env_validation(monkeypatch):
+    monkeypatch.setenv("LLM_REQUEST_TIMEOUT", "nan")
+    assert router._env_float("LLM_REQUEST_TIMEOUT", 180.0) == 180.0
+    monkeypatch.setenv("LLM_REQUEST_TIMEOUT", "-5")
+    assert router._env_float("LLM_REQUEST_TIMEOUT", 180.0) == 180.0
+    monkeypatch.setenv("LLM_MAX_RETRIES", "-1")
+    assert router._env_int("LLM_MAX_RETRIES", 1, minimum=0) == 1
+
+    async def slow_forever(beat):
+        beat()
+        await asyncio.sleep(5)
+
+    with pytest.raises(LLMError, match="exceeded total timeout"):
+        asyncio.run(router._watchdog(slow_forever, first=5.0, idle=5.0, total=0.05))
+
+
+def test_router_exports_override_and_tier_of():
+    from core import llm
+
+    assert llm.override is models.override
+    assert llm.tier_of is models.tier_of
+    assert llm.close_all is router.close_all
+
+
+def test_router_list_models_lock_ttl_refresh_and_error_safety(fake_providers, monkeypatch):
+    monkeypatch.setenv("LLM_FALLBACK", "false")
+    calls = {"list": 0}
+    gate = asyncio.Event()
+
+    class SlowList:
+        name = "groq"
+
+        async def list_models(self):
+            calls["list"] += 1
+            await asyncio.sleep(0.01)
+            gate.set()
+            return ["qwen/qwen3-32b"]
+
+        async def stream(self, model_id, req, on_delta, heartbeat):
+            if model_id == "missing-model":
+                raise LLMError("gone", kind="model_missing")
+            return ChatResult(text=f"from {model_id}", model=ModelRef("groq", model_id))
+
+    router.set_provider("groq", SlowList())
+
+    async def call_both():
+        return await asyncio.gather(
+            router._substitute(ModelRef("groq", "missing-model")),
+            router._substitute(ModelRef("groq", "missing-model")),
+        )
+
+    results = asyncio.run(call_both())
+    assert calls["list"] == 1  # per-provider lock prevented thundering herd
+    assert all(str(r) == "groq:qwen/qwen3-32b" for r in results)
+
+    # Refresh triggered when a *listed* model returns model_missing
+    router._model_lists["groq"] = ["stale-model", "qwen/qwen3-32b"]
+    sub = asyncio.run(router._substitute(ModelRef("groq", "stale-model")))
+    assert calls["list"] == 2 and str(sub) == "groq:qwen/qwen3-32b"
+
+    # Non-LLMError in list_models is caught safely
+    class ExplodingList:
+        async def list_models(self):
+            raise RuntimeError("network exploded")
+
+    router.set_provider("groq", ExplodingList())
+    assert asyncio.run(router._substitute(ModelRef("groq", "missing"))) is None
+
+
+def test_router_enforces_deadline_and_semaphore_timeout(fake_providers, monkeypatch):
+    monkeypatch.setenv("LLM_REQUEST_TIMEOUT", "0.05")
+    monkeypatch.setenv("LLM_FIRST_TOKEN_TIMEOUT", "5.0")
+    monkeypatch.setenv("LLM_MAX_RETRIES", "0")
+    monkeypatch.setenv("GROQ_MAX_CONCURRENCY", "1")
+
+    async def slow_stream(model_id, req):
+        await asyncio.sleep(0.2)
+        return "late"
+
+    fake_providers["groq"].script = slow_stream
+    fake_providers["gemini"].script = slow_stream
+
+    with pytest.raises(LLMError) as err:
+        chat()
+    assert err.value.kind == "timeout"
+
+    # Semaphore wait timeout when slot is held past deadline
+    async def run_sem_blocked():
+        sem = router._semaphore("groq")
+        await sem.acquire()
+        try:
+            await router.chat(REQ, "groq:llama-3.3-70b-versatile", fallback=False)
+        finally:
+            sem.release()
+
+    with pytest.raises(LLMError, match="concurrency slot"):
+        asyncio.run(run_sem_blocked())

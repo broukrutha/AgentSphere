@@ -3,9 +3,6 @@
 @tailwind utilities;
 
 :root {
-  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-
   /* Canvas + surfaces — light, airy lavender-white workspace. Cards read as
      pure white "floating" above a very faint lavender-grey canvas, with a
      soft shadow doing the separation instead of a hard border. */
@@ -149,7 +146,7 @@ body {
   border-radius: 16px;
   box-shadow: var(--surface-glow);
   position: relative;
-  overflow: hidden;
+  overflow: visible;
   transition: box-shadow 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
 }
 .node-card:hover {
@@ -395,7 +392,7 @@ body {
   color: var(--text-secondary);
   font-size: 13px;
   font-weight: 600;
-  border: 1px solid var(--surface-border);
+  border: 1px solid rgba(15, 23, 42, 0.12);
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 .btn-ghost:hover {
@@ -455,36 +452,6 @@ body {
 .log-row--warn {
   background-color: #fdf6e8;
   border-left: 2px solid var(--status-warning-fg);
-}
-
-/* Code / SQL viewer syntax palette (light theme) */
-.code-viewer {
-  background-color: #f6f7fa;
-  color: #1f2937;
-  font-family: var(--font-mono);
-}
-.code-viewer .tok-keyword {
-  color: #7c3aed;
-  font-weight: 600;
-}
-.code-viewer .tok-type,
-.code-viewer .tok-constraint {
-  color: #d97706;
-  font-weight: 600;
-}
-.code-viewer .tok-string,
-.code-viewer .tok-default {
-  color: #d97706;
-}
-.code-viewer .tok-function {
-  color: #2563eb;
-}
-.code-viewer .tok-comment {
-  color: #9ca3af;
-  font-style: italic;
-}
-.code-viewer .tok-identifier {
-  color: #1f2937;
 }
 
 @keyframes fade-in {
@@ -578,8 +545,6 @@ body {
 .glass-panel .bg-panel,
 .glass-panel .bg-card {
   background-color: rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
 }
 
 .glass-floating textarea {

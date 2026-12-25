@@ -45,25 +45,63 @@ export const DEFAULT_PROVIDER = "groq";
 
 const PROVIDER_IDS = new Set(PROVIDERS.map((p) => p.id));
 
+function normalizeProviderHead(head: string): string {
+  const lowered = head.trim().toLowerCase();
+  return lowered === "google" ? "gemini" : lowered;
+}
+
+/** True when `value` starts with a `provider:` prefix outside Groq/Gemini (or google alias). */
+export function isUnsupportedProviderPrefix(value: string): boolean {
+  const trimmed = (value ?? "").trim();
+  const idx = trimmed.indexOf(":");
+  if (idx <= 0) return false;
+  return !PROVIDER_IDS.has(normalizeProviderHead(trimmed.slice(0, idx)));
+}
+
 /** Mirrors backend core/llm/models.parse_model(): split a stored string into provider + model. */
 export function parseModel(value: string): { provider: string; model: string } {
   const trimmed = (value ?? "").trim();
   const idx = trimmed.indexOf(":");
   if (idx > 0) {
-    let head = trimmed.slice(0, idx).trim().toLowerCase();
+    const head = normalizeProviderHead(trimmed.slice(0, idx));
     let rest = trimmed.slice(idx + 1).trim();
-    if (head === "google") head = "gemini";
-    if (head === "gemini") rest = rest.replace(/^models\//, "");
-    if (PROVIDER_IDS.has(head) && rest) return { provider: head, model: rest };
+    if (head === "gemini") rest = rest.replace(/^models\//i, "");
+    return { provider: head, model: rest };
   }
-  if (/^(models\/)?gemini/i.test(trimmed)) {
-    return { provider: "gemini", model: trimmed.replace(/^models\//, "") };
+  if (/^(models\/)?(gemini|learnlm)/i.test(trimmed)) {
+    return { provider: "gemini", model: trimmed.replace(/^models\//i, "") };
   }
   return { provider: DEFAULT_PROVIDER, model: trimmed };
 }
 
+/** Returns an error message when the model string is invalid or uses an unsupported provider, else null. */
+export function validateModel(value: string): string | null {
+  const trimmed = (value ?? "").trim();
+  if (!trimmed) return "Model ID is required.";
+  if (isUnsupportedProviderPrefix(trimmed)) {
+    const provider = normalizeProviderHead(trimmed.slice(0, trimmed.indexOf(":")));
+    return `Unsupported provider "${provider}". Choose Groq or Gemini.`;
+  }
+  const parsed = parseModel(trimmed);
+  if (!parsed.model) return "Model ID is required.";
+  return null;
+}
+
 export function buildModel(provider: string, model: string): string {
-  return `${provider}:${model.trim()}`;
+  const normalizedProvider = normalizeProviderHead(provider);
+  let clean = (model ?? "").trim();
+  const escaped = normalizedProvider.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const prefixRe =
+    normalizedProvider === "gemini"
+      ? /^(?:gemini|google)\s*:/i
+      : new RegExp(`^${escaped}\\s*:`, "i");
+  while (prefixRe.test(clean)) {
+    clean = clean.replace(prefixRe, "").trim();
+  }
+  if (normalizedProvider === "gemini") {
+    clean = clean.replace(/^models\//i, "");
+  }
+  return `${normalizedProvider}:${clean}`;
 }
 
 export function getProvider(id: string): ProviderInfo {

@@ -139,3 +139,75 @@ def test_run_orchestrator_failure_is_an_agent_error(fake_providers, monkeypatch)
         provider.script = lambda model_id, req: LLMError("bad key", kind="auth", status=401)
     with pytest.raises(AgentExecutionError, match="Every model failed"):
         asyncio.run(run_orchestrator("hi", "", None, None))
+
+
+# --- Audit regression tests -----------------------------------------------------------
+
+def test_parse_routing_json_preserves_json_word_and_uses_raw_decode():
+    raw = '```JSON\n{"execution_queue": ["coder"], "reasoning": "build json parser"}\n```'
+    parsed = _parse_routing_json(raw)
+    assert parsed["execution_queue"] == ["coder"]
+    assert parsed["reasoning"] == "build json parser"
+
+    wrapped = 'Note {not json} then {"execution_queue": ["strategist"], "reasoning": "ok"} and {"extra": 1}'
+    assert _parse_routing_json(wrapped)["execution_queue"] == ["strategist"]
+
+
+def test_cross_step_stage_ordering_dedup_and_cap():
+    queue, reasoning = _validate_queue(
+        ["file_manager", "coder", "qa_reviewer", "designer_architect", "memory_archivist", "coder"],
+        "",
+    )
+    assert queue == ["memory_archivist", "coder", "designer_architect", "qa_reviewer", "file_manager"]
+    assert "Reordered" in reasoning
+
+    # Parallel batches compared as frozensets
+    q2, _ = _validate_queue([["coder", "designer_architect"], ["designer_architect", "coder"]], "")
+    assert q2 == [["coder", "designer_architect"]]
+
+    # Non-consecutive alternating cycle collapsed
+    q3, _ = _validate_queue(["coder", "strategist", "coder", "strategist"], "")
+    assert q3 == ["coder", "strategist"]
+
+
+def test_empty_allowed_list_does_not_fall_back_to_all_agents():
+    queue, reasoning = _validate_queue(["coder"], "", allowed=[])
+    assert queue == []
+    assert "No agents are enabled" in reasoning
+
+
+def test_build_modifier_queue_checks_allowed_memory_and_tailors_prompt():
+    import pytest
+
+    with pytest.raises(ValueError, match="memory_archivist"):
+        build_modifier_queue("memory_archivist", "redo")
+    with pytest.raises(ValueError, match="not enabled"):
+        build_modifier_queue("coder", "fix", allowed_agents=["strategist"])
+
+    _, code_tasks, _ = build_modifier_queue("coder", "fix bug")
+    assert "fenced code block" in code_tasks["coder"]
+    _, prose_tasks, _ = build_modifier_queue("strategist", "tighten plan")
+    assert "plain markdown" in prose_tasks["strategist"]
+    assert "do not add file headings or fenced code" in prose_tasks["strategist"].lower()
+
+
+def test_validate_agent_tasks_strips_keys():
+    tasks = _validate_agent_tasks({"  coder  ": "  implement  "}, ["coder"], "obj")
+    assert tasks == {"coder": "implement"}
+
+
+def test_run_orchestrator_reads_model_dynamically_and_counts_system_prompt(fake_providers, monkeypatch):
+    import asyncio
+    from core.llm.types import ChatResult, ModelRef, Usage
+    from core.orchestrator import SYSTEM_PROMPT, run_orchestrator
+
+    monkeypatch.setenv("ORCHESTRATOR_MODEL", "gemini:gemini-2.5-flash")
+    fake_providers["gemini"].script = lambda m, r: ChatResult(
+        text='{"execution_queue": ["coder"], "agent_tasks": {"coder": "go"}}',
+        model=ModelRef("gemini", m),
+        usage=Usage(prompt_tokens=0, completion_tokens=0, total_tokens=0),
+    )
+    result, queue, _, _ = asyncio.run(run_orchestrator("build", "", None, None))
+    assert result.model == "gemini:gemini-2.5-flash"
+    assert queue == ["coder"]
+    assert result.tokens >= len(SYSTEM_PROMPT.split())

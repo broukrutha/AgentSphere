@@ -15,13 +15,15 @@ from core.llm.models import (
     is_legacy_openai_model,
     normalize_model,
     orchestrator_model,
+    override,
     parse_model,
     provider_status,
     resolve,
     search_model,
     tier_model,
+    tier_of,
 )
-from core.llm.router import chat, get_provider, reset, set_provider
+from core.llm.router import chat, close_all, get_provider, reset, set_provider
 from core.llm.types import (
     ChatRequest,
     ChatResult,
@@ -35,8 +37,8 @@ from core.llm.types import (
 
 __all__ = [
     "PROVIDERS", "ChatRequest", "ChatResult", "Grounding", "LLMError", "ModelRef", "Source",
-    "ToolCall", "Usage", "chat", "configured_providers", "default_fast", "default_strong",
+    "ToolCall", "Usage", "chat", "close_all", "configured_providers", "default_fast", "default_strong",
     "fallback_chain", "gemini_strong", "get_provider", "has_key", "is_legacy_openai_model",
-    "normalize_model", "orchestrator_model", "parse_model", "provider_status", "reset", "resolve",
-    "search_model", "set_provider", "tier_model",
+    "normalize_model", "orchestrator_model", "override", "parse_model", "provider_status", "reset", "resolve",
+    "search_model", "set_provider", "tier_model", "tier_of",
 ]
