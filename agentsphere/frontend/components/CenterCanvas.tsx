@@ -18,6 +18,7 @@ import CanvasHero from "./CanvasHero";
 import FlowEdge, { type AgentEdge } from "./FlowEdge";
 import RunInputBar, { type PromptDraft } from "./RunInputBar";
 import RunProgressBar from "./RunProgressBar";
+import { useHandoff } from "@/hooks/useHandoff";
 import { agentLabel, baseAgentId } from "@/lib/agents";
 import { connectSteps, layoutSteps, reconcileNodes } from "@/lib/graphLayout";
 import { prettyActivity, type LiveNode, type LiveRun } from "@/lib/liveRun";
@@ -125,8 +126,14 @@ function Graph({ nodes, edges, onNodesChange, focusIds, isRunning, underBar }: G
     if (isRunning) setFollowing(true);
   }, [isRunning]);
 
+  // The first cards appear where they belong; only later changes glide.
+  const framed = useRef(false);
   useEffect(() => {
-    if (measured && following && nodeIds) frame();
+    if (!nodeIds) framed.current = false;
+    else if (measured && following) {
+      frame(framed.current ? undefined : 0);
+      framed.current = true;
+    }
   }, [measured, following, nodeIds, frame]);
 
   // Opening a side panel or rotating a phone changes the space available.
@@ -279,8 +286,15 @@ export default function CenterCanvas({
     if (ready) window.document.documentElement.classList.remove("first-visit");
   }, [ready]);
 
+  const rootRef = useRef<HTMLDivElement>(null);
+  const depart = useHandoff(rootRef, nodes.length > 0);
+  const run: typeof onRun = (...args) => {
+    depart();
+    onRun(...args);
+  };
+
   return (
-    <div className="relative h-full min-w-0">
+    <div ref={rootRef} className="relative h-full min-w-0">
       <RunProgressBar
         live={live}
         executionPlan={executionPlan}
@@ -314,7 +328,7 @@ export default function CenterCanvas({
       )}
 
       <RunInputBar
-        onRun={onRun}
+        onRun={run}
         onStop={onStop}
         isRunning={isRunning}
         isPaused={paused}

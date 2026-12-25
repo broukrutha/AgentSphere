@@ -238,8 +238,8 @@ cd agentsphere/frontend && npm run typecheck && npm run lint && npm test && npm 
 | `npm audit` | 0 vulnerabilities |
 | Accessibility (axe, WCAG 2.2 A/AA) | 0 violations on every page in both themes, on desktop and phone, and during a live run (streaming, paused, finished) |
 | Lighthouse, desktop | 98–100 performance; 100 accessibility, best practices, SEO |
-| Lighthouse, mobile | 97 performance on `/`, 93 on `/workspaces`, 86 on `/agents` (its prompt editor paints after the data loads); 100 accessibility, best practices, SEO |
-| Workspace route first-load JS | 247 kB (language grammars, previews and dialogs load on demand) |
+| Lighthouse, mobile | 93–97 performance on `/`, 93 on `/workspaces`, 85–86 on `/agents` (its prompt editor paints after the data loads); 100 accessibility, best practices, SEO |
+| Workspace route first-load JS | 249 kB (language grammars, previews and dialogs load on demand) |
 
 Groq and Gemini are scripted in tests (streaming, retries, fallback, grounded
 search, stalls), so nothing is ever sent to either. CI runs both suites on

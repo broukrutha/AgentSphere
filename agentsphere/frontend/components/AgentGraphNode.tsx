@@ -139,7 +139,7 @@ function AgentGraphNode({ data, id }: NodeProps<AgentNode>) {
     <div ref={rootRef} className="relative w-[248px]">
       <div ref={cardRef} data-status={data.status} data-gated={data.needsApproval} className="node-card p-3.5">
         <div className="flex items-start gap-2.5">
-          <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] transition-colors duration-300 ${ICON_TONE[data.status]}`}>
+          <div data-tile className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] transition-colors duration-300 ${ICON_TONE[data.status]}`}>
             <AgentIcon id={id} size={16} />
           </div>
           <div className="min-w-0 flex-1">
