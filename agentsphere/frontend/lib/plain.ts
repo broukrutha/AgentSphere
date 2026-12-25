@@ -14,8 +14,28 @@ const unmark = (text: string): string =>
     .replace(/^(\s*)[*+-]\s+/gm, "$1• ")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\*\*|__|`/g, "")
-    .replace(/^\s*\|?[\s:|-]{5,}\|?\s*$/gm, "")
+    .replace(/^[ \t]*\|?[ \t:|-]{5,}\|?[ \t]*$\n?/gm, "")
+    // A table row reads as its cells.
+    .replace(/^[ \t]*\|(.+)\|[ \t]*$/gm, (_, cells: string) => cells.split("|").map((cell) => cell.trim()).filter(Boolean).join(" · "))
     .replace(/\n{3,}/g, "\n\n");
+
+/**
+ * A text that is still being written, without the table that has only just
+ * begun: until its second line is there, a table is a row of loose bars.
+ */
+export function withoutHalfTable(text: string): string {
+  if (inFence(text)) return text;
+  // A line break at the end does not end the table; an empty line does.
+  const lines = text.replace(/\n$/, "").split("\n");
+  let from = lines.length;
+  while (from > 0 && lines[from - 1].trimStart().startsWith("|")) from--;
+  const table = lines.slice(from);
+  if (table.length === 0) return text;
+  const bars = (row = "") => row.split("|").length;
+  const whole = (row: string | undefined) => bars(row) >= bars(table[0]) && row!.trimEnd().endsWith("|");
+  if (!whole(table[1])) return lines.slice(0, from).join("\n");
+  return whole(table[table.length - 1]) ? text : lines.slice(0, -1).join("\n");
+}
 
 const inFence = (text: string): boolean => (text.match(/^\s*```/gm)?.length ?? 0) % 2 === 1;
 
@@ -23,7 +43,7 @@ const inFence = (text: string): boolean => (text.match(/^\s*```/gm)?.length ?? 0
 export function tailOf(text: string, length = 900): Excerpt {
   const cut = text.length > length ? text.slice(text.indexOf("\n", text.length - length) + 1 || -length) : text;
   const code = inFence(text);
-  return { text: (code ? cut.replace(/^\s*```.*$/gm, "") : unmark(cut)).trim(), code };
+  return { text: (code ? cut.replace(/^\s*```.*$/gm, "") : unmark(withoutHalfTable(cut))).trim(), code };
 }
 
 /** The opening of a finished text, for watching it again. */

@@ -10,6 +10,8 @@ import { useStaggerIn } from "@/hooks/useMotion";
 import { agentLabel } from "@/lib/agents";
 import { fetchJson, reasonOf } from "@/lib/api";
 import { formatDuration } from "@/lib/liveRun";
+import { fullDate, timeAgo } from "@/lib/time";
+import { UNTITLED } from "@/lib/workspaceApi";
 
 const PAGE_SIZE = 25;
 
@@ -19,6 +21,7 @@ interface Log {
   agent_name: string;
   agent_type: string;
   workspace_id?: string;
+  workspace_name?: string | null;
   thread_id?: string;
   success: boolean;
   latency_ms: number;
@@ -35,15 +38,24 @@ function Result({ log }: { log: Log }) {
   );
 }
 
-function WorkspaceLink({ id }: { id?: string }) {
+function When({ at }: { at: string }) {
+  return (
+    <time dateTime={at} title={fullDate(at)}>
+      {timeAgo(at)}
+    </time>
+  );
+}
+
+function WorkspaceLink({ log }: { log: Log }) {
+  const id = log.workspace_id || log.thread_id;
   if (!id) return <span className="text-ink-muted">No workspace</span>;
   return (
     <Link
       href={`/workspace/${encodeURIComponent(id)}`}
       title={id}
-      className="block truncate rounded font-mono text-[13px] text-ink-soft underline-offset-4 hover:text-accent-fg hover:underline"
+      className="block truncate rounded text-ink-soft underline-offset-4 hover:text-accent-fg hover:underline"
     >
-      {id}
+      {log.workspace_name || UNTITLED}
     </Link>
   );
 }
@@ -133,15 +145,14 @@ export default function LogsPage() {
             {/* Wide screens: a table with fixed columns, so nothing re-flows when rows arrive. */}
             <table className="hidden w-full table-fixed text-left text-[15px] lg:table">
               <colgroup>
-                <col className="w-[178px]" />
-                <col className="w-[180px]" />
+                <col className="w-[156px]" />
+                <col className="w-[190px]" />
                 <col />
-                <col className="w-[98px]" />
-                <col className="w-[78px]" />
-                <col className="w-[84px]" />
-                <col className="w-[20%]" />
+                <col className="w-[104px]" />
+                <col className="w-[88px]" />
+                <col className="w-[92px]" />
               </colgroup>
-              <thead className="border-y border-line-strong">
+              <thead className="border-b border-line-strong">
                 <tr className="text-[14px] text-ink-muted [&>th]:h-11 [&>th]:px-3 [&>th]:font-semibold">
                   <th scope="col">When</th>
                   <th scope="col">Agent</th>
@@ -149,15 +160,14 @@ export default function LogsPage() {
                   <th scope="col">Result</th>
                   <th scope="col" className="text-right">Time</th>
                   <th scope="col" className="text-right">Tokens</th>
-                  <th scope="col">Error</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-line border-b border-line-strong">
+              <tbody className="divide-y divide-line border-b border-line">
                 {first
                   ? // A full page of placeholders: the table is already the size its data needs.
                     Array.from({ length: PAGE_SIZE }, (_, i) => (
                       <tr key={i} aria-hidden>
-                        {[120, 110, 210, 64, 40, 36, 90].map((w, col) => (
+                        {[96, 110, 210, 64, 40, 36].map((w, col) => (
                           <td key={col} className="h-[57px] px-3">
                             <div className="skeleton h-3 max-w-full" style={{ width: w }} />
                           </td>
@@ -166,7 +176,9 @@ export default function LogsPage() {
                     ))
                   : logs.map((log) => (
                       <tr key={log.id} data-stagger className="transition-colors hover:bg-accent-soft [&>td]:h-[57px] [&>td]:px-3 [&>td]:py-2">
-                        <td className="whitespace-nowrap text-[14px] tabular-nums text-ink-muted">{new Date(log.occurred_at).toLocaleString()}</td>
+                        <td className="whitespace-nowrap text-[14px] tabular-nums text-ink-muted">
+                          <When at={log.occurred_at} />
+                        </td>
                         <td>
                           <div className="flex items-center gap-2 font-bold text-ink">
                             <AgentIcon id={log.agent_name} size={18} className="shrink-0 text-ink-muted" />
@@ -174,23 +186,25 @@ export default function LogsPage() {
                           </div>
                         </td>
                         <td>
-                          <WorkspaceLink id={log.workspace_id || log.thread_id} />
+                          <WorkspaceLink log={log} />
+                          {log.error && (
+                            <p className="line-clamp-2 break-words text-[14px] text-status-error-fg" title={log.error}>
+                              {log.error}
+                            </p>
+                          )}
                         </td>
                         <td>
                           <Result log={log} />
                         </td>
                         <td className="text-right text-[14px] tabular-nums text-ink-soft">{formatDuration(log.latency_ms)}</td>
                         <td className="text-right text-[14px] tabular-nums text-ink-soft">{log.tokens.toLocaleString()}</td>
-                        <td className="text-[14px] text-status-error-fg" title={log.error}>
-                          <span className="line-clamp-2 break-words">{log.error}</span>
-                        </td>
                       </tr>
                     ))}
               </tbody>
             </table>
 
             {/* Narrow screens: the same facts as cards. */}
-            <ul className="divide-y divide-line border-y border-line-strong lg:hidden">
+            <ul className="divide-y divide-line border-b border-line lg:hidden">
               {first
                 ? Array.from({ length: 8 }, (_, i) => (
                     <li key={i} aria-hidden className="space-y-2.5 py-4">
@@ -205,9 +219,9 @@ export default function LogsPage() {
                         <span className="min-w-0 flex-1 truncate text-[17px] font-bold text-ink">{agentLabel(log.agent_name)}</span>
                         <Result log={log} />
                       </div>
-                      <WorkspaceLink id={log.workspace_id || log.thread_id} />
+                      <WorkspaceLink log={log} />
                       <p className="flex flex-wrap gap-x-3 text-[14px] tabular-nums text-ink-muted">
-                        <span>{new Date(log.occurred_at).toLocaleString()}</span>
+                        <When at={log.occurred_at} />
                         <span>{formatDuration(log.latency_ms)}</span>
                         <span>{log.tokens.toLocaleString()} tokens</span>
                       </p>

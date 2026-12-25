@@ -27,8 +27,10 @@ export default function Timeline({ beats, ahead, live, tokens, isRunning, onStop
   const following = useStageView((view) => view.following);
   const playing = useStageView((view) => view.playing);
   const ended = beats[beats.length - 1]?.kind === "end";
-  const now = useNow(isRunning);
-  const elapsed = isRunning && live.startedAt ? Math.max(0, now - live.startedAt) : live.elapsedMs;
+  // The clock stands still while a question waits for you.
+  const working = isRunning && live.phase === "running";
+  const now = useNow(working);
+  const elapsed = working && live.startedAt ? Math.max(0, now - live.startedAt) : live.elapsedMs;
 
   // Written straight to the page: this runs on every frame.
   useEffect(() => {

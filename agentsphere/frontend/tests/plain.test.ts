@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { openingOf, tailOf } from "@/lib/plain";
+import { openingOf, tailOf, withoutHalfTable } from "@/lib/plain";
 
 describe("tailOf", () => {
   it("takes markdown marks out of prose", () => {
@@ -19,6 +19,28 @@ describe("tailOf", () => {
     expect(text.length).toBeLessThanOrEqual(100);
     expect(text.startsWith("line ")).toBe(true);
     expect(text.endsWith("line 199")).toBe(true);
+  });
+});
+
+describe("a table that is being written", () => {
+  const TABLE = "Speeds:\n\n| Model | Fast |\n|---|---|\n| Llama | yes |";
+
+  it("never shows loose bars, whatever has arrived so far", () => {
+    for (let end = 9; end <= TABLE.length; end++) {
+      const shown = withoutHalfTable(TABLE.slice(0, end));
+      expect(TABLE.startsWith(shown)).toBe(true);
+      const rows = shown.split("\n").filter((line) => line.startsWith("|"));
+      expect(rows.length).not.toBe(1);
+      expect(rows.every((row) => row.endsWith("|"))).toBe(true);
+      expect(tailOf(TABLE.slice(0, end)).text).not.toContain("|");
+    }
+    expect(withoutHalfTable(TABLE)).toBe(TABLE);
+    expect(tailOf(TABLE).text).toBe("Speeds:\n\nModel · Fast\nLlama · yes");
+  });
+
+  it("leaves code with bars alone", () => {
+    expect(withoutHalfTable("```\n| x")).toBe("```\n| x");
+    expect(withoutHalfTable("a | b")).toBe("a | b");
   });
 });
 

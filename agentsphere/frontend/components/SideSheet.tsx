@@ -17,6 +17,7 @@ interface SideSheetProps {
 /**
  * A panel from the side of the screen, built on the native <dialog>: Escape
  * closes it, focus goes back where it was, and as a modal it keeps Tab inside.
+ * Put `data-autofocus` on the element that should take focus first.
  */
 export default function SideSheet({ open, onClose, side, label, beside = false, width, children }: SideSheetProps) {
   const sheet = useRef<HTMLDialogElement>(null);
@@ -36,6 +37,7 @@ export default function SideSheet({ open, onClose, side, label, beside = false, 
         opener.current = document.activeElement;
         if (beside) el.show();
         else el.showModal();
+        el.querySelector<HTMLElement>("[data-autofocus]")?.focus({ preventScroll: true });
       }
       gsap.fromTo(el, fresh ? { xPercent: away } : {}, { xPercent: 0, duration: time, ease: "power3.inOut", overwrite: true, clearProps: "transform" });
       return;

@@ -203,6 +203,13 @@ export default function OutputPanel({
   const tabsRef = useRef<HTMLDivElement>(null);
   const indicatorRef = useRef<HTMLSpanElement>(null);
   useSlidingIndicator(tabsRef, indicatorRef, activeId);
+  // The first time, the sheet can be open before this code has loaded.
+  useEffect(() => {
+    const tabs = tabsRef.current;
+    if (tabs?.closest("dialog")?.contains(tabs.ownerDocument.activeElement)) {
+      tabs.querySelector<HTMLElement>("[data-autofocus]")?.focus({ preventScroll: true });
+    }
+  }, []);
 
   useGSAP(
     () => {
@@ -223,6 +230,7 @@ export default function OutputPanel({
       aria-controls="output-content"
       data-active={activeId === id}
       tabIndex={activeId === id ? 0 : -1}
+      data-autofocus={activeId === id ? true : undefined}
       onClick={() => setPicked(id === following ? null : id)}
       className={`relative z-10 flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[12.5px] font-medium transition-colors ${
         activeId === id ? "text-accent-fg" : "text-ink-muted hover:text-ink"

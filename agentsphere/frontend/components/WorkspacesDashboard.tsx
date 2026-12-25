@@ -11,6 +11,7 @@ import { useGlide, useStaggerIn } from "@/hooks/useMotion";
 import { reasonOf } from "@/lib/api";
 import { getStage } from "@/lib/stage/store";
 import { TEAM_MAX } from "@/lib/story";
+import { fullDate, timeAgo } from "@/lib/time";
 import { toast } from "@/lib/toast";
 import {
   UNTITLED,
@@ -19,6 +20,7 @@ import {
   listWorkspaces,
   makeWorkspaceId,
   saveWorkspaceName,
+  workspaceStatus,
   type SavedWorkspace,
 } from "@/lib/workspaceApi";
 
@@ -26,9 +28,6 @@ const ConfirmDialog = dynamic(() => import("@/components/ConfirmDialog"), { ssr:
 const NewWorkspaceModal = dynamic(() => import("@/components/NewWorkspaceModal"), { ssr: false });
 
 const ROW = "grid items-center gap-x-3 lg:grid-cols-[minmax(0,1fr)_180px_124px_118px_92px]";
-
-const formatDate = (value: string | null) =>
-  value ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "No runs yet";
 
 /** Opens the dialog for links to /workspaces?new=1 (command palette). */
 function OpenFromUrl({ onNew }: { onNew: () => void }) {
@@ -140,7 +139,7 @@ export default function WorkspacesDashboard() {
                 setFilter(event.target.value);
               }}
               aria-label="Filter workspaces"
-              placeholder="Filter by name or id"
+              placeholder="Filter by name"
             />
           </label>
           <button type="button" aria-label="Refresh workspaces" title="Refresh" disabled={refreshing} onClick={() => void load()} className="icon-btn">
@@ -152,18 +151,18 @@ export default function WorkspacesDashboard() {
           <LoadError message={error} onRetry={() => void load()} />
         ) : (
           <>
-            <ul ref={listRef} aria-busy={workspaces === null} className="mt-3 border-b border-line-strong">
+            <ul ref={listRef} aria-busy={workspaces === null} className="mt-4 border-b border-line [&>:first-child]:border-t-0">
               {workspaces === null &&
                 Array.from({ length: 5 }, (_, i) => (
-                  <li key={i} aria-hidden className={`${ROW} h-[93px] border-t border-line-strong`}>
-                    <div>
-                      <div className="skeleton h-5 w-64 max-w-full" />
-                      <div className="skeleton mt-3 h-3 w-40" />
-                    </div>
+                  <li key={i} aria-hidden className={`${ROW} h-[73px] border-t border-line`}>
+                    <div className="skeleton h-5 w-64 max-w-full" />
                   </li>
                 ))}
               {shown.map((ws) => {
                 const name = ws.name || UNTITLED;
+                const when = ws.updated_at ?? ws.created_at;
+                const tokensUsed = Number(ws.tokens) || 0;
+                const status = workspaceStatus(ws);
                 return (
                   <li
                     key={ws.thread_id}
@@ -176,23 +175,28 @@ export default function WorkspacesDashboard() {
                       {/* The link covers the row, and opens in a new tab like any link. */}
                       <Link
                         href={`/workspace/${encodeURIComponent(ws.thread_id)}`}
+                        title={ws.thread_id}
                         onFocus={() => light(ws)}
                         onBlur={() => light(null)}
                         className="row-link block truncate text-[19px] font-semibold leading-snug max-md:text-[17px]"
                       >
                         {name}
                       </Link>
-                      <p className="row-soft mt-0.5 truncate font-mono text-[13px]">{ws.thread_id}</p>
                     </div>
-                    <p className="row-soft text-[15px] max-lg:order-3 max-md:text-[14px]">{formatDate(ws.created_at)}</p>
+                    <p className="row-soft text-[15px] tabular-nums max-lg:order-3 max-md:text-[14px]">
+                      {when ? <time dateTime={when} title={fullDate(when)}>{timeAgo(when)}</time> : null}
+                      {tokensUsed > 0 && <span className="lg:hidden"> · {tokensUsed.toLocaleString()} tokens</span>}
+                    </p>
                     <p className="text-right text-[15px] font-semibold tabular-nums max-lg:hidden">
-                      {(Number(ws.tokens) || 0).toLocaleString()}
-                      <span className="row-soft text-[13px] font-normal"> tokens</span>
+                      {tokensUsed > 0 && (
+                        <>
+                          {tokensUsed.toLocaleString()}
+                          <span className="row-soft text-[13px] font-normal"> tokens</span>
+                        </>
+                      )}
                     </p>
                     <p className="flex max-lg:order-4 max-lg:justify-end">
-                      <span className={`status-pill ${ws.completed ? "status-pill--success" : "status-pill--idle"}`}>
-                        {ws.completed ? "Completed" : "In progress"}
-                      </span>
+                      <span className={`status-pill status-pill--${status.tone}`}>{status.label}</span>
                     </p>
                     <div className="relative z-10 flex justify-end max-lg:order-2">
                       <button type="button" aria-label={`Duplicate ${name}`} title="Duplicate" disabled={copying === ws.thread_id} onClick={() => void duplicate(ws.thread_id)} className="row-btn">

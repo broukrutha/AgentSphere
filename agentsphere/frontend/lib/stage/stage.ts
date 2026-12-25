@@ -109,6 +109,9 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
     ink = getComputedStyle(document.documentElement).getPropertyValue("--ink").trim().split(/\s+/).map((v) => Number(v) / 255);
   };
   readInk();
+  /** White belongs on the sphere. Away from it, on a light page, it cannot be seen. */
+  const away = () => (ink[0] > 0.5 ? WHITE : VIOLET);
+  const flying = () => away().map((to, i) => lerp(WHITE[i], to, S.tone));
   const theme = new MutationObserver(readInk);
   theme.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
   cleanup.push(() => theme.disconnect());
@@ -116,7 +119,7 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
   // --- What GSAP tweens ----------------------------------------------------
   /** Everything about a run that has to rewind with it. */
   const RUN = { m: 0, orb: 0, seats: 1, r: 1, lab: 0, flow: 0, back: 0, core: 1, speed: 1, look: 1, grow: 0, alpha: 1, fill: 0 };
-  const S = { ...RUN, gather: 0, squash: 1, spin: 0, noise: 0.03, fade: 0, mix: 1, wr: 0, wa: 0, hold: 0 };
+  const S = { ...RUN, gather: 0, tone: 0, squash: 1, spin: 0, noise: 0.03, fade: 0, mix: 1, wr: 0, wa: 0, hold: 0 };
   const heat = Array.from({ length: TEAM_MAX }, () => ({ heat: 0, en: 0, done: 0 }));
   /** Where things are, in the shader's units: y from -1 to 1, x scaled by the aspect. */
   const L = {
@@ -129,7 +132,8 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
   let waveAt: Point = { x: 0, y: 0 };
 
   // --- Layout --------------------------------------------------------------
-  let W = 1, H = 1, asp = 1, density = 1, small = false, measured = false, scrolled = 0;
+  // small: stacked, for a phone. crowded: no room for names beside the icons.
+  let W = 1, H = 1, asp = 1, density = 1, small = false, crowded = false, measured = false, scrolled = 0;
   let shape: ScreenShape = "wide";
   let maxDensity = 2;
   let drawnAt = "";
@@ -146,6 +150,7 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
     asp = W / H;
     shape = screenShape(W, H);
     small = shape === "tall";
+    crowded = small || (document.querySelector<HTMLElement>(".run-screen")?.clientWidth ?? W) < 860;
     density = Math.min(window.devicePixelRatio || 1, maxDensity);
     const size = `${W} ${H} ${density}`;
     if (size !== drawnAt) gl?.resize(W, H, density);
@@ -283,7 +288,7 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
       noise: S.noise,
       push: 0.14,
       look: 0.14,
-      place: (put) => everyone(put, L.hx, L.hy, 0, L.homeR * S.squash, T * 0.18 + S.spin, WHITE, 0.78),
+      place: (put) => everyone(put, L.hx, L.hy, 0, L.homeR * S.squash, T * 0.18 + S.spin, flying(), lerp(0.78, 1, S.tone)),
     }),
     whole: (): Pose => ({
       spec: { kind: "sphere" },
@@ -331,8 +336,9 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
       spec: { kind: "dust" },
       dot: 2.2,
       push: 0.6,
-      // It settles on the floor beside the text, or just above it on a phone.
-      place: (put) => everyone(put, L.ux, small ? 0.3 : 0, 0, small ? 0.5 : 1, 0, ink, 0.6),
+      // It settles beside the text, clear of the timeline, or just above the
+      // text on a phone.
+      place: (put) => everyone(put, L.ux, small ? 0.3 : 0.42, 0, small ? 0.5 : 1, 0, ink, 0.6),
     }),
     icon: (id: string, tone: number[]): Pose => ({
       spec: { kind: "icon", id },
@@ -450,7 +456,7 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
     }
     if (!leaving && (intro?.isActive() || S.gather === 1) && mark.style.visibility !== "hidden") return;
     intro?.kill();
-    Object.assign(S, { squash: 1, spin: 0, noise: 0.03 });
+    Object.assign(S, { squash: 1, spin: 0, noise: 0.03, tone: 0 });
     gsap.set(mark, { clearProps: "transform" });
     intro = gsap.timeline().to(mark, { autoAlpha: 1, duration: 0.25 });
     if (leaving || RM) S.gather = 1;
@@ -792,7 +798,7 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
   const ends = new Float32Array(GROUPS * 4);
   const watchers = new Set<(clock: Clock) => void>();
   let tags: { names: HTMLElement[]; path: SVGPathElement | null } = { names: [], path: null };
-  let signature = NaN;
+  let signature = "";
   let last = gsap.ticker.time;
   let slow = 0, frames = 0, skip = false;
 
@@ -827,8 +833,12 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
     placeInto(slots[1], to);
     // With nothing drifting, a frame like the last one need not be drawn again.
     if (still) {
-      const now =
-        t + alpha * 3 + S.wa + S.hold * 5 + S.grow + scrollShift() + to.dot + slots[1].offset.reduce((sum, v, i) => sum + v * (i + 1), 0) + slots[1].colour.reduce((sum, v, i) => sum + v * i, 0) + heat.reduce((sum, one) => sum + one.en, 0) + W * H;
+      // Both ends count: the scene can change while the target looks the same.
+      const now = [
+        t, alpha, W, H, density, from.dot, to.dot, scrollShift(), ...Object.values(S), ...heat.map((one) => one.en),
+        ...[from, to].map((pose) => JSON.stringify(pose.spec)),
+        ...slots.flatMap((one) => [...one.offset, ...one.colour, ...one.spin]),
+      ].join();
       if (now === signature) return;
       signature = now;
     }
@@ -922,7 +932,7 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
       const at = onScreen({ ...place, y: place.y - (gl ? iconSize(i, names.length) * 1.12 : -0.03) });
       // A name behind a bigger icon gives way to it.
       const free = Math.min(...icons.map((other, k) => (k === i || other.z <= icons[i].z ? 1 : clamp((Math.hypot(other.x - at.x, other.y - at.y - 14) - other.r - 18) / 24))));
-      const opacity = small ? 0 : !gl ? shown : shown * free * lerp(0.75, 1, clamp((at.z + 0.5) / 0.7)) * (1 - clamp(heat[i].heat * 1.5));
+      const opacity = crowded ? 0 : !gl ? shown : shown * free * lerp(0.75, 1, clamp((at.z + 0.5) / 0.7)) * (1 - clamp(heat[i].heat * 1.5));
       el.style.transform = `translate(${at.x.toFixed(1)}px,${at.y.toFixed(1)}px) translate(-50%,0)`;
       el.style.opacity = opacity.toFixed(3);
     });
@@ -987,12 +997,13 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
         tl.to(letter, { x: target.x - at.left - at.width / 2, duration: 0.72, ease: "power2.in" }, s)
           .to(letter, { y: target.y - at.top - at.height / 2, duration: 0.72, ease: "back.in(1.5)" }, s)
           .to(letter, { rotation: (i % 2 ? 1 : -1) * (90 + ((i * 13) % 160)), scale: 1.9, duration: 0.5, ease: "power1.in" }, s)
-          .to(letter, { color: "#ffffff", duration: 0.16 }, s + 0.08)
+          .to(letter, { color: ink[0] > 0.5 ? "#ffffff" : "#7a44f5", duration: 0.16 }, s + 0.08)
           .to(letter, { scale: 0, duration: 0.2, ease: "power2.in" }, s + 0.52);
       });
       tl.to(S, { squash: 1.12, duration: 0.6, ease: "power2.out" }, 0.2)
         .to(S, { squash: 0.5, duration: 0.42, ease: "back.in(2.2)" }, 0.85)
         .to(S, { noise: 0.2, duration: 0.8, ease: "power2.in" }, 0.25)
+        .to(S, { tone: 1, duration: 0.4, ease: "none" }, 0.7)
         .to(S, { spin: 3.4, duration: 1.3, ease: "power3.in" }, 0.1);
     }
     const start = RM ? 0.3 : boom;

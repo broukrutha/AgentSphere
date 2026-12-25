@@ -16,6 +16,7 @@ import { baseAgentId } from "@/lib/agents";
 import { ACTIVE_KEY } from "@/lib/headScript";
 import { parseFinalArtifact } from "@/lib/inferFilename";
 import { omit } from "@/lib/omit";
+import { waitingFor } from "@/lib/session";
 import { getStage, withStage } from "@/lib/stage/store";
 import type { Decision } from "@/lib/story";
 import { toast } from "@/lib/toast";
@@ -45,17 +46,13 @@ const maxWidth = () => Math.max(MIN_WIDTH, window.innerWidth * 0.64);
 /** Wide enough to read a result, narrow enough to keep the run beside it. */
 const readingWidth = () => Math.round(Math.min(maxWidth(), Math.max(440, window.innerWidth * 0.46)));
 
-/** The run on screen. Refining an agent adds to a workspace's earlier steps. */
+/** The run on screen. */
 interface CurrentRun {
   key: string;
-  prompt: string;
-  /** Steps that were there before it started. */
-  earlier: ReadonlySet<string>;
   /** Started here (it plays from its beginning), not reopened. */
   fresh: boolean;
 }
-const NOTHING: ReadonlySet<string> = new Set();
-const reopened = (id: string): CurrentRun => ({ key: `${id}:saved`, prompt: "", earlier: NOTHING, fresh: false });
+const reopened = (id: string): CurrentRun => ({ key: `${id}:saved`, fresh: false });
 
 const useBeforePaint = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
@@ -107,30 +104,12 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
     }
   }, [initialWorkspaceId]);
 
-  const {
-    connectionStatus,
-    reconnect,
-    agentTimeline,
-    specialistResults,
-    finalArtifact,
-    isFinalReady,
-    logs,
-    tokens,
-    latencyMs,
-    isRunning,
-    sendPrompt,
-    sendAction,
-    previousDrafts,
-    pendingApprovalNodes,
-    executionPlan,
-    sendCancel,
-    live,
-    stateLoaded,
-  } = useAgentSocket(activeId);
+  const { connectionStatus, reconnect, session, logs, sendPrompt, sendAction, sendCancel, stateLoaded } = useAgentSocket(activeId);
+  const { timeline, results, artifact, isFinalReady, tokens, isRunning, live } = session;
   const health = useLlmHealth(connectionStatus === "connected");
 
   const files = entries[activeId] ?? NO_ENTRIES;
-  const artifactFiles = useMemo(() => parseFinalArtifact(finalArtifact), [finalArtifact]);
+  const artifactFiles = useMemo(() => parseFinalArtifact(artifact), [artifact]);
   const active = workspaces.find((ws) => ws.id === activeId);
   const workspaceName = active?.name ?? UNTITLED;
 
@@ -162,7 +141,7 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
   }, [activeId]);
 
   // The browser tab says when a run needs you, since runs take minutes.
-  const approvalNeeded = pendingApprovalNodes.length > 0;
+  const approvalNeeded = waitingFor(timeline).length > 0;
   useEffect(() => {
     const state = approvalNeeded ? "Approval needed · " : isRunning ? "Running · " : "";
     window.document.title = `${state}${workspaceName} · AgentSphere`;
@@ -174,17 +153,8 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
     setEntries((all) => ({ ...all, [activeId]: addGenerated(all[activeId] ?? [], artifactFiles) }));
   }, [activeId, artifactFiles, isFinalReady]);
 
-  const { beats, steps, answer } = useStory({
-    runKey: run.key,
-    timeline: agentTimeline,
-    plan: executionPlan,
-    earlier: run.earlier,
-    phase: live.phase,
-    isRunning,
-    isFinalReady,
-    connection: connectionStatus,
-  });
-  const hasRun = agentTimeline.length > 0 || isRunning;
+  const { beats, steps, answer } = useStory(run.key, session);
+  const hasRun = timeline.length > 0 || isRunning;
   const screen = !stateLoaded ? "waiting" : hasRun && !composing ? "run" : "compose";
 
   // From here on, "loading" no longer means "a first visit".
@@ -240,9 +210,9 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
   const refineTargets = useMemo(
     () =>
       isFinalReady && !isRunning
-        ? Array.from(new Set(specialistResults.map((result) => baseAgentId(result.id))))
+        ? Array.from(new Set(results.map((result) => baseAgentId(result.id))))
         : [],
-    [isFinalReady, isRunning, specialistResults]
+    [isFinalReady, isRunning, results]
   );
 
   const selectWorkspace = (id: string) => {
@@ -262,7 +232,7 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
   const createWorkspace = async (name: string) => {
     const id = makeWorkspaceId();
     await saveWorkspaceName(id, name); // throws -> the dialog shows the error
-    setWorkspaces((known) => [{ id, name, createdAt: Date.now() }, ...known]);
+    setWorkspaces((known) => [{ id, name, usedAt: 0 }, ...known]);
     selectWorkspace(id);
   };
 
@@ -283,17 +253,11 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
       flying.current = true;
       stage.launch(composer.current, prompt);
     }
-    setRun({
-      key: `${activeId}:${Date.now()}`,
-      prompt,
-      // Refining keeps the finished steps on the timeline; this run is not about them.
-      earlier: target ? new Set(agentTimeline.map((node) => node.id).filter((id) => id !== "orchestrator")) : NOTHING,
-      fresh: true,
-    });
+    setRun({ key: `${activeId}:${Date.now()}`, fresh: true });
     setComposing(false);
     setDraft(undefined);
     // The first prompt names an unnamed workspace, so a list of them can be told apart.
-    if (agentTimeline.length > 0 || workspaceName !== UNTITLED) return;
+    if (timeline.length > 0 || workspaceName !== UNTITLED) return;
     const name = nameFromPrompt(prompt);
     setWorkspaces((known) => known.map((ws) => (ws.id === activeId ? { ...ws, name } : ws)));
     saveWorkspaceName(activeId, name).catch(() => {
@@ -342,12 +306,14 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
     <>
       {screen === "run" ? (
         <RunScreen
+          fresh={run.fresh}
           beats={beats}
           steps={steps}
-          prompt={run.prompt}
+          prompt={session.prompt}
+          tasks={session.tasks}
           live={live}
-          results={specialistResults}
-          artifact={finalArtifact}
+          results={results}
+          artifact={artifact}
           files={artifactFiles}
           tokens={tokens}
           isRunning={isRunning}
@@ -355,8 +321,11 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
           onStop={sendCancel}
           onExport={exportable}
           onNext={() => compose()}
-          onRetry={() => compose(run.prompt)}
+          onRetry={() => sendAction("retry")}
+          onEdit={() => compose(session.prompt)}
+          detailsOpen={beside}
           onRead={read}
+          onCloseDetails={() => setDetailsOpen(false)}
           onOpen={() => {
             setReading(true);
             setRequest({});
@@ -441,19 +410,19 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
         )}
         <OutputPanel
           key={activeId}
-          specialistResults={specialistResults}
-          finalArtifact={finalArtifact}
+          specialistResults={results}
+          finalArtifact={artifact}
           artifactFiles={artifactFiles}
           tokens={tokens}
-          latencyMs={latencyMs}
-          previousDrafts={previousDrafts}
+          latencyMs={session.latencyMs}
+          previousDrafts={session.drafts}
           openedFile={openedFile}
           request={request}
           logs={logs}
           live={live}
           isRunning={isRunning}
-          agentTimeline={agentTimeline}
-          executionPlan={executionPlan}
+          agentTimeline={timeline}
+          executionPlan={session.plan}
           onAction={respond}
           health={health}
           side={cover ? undefined : side}

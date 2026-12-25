@@ -1,7 +1,7 @@
 import { agentLabel, baseAgentId } from "@/lib/agents";
 import type { AgentTimelineNode, NodeStatus, ToolRequest } from "@/lib/types";
 
-const OVER: NodeStatus[] = ["completed", "error", "cancelled", "skipped"];
+const OVER: NodeStatus[] = ["completed", "skipped"];
 
 export function getAgentKind(node: string): AgentTimelineNode["kind"] {
   if (node === "orchestrator") return "orchestrator";
@@ -19,15 +19,24 @@ export interface NodeReport {
   tool?: ToolRequest | null;
 }
 
+const callsOf = (timeline: AgentTimelineNode[], node: string) => timeline.filter((item) => baseAgentId(item.id) === node);
+
+/** The id of an agent's latest entry: "coder", or "coder__1" the second time. */
+export function currentCall(timeline: AgentTimelineNode[], node: string): string {
+  const calls = callsOf(timeline, node);
+  return calls[calls.length - 1]?.id ?? node;
+}
+
 /**
  * Applies one report to the timeline. The backend names agents, not calls, so
  * a report belongs to the agent's latest entry. An agent that starts again
  * after it was done gets an entry of its own ("coder__1"): its earlier result
- * stays, and what follows is about the new one.
+ * stays, and what follows is about the new one. A call that failed or was
+ * stopped has no result to keep, so trying it again goes on in the same entry.
  */
 export function applyReport(timeline: AgentTimelineNode[], report: NodeReport): AgentTimelineNode[] {
   const { node, status } = report;
-  const calls = timeline.filter((item) => baseAgentId(item.id) === node);
+  const calls = callsOf(timeline, node);
   const latest = calls[calls.length - 1];
   const asks = status === "pending";
   // What an approval is for, and which request it is: an agent can ask again

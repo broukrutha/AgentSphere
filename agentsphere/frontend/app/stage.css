@@ -113,7 +113,8 @@
   right: calc(var(--gut) + var(--room-r));
   top: calc(var(--head) - 0.13em);
   display: flex;
-  justify-content: center;
+  /* From the same edge as the text below it. */
+  justify-content: flex-start;
   visibility: hidden;
   white-space: nowrap;
   line-height: 1.1;
@@ -352,6 +353,10 @@
   right: var(--room-r);
   z-index: 3;
 }
+/* It only takes focus to keep the place of someone using the keyboard. */
+.run-screen:focus {
+  outline: none;
+}
 .run-hub {
   position: absolute;
   left: 44%;
@@ -368,20 +373,64 @@
 .run-panel p {
   text-wrap: pretty;
 }
+.chip-row .chip {
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: 14px;
+}
+.chip-row .chip:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: inherit;
+}
+.chip-row .chip[aria-pressed="true"] {
+  border-color: var(--violet);
+  background: var(--violet);
+  color: #fff;
+}
+/* Text starts at the top; once there is more than fits, its end stays in view. */
 .run-text {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  height: 9.4em;
-  margin-top: 16px;
+  height: 7lh;
+  margin-top: 14px;
   overflow: hidden;
-  font-size: 15px;
-  line-height: 1.56;
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .run-text[data-from="top"] {
   justify-content: flex-start;
+}
+.run-text > :last-child {
+  flex-shrink: 0;
+  margin-bottom: auto;
+}
+/* The newest searches, one line each where there is little room. */
+.run-search,
+.plan-task {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.run-text[data-many="true"] .run-search {
+  -webkit-line-clamp: 1;
+}
+.plan-list {
+  max-height: 42dvh;
+  margin-top: 16px;
+  overflow-y: auto;
+  font-size: 17px;
+}
+.plan-list li + li {
+  margin-top: 10px;
+}
+.plan-task {
+  font-size: 15px;
+  color: var(--on-soft);
 }
 .run-text[data-code="true"] {
   font-family: var(--font-mono), monospace;
@@ -506,6 +555,7 @@
   height: 64px;
 }
 .track {
+  container-type: inline-size;
   position: relative;
   flex: 1;
   min-width: 0;
@@ -547,6 +597,15 @@
   background:
     linear-gradient(currentColor, currentColor) no-repeat 0 / calc(var(--p, 0) * 1%) 100%,
     color-mix(in srgb, currentColor 24%, transparent);
+}
+/* Where the words would only be cut off, the bars do without them. */
+@container (max-width: 520px) {
+  .track-parts > * {
+    justify-content: center;
+  }
+  .track-parts b {
+    display: none;
+  }
 }
 .track-parts > .ahead {
   opacity: 0.6;
@@ -795,7 +854,7 @@
   position: relative;
   isolation: isolate;
   padding: 18px 0;
-  border-top: 1px solid rgb(var(--line-strong));
+  border-top: 1px solid rgb(var(--line));
   color: rgb(var(--ink));
   transition:
     color 0.25s ease,
@@ -895,8 +954,20 @@
   }
   .run-text {
     /* Whatever is left between the panel's other parts and the timeline. */
-    height: clamp(3.2em, calc(42dvh - 238px), 7.8em);
+    height: clamp(3lh, calc(42dvh - 196px), 7lh);
+    height: clamp(3lh, round(down, calc(42dvh - 196px), 1lh), 7lh);
     margin-top: 10px;
+  }
+  .run-search {
+    -webkit-line-clamp: 1;
+  }
+  .plan-list {
+    max-height: calc(42dvh - 158px);
+    margin-top: 12px;
+  }
+  .run-panel .chip-row ~ .run-text {
+    height: clamp(3lh, calc(42dvh - 252px), 7lh);
+    height: clamp(3lh, round(down, calc(42dvh - 252px), 1lh), 7lh);
   }
   .hold {
     width: 150px;
@@ -920,12 +991,6 @@
   }
   .run-details {
     bottom: 62px;
-  }
-  .track-parts > * {
-    justify-content: center;
-  }
-  .track-parts b {
-    display: none;
   }
   .orbit-names {
     display: none;
@@ -971,7 +1036,7 @@
     bottom: 88px;
   }
   .run-text {
-    height: 6.4em;
+    height: 5lh;
   }
 }
 
@@ -988,7 +1053,26 @@
     height: 30%;
   }
   .run-text {
-    height: clamp(3.2em, calc(46dvh - 238px), 7.8em);
+    height: clamp(3lh, calc(46dvh - 196px), 7lh);
+    height: clamp(3lh, round(down, calc(46dvh - 196px), 1lh), 7lh);
+  }
+  .run-panel .chip-row ~ .run-text {
+    height: 3lh;
+  }
+  .plan-list {
+    max-height: calc(46dvh - 158px);
+  }
+  .plan-task {
+    display: none;
+  }
+}
+/* Tall phones have room for more of the result. */
+@media (max-width: 760px) and (min-height: 741px) {
+  .run-sheet {
+    height: 41%;
+  }
+  .end-room {
+    height: 8dvh;
   }
 }
 /* A phone held sideways: a small word, everything else below it. */
@@ -1006,8 +1090,17 @@
     margin-top: 12px;
   }
   .run-text {
-    height: 3.2em;
+    height: 3lh;
     margin-top: 8px;
+  }
+  .run-search {
+    -webkit-line-clamp: 1;
+  }
+  .plan-list {
+    margin-top: 8px;
+  }
+  .plan-task {
+    display: none;
   }
   .run-panel .pill,
   .agent-info .pill {
@@ -1061,6 +1154,12 @@
   .run-panel {
     top: 50%;
   }
+  .plan-list {
+    max-height: calc(50dvh - 158px);
+  }
+  .plan-task {
+    display: none;
+  }
   .run-panel .pill,
   .agent-info .pill {
     min-height: 44px;
@@ -1071,7 +1170,7 @@
     gap: 8px;
   }
   .run-text {
-    height: 3.2em;
+    height: 3lh;
   }
   .run-sheet {
     top: 19%;

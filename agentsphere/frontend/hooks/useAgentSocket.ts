@@ -1,29 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import type {
-  AgentTimelineNode,
-  ConnectionStatus,
-  LogEntry,
-  NodeStatus,
-  SpecialistResult,
-  ExecutionPlan,
-  ToolRequest,
-} from "@/lib/types";
+import type { ConnectionStatus, LogEntry } from "@/lib/types";
 import { agentLabel } from "@/lib/agents";
-import { initialLiveRun, liveReducer } from "@/lib/liveRun";
-import { applyReport, getAgentKind } from "@/lib/timeline";
+import { emptySession, sessionReducer, type Message } from "@/lib/session";
 import { toast } from "@/lib/toast";
 
-const WS_BASE_URL =
-  process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000";
+const WS_BASE_URL = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000";
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 const MAX_RECONNECT_ATTEMPTS = 5;
 // A long session logs thousands of events; the panel only needs the recent ones.
 const MAX_LOGS = 500;
 
-// MCP: shape of one entry in NODE_UPDATE.tool_calls (built by run_with_tools
-// in core/common.py).
+// One entry in NODE_UPDATE.tool_calls (run_with_tools in backend core/common.py).
 interface ToolCallInfo {
   tool: string;
   arguments?: unknown;
@@ -31,147 +21,65 @@ interface ToolCallInfo {
   ms?: number;
 }
 
-// REHYDRATE_STATE / GET /workspace/{id}/state (backend _workspace_state_payload).
-interface RehydratePayload {
-  values?: {
-    execution_plan?: ExecutionPlan;
-    final_artifact?: string;
-    tokens?: number;
-    latency_ms?: number;
-    specialist_name?: string | string[];
-    specialist_output?: string | string[];
-  } | null;
-  timeline?: Array<{
-    id: string;
-    label?: string;
-    kind?: AgentTimelineNode["kind"];
-    status?: NodeStatus;
-    depth?: number;
-    owner?: string;
-    gated?: boolean;
-    model?: string;
-    latency_ms?: number;
-    sources?: unknown[];
-  }>;
-  pending_approval_nodes?: string[];
+type Level = LogEntry["level"];
+
+/** What a message from the socket puts in the log. */
+function logLines(data: Message): [string, Level][] {
+  const label = typeof data.label === "string" ? data.label : "";
+  const status = data.status;
+  if (data.type === "RUN_STATUS") {
+    if (status === "cancelled") return [["Run stopped.", "info"]];
+    return (status === "idle" || status === "busy") && data.message ? [[String(data.message), "info"]] : [];
+  }
+  if (data.type === "NODE_ACTIVITY") {
+    const line = `${agentLabel(String(data.node ?? ""))}: ${label}`;
+    if (data.phase === "search") return status === "error" ? [[line, "error"]] : status === "done" ? [[line, "success"]] : [];
+    return ["fallback", "retry", "notice", "plan", "write", "model"].includes(String(data.phase)) ? [[line, "info"]] : [];
+  }
+  if (data.type !== "NODE_UPDATE") return [];
+  const lines: [string, Level][] = [];
+  if (data.log) lines.push([String(data.log), status === "error" ? "error" : status === "completed" ? "success" : "info"]);
+  for (const call of (Array.isArray(data.tool_calls) ? data.tool_calls : []) as ToolCallInfo[]) {
+    const args = JSON.stringify(call.arguments ?? {});
+    lines.push([
+      `Tool ${call.tool} [${call.status}] ${call.ms ?? 0}ms ${args.length > 160 ? args.slice(0, 160) + "…" : args}`,
+      call.status === "ok" ? "success" : call.status === "denied" ? "info" : "error",
+    ]);
+  }
+  return lines;
 }
 
 /** Live state of one workspace. Idle while workspaceId is still "". */
 export function useAgentSocket(workspaceId: string) {
-  const [connectionStatus, setConnectionStatus] =
-    useState<ConnectionStatus>("connecting");
-  const [agentTimeline, setAgentTimeline] = useState<AgentTimelineNode[]>([]);
-  const [specialistResults, setSpecialistResults] = useState<SpecialistResult[]>(
-    []
-  );
-  const [finalArtifact, setFinalArtifact] = useState<string>("");
-  const [previousDrafts, setPreviousDrafts] = useState<string[]>([]);
-  const [isFinalReady, setIsFinalReady] = useState<boolean>(false);
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>("connecting");
+  const [session, dispatch] = useReducer(sessionReducer, emptySession);
   const [logs, setLogs] = useState<LogEntry[]>([]);
-  const [tokens, setTokens] = useState<number | null>(null);
-  const [latencyMs, setLatencyMs] = useState<number | null>(null);
-  const [isRunning, setIsRunning] = useState<boolean>(false);
-  const [pendingApprovalNodes, setPendingApprovalNodes] = useState<string[]>([]);
-  const [executionPlan, setExecutionPlan] = useState<ExecutionPlan>([]);
   // Which workspace the state below belongs to: right after switching, it is
   // still the last one's.
   const [loadedId, setLoadedId] = useState("");
   const stateLoaded = workspaceId !== "" && loadedId === workspaceId;
-  const [live, dispatchLive] = useReducer(liveReducer, initialLiveRun);
 
   const socketRef = useRef<WebSocket | null>(null);
   // Retry an exhausted connection without reloading the workspace or losing the draft.
   const [retry, reconnect] = useReducer((attempt: number) => attempt + 1, 0);
 
-  const addLog = useCallback(
-    (message: string, level: LogEntry["level"] = "info") => {
-      const newEntry: LogEntry = {
-        id: `log_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        timestamp: new Date().toLocaleTimeString([], { hour12: false }),
-        level,
-        message,
-      };
-      setLogs((prev) => [...prev, newEntry].slice(-MAX_LOGS));
-    },
-    []
-  );
-
-  const applyRehydratedState = useCallback(
-    (data: RehydratePayload) => {
-      const { values, timeline, pending_approval_nodes } = data;
-      dispatchLive({ ...data, type: "REHYDRATE_STATE" } as Record<string, unknown>);
-      if (Array.isArray(values?.execution_plan)) {
-        setExecutionPlan(values.execution_plan);
-      }
-      const pendingNodes = Array.isArray(pending_approval_nodes)
-        ? pending_approval_nodes
-        : [];
-      setPendingApprovalNodes(pendingNodes);
-      if (pendingNodes.length > 0) setIsRunning(true);
-
-      const rehydratedTimeline: AgentTimelineNode[] = Array.isArray(timeline)
-        ? timeline.map((node) => ({
-            id: node.id,
-            label: agentLabel(node.id),
-            kind: (node.kind as AgentTimelineNode["kind"]) ?? getAgentKind(node.id),
-            status: node.status ?? "completed",
-            depth: node.depth,
-            owner: node.owner,
-            gated: node.gated,
-          }))
-        : [];
-
-      if (values) {
-        if (values.final_artifact) {
-          setFinalArtifact(values.final_artifact);
-          setIsFinalReady(true);
-        }
-        if (values.tokens !== undefined) setTokens(values.tokens);
-        if (values.latency_ms !== undefined) setLatencyMs(values.latency_ms);
-
-        if (values.specialist_name && values.specialist_output) {
-          const names = Array.isArray(values.specialist_name)
-            ? values.specialist_name
-            : [values.specialist_name];
-          const outputs = Array.isArray(values.specialist_output)
-            ? values.specialist_output
-            : [values.specialist_output];
-
-          setSpecialistResults(
-            names.map((name: string, i: number) => ({
-              id: name,
-              label: agentLabel(name),
-              output: outputs[i] || outputs[0] || "",
-            }))
-          );
-        }
-      }
-
-      setAgentTimeline(rehydratedTimeline);
-    },
-    []
-  );
+  const addLog = useCallback((message: string, level: Level = "info") => {
+    const entry: LogEntry = {
+      id: `log_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      timestamp: new Date().toLocaleTimeString([], { hour12: false }),
+      level,
+      message,
+    };
+    setLogs((prev) => [...prev, entry].slice(-MAX_LOGS));
+  }, []);
 
   // Load the checkpoint before opening the live socket so a direct route
   // renders its persisted graph immediately rather than waiting for the
   // WebSocket handshake to deliver the same payload.
   useEffect(() => {
     let isMounted = true;
-    const API_BASE_URL =
-      process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-
-    setAgentTimeline([]);
-    setSpecialistResults([]);
-    setFinalArtifact("");
-    setPreviousDrafts([]);
-    setIsFinalReady(false);
-    setTokens(null);
-    setLatencyMs(null);
-    setPendingApprovalNodes([]);
-    setExecutionPlan([]);
-    setIsRunning(false);
     setLogs([]);
-    dispatchLive({ type: "REHYDRATE_STATE" });
+    dispatch({ type: "CLEAR" });
     setLoadedId("");
     if (!workspaceId) return;
     fetch(`${API_BASE_URL}/workspace/${encodeURIComponent(workspaceId)}/state`)
@@ -184,22 +92,22 @@ export function useAgentSocket(workspaceId: string) {
       })
       .then((data) => {
         if (!isMounted) return;
-        applyRehydratedState(data);
+        dispatch({ ...data, type: "REHYDRATE_STATE" });
         if (data.timeline?.length) addLog("Loaded the last saved run.", "success");
-        setLoadedId(workspaceId);
       })
       .catch((error) => {
         if (!isMounted) return;
         console.error("Failed to load workspace state:", error);
-        const message = error instanceof Error ? error.message : String(error);
-        addLog(`Failed to load workspace state: ${message}`, "error");
-        setLoadedId(workspaceId);
+        addLog(`Failed to load workspace state: ${error instanceof Error ? error.message : String(error)}`, "error");
+      })
+      .finally(() => {
+        if (isMounted) setLoadedId(workspaceId);
       });
 
     return () => {
       isMounted = false;
     };
-  }, [workspaceId, addLog, applyRehydratedState]);
+  }, [workspaceId, addLog]);
 
   // Initialize and maintain the WebSocket connection, reconnecting with
   // exponential backoff (up to MAX_RECONNECT_ATTEMPTS) if the backend restarts
@@ -213,168 +121,19 @@ export function useAgentSocket(workspaceId: string) {
 
     const handleMessage = (event: MessageEvent) => {
       if (!isMounted) return;
+      let data: Message;
       try {
-        const data = JSON.parse(event.data);
-
-        // Streamed text, progress notes, run status and node timings.
-        dispatchLive(data);
-        // Messages replayed to a tab that joined mid-run were logged already.
-        const quiet = data.replay === true;
-
-        // --- REHYDRATION LOGIC ---
-        // main.py computes the true per-specialist depth from the persisted
-        // execution_plan, so the timeline is rendered exactly as sent.
-        if (data.type === "REHYDRATE_STATE") {
-          applyRehydratedState(data);
-          return;
-        }
-
-        if (data.type === "RUN_STATUS") {
-          const status: string = data.status;
-          if (status === "running" || status === "paused") setIsRunning(true);
-          if (["completed", "cancelled", "error", "idle"].includes(status)) setIsRunning(false);
-          if (status === "cancelled") {
-            setPendingApprovalNodes([]);
-            if (!quiet) addLog("Run stopped.", "info");
-          }
-          if (status === "idle" && data.message && !quiet) addLog(data.message, "info");
-          return;
-        }
-
-        if (data.type === "NODE_ACTIVITY") {
-          if (quiet) return;
-          const phase: string = data.phase ?? "";
-          const label: string = data.label ?? "";
-          const who = agentLabel(data.node ?? "");
-          if (phase === "fallback" || phase === "retry" || phase === "notice") {
-            addLog(`${who}: ${label}`, "info");
-          } else if (phase === "search" && data.status === "error") {
-            addLog(`${who}: ${label}`, "error");
-          } else if (phase === "search" && data.status === "done") {
-            addLog(`${who}: ${label}`, "success");
-          } else if (phase === "plan" || phase === "write" || phase === "model") {
-            addLog(`${who}: ${label}`, "info");
-          }
-          return;
-        }
-
-        if (data.type === "NODE_STREAM") return;
-
-        // --- NODE_UPDATE LOGIC ---
-        if (data.type === "NODE_UPDATE") {
-          const { node, status, log, artifact, specialist_name, specialist_output, depth, owner } = data;
-          const livePlan = data.execution_plan ?? data.execution_queue;
-          if (Array.isArray(livePlan)) setExecutionPlan(livePlan);
-
-          if (log && !quiet) {
-            const level =
-              status === "error"
-                ? "error"
-                : status === "completed"
-                ? "success"
-                : "info";
-            addLog(log, level);
-          }
-
-          // MCP: one terminal line per tool call this agent made.
-          // (Tool-approval requests themselves already arrive as `log`
-          // text with status "pending", handled above.)
-          if (Array.isArray(data.tool_calls) && !quiet) {
-            for (const call of data.tool_calls as ToolCallInfo[]) {
-              const args = JSON.stringify(call.arguments ?? {});
-              addLog(
-                `Tool ${call.tool} [${call.status}] ${call.ms ?? 0}ms ${
-                  args.length > 160 ? args.slice(0, 160) + "…" : args
-                }`,
-                call.status === "ok"
-                  ? "success"
-                  : call.status === "denied"
-                  ? "info"
-                  : "error"
-              );
-            }
-          }
-
-          // A node status of "error" never cleared isRunning, so the Run
-          // button stayed disabled forever after any backend exception
-          // until a manual refresh.
-          if (status === "error") {
-            setIsRunning(false);
-          }
-
-          // Only a gated agent asks; the rest of its parallel step just waits.
-          if (status === "pending" && data.gated !== false) {
-            setIsRunning(true);
-            setPendingApprovalNodes((prev) =>
-              prev.includes(node) ? prev : [...prev, node]
-            );
-          } else if (["completed", "error", "cancelled", "skipped"].includes(status)) {
-            setPendingApprovalNodes((prev) => prev.filter((name) => name !== node));
-          }
-
-          setAgentTimeline((prev) => applyReport(prev, { node, status, owner, depth, gated: data.gated, tool: data.tool as ToolRequest | null }));
-
-          if (
-            getAgentKind(node) === "specialist" &&
-            status === "completed" &&
-            artifact
-          ) {
-            setSpecialistResults((prev) => {
-              if (!prev.some((item) => item.id === node)) {
-                return [
-                  ...prev,
-                  {
-                    id: node,
-                    label: agentLabel(node),
-                    output: artifact,
-                  },
-                ];
-              }
-              const repeatCount = prev.filter(
-                (item) => item.id === node || item.id.startsWith(`${node}__`)
-              ).length;
-              return [
-                ...prev,
-                {
-                  id: `${node}__${repeatCount}`,
-                  label: `${agentLabel(node)} (${repeatCount + 1})`,
-                  output: artifact,
-                },
-              ];
-            });
-          }
-
-          if (node === "merger" && status === "completed") {
-            if (artifact) setFinalArtifact(artifact);
-            setIsFinalReady(true);
-            setIsRunning(false);
-
-            if (data.tokens !== undefined) setTokens(data.tokens);
-            if (data.latency_ms !== undefined) setLatencyMs(data.latency_ms);
-
-            if (specialist_name && specialist_output) {
-              const names = Array.isArray(specialist_name)
-                ? specialist_name
-                : specialist_name.split(",").map((s: string) => s.trim());
-
-              const outputs = Array.isArray(specialist_output)
-                ? specialist_output
-                : [specialist_output];
-
-              setSpecialistResults((prev) => {
-                if (prev.length > 0) return prev;
-                return names.map((name: string, i: number) => ({
-                  id: name,
-                  label: agentLabel(name),
-                  output: outputs[i] || outputs[0] || "",
-                }));
-              });
-            }
-          }
-        }
+        data = JSON.parse(event.data);
       } catch (err) {
         console.error("Failed to parse websocket message:", err);
+        return;
       }
+      // Ready once the server has said where things stand: a prompt sent
+      // before that would be shown, then replaced by the saved state.
+      setConnectionStatus("connected");
+      dispatch(data);
+      for (const [line, level] of logLines(data)) addLog(line, level);
+      if (data.type === "RUN_STATUS" && data.status === "busy") toast(String(data.message));
     };
 
     const connect = () => {
@@ -386,7 +145,6 @@ export function useAgentSocket(workspaceId: string) {
       ws.onopen = () => {
         if (!isMounted) return;
         attempts = 0;
-        setConnectionStatus("connected");
         addLog("Connected to the workspace.", "info");
       };
 
@@ -400,7 +158,7 @@ export function useAgentSocket(workspaceId: string) {
 
       ws.onclose = () => {
         if (!isMounted || socketRef.current !== ws) return;
-        setIsRunning(false);
+        dispatch({ type: "DISCONNECTED" });
         if (attempts < MAX_RECONNECT_ATTEMPTS) {
           attempts += 1;
           const delay = Math.min(1000 * 2 ** (attempts - 1), 10_000);
@@ -424,139 +182,43 @@ export function useAgentSocket(workspaceId: string) {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       socketRef.current?.close();
     };
-  }, [workspaceId, addLog, applyRehydratedState, stateLoaded, retry]);
+  }, [workspaceId, addLog, stateLoaded, retry]);
 
-  /** False when it could not be sent. */
+  /** False when it could not be sent; `lost` says what that means. */
+  const send = useCallback((message: Record<string, unknown>, lost: string): boolean => {
+    const socket = socketRef.current;
+    if (socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify(message));
+      return true;
+    }
+    const waiting = socket?.readyState === WebSocket.CONNECTING;
+    toast(waiting ? "Still connecting to the workspace. Try again in a moment." : `Not connected to the backend, so ${lost}.`, waiting ? "info" : "error");
+    return false;
+  }, []);
+
   const sendAction = useCallback(
-    (action: "approve" | "deny"): boolean => {
-      const socket = socketRef.current;
-      if (!socket || socket.readyState !== WebSocket.OPEN) {
-        toast("Not connected to the backend, so your answer was not sent.", "error");
-        return false;
-      }
-
-      socket.send(JSON.stringify({ action }));
-      setPendingApprovalNodes([]);
-      addLog(
-        action === "approve"
-          ? "Approval sent. Resuming workflow…"
-          : "Denial sent. Skipping the pending agent…",
-        "info"
-      );
+    (action: "approve" | "deny" | "retry"): boolean => {
+      if (!send({ action }, action === "retry" ? "the step was not started again" : "your answer was not sent")) return false;
+      addLog({ approve: "Approval sent. Resuming workflow…", deny: "Denial sent. Skipping the pending agent…", retry: "Trying the failed step again…" }[action]);
       return true;
     },
-    [addLog]
+    [send, addLog]
   );
 
   const sendCancel = useCallback(() => {
-    const socket = socketRef.current;
-    if (!socket || socket.readyState !== WebSocket.OPEN) {
-      toast("Not connected to the backend, so the run was not stopped.", "error");
-      return;
-    }
-    socket.send(JSON.stringify({ action: "cancel" }));
-    addLog("Stopping the run…", "info");
-  }, [addLog]);
+    if (send({ action: "cancel" }, "the run was not stopped")) addLog("Stopping the run…");
+  }, [send, addLog]);
 
   /** False when the run could not be started. */
   const sendPrompt = useCallback(
     (prompt: string, fileContext: string = "", mode: "creator" | "modifier" = "creator", rerunTarget: string = ""): boolean => {
-      if (!socketRef.current) return false;
-
-      if (socketRef.current.readyState === WebSocket.CONNECTING) {
-        toast("Still connecting to the workspace. Try again in a moment.", "info");
-        return false;
-      }
-
-      if (socketRef.current.readyState === WebSocket.CLOSED || socketRef.current.readyState === WebSocket.CLOSING) {
-        toast("The backend is not reachable. Check that it is running, then reload the page.", "error");
-        return false;
-      }
-
-      setIsRunning(true);
-      setIsFinalReady(false);
-
-      if (mode === "creator") {
-        setFinalArtifact("");
-        setSpecialistResults([]);
-        setTokens(null);
-        setLatencyMs(null);
-        // The last run's plan would show as this run's until the new one arrives.
-        setExecutionPlan([]);
-
-        setAgentTimeline([
-          {
-            id: "orchestrator",
-            label: agentLabel("orchestrator"),
-            kind: "orchestrator",
-            status: "pending",
-            depth: 0,
-          },
-        ]);
-      } else {
-        if (finalArtifact.trim()) {
-          setPreviousDrafts((prev) => [...prev, finalArtifact]);
-        }
-        // In Modifier mode, just update the orchestrator status, keep existing UI artifacts.
-        // FIX: this used to *push* a second entry with id: "orchestrator"
-        // instead of updating the existing one. Two timeline items then
-        // shared the same id, and every later `findIndex(item => item.id ===
-        // node)` for "orchestrator" matched the first (stale, already-
-        // completed) entry — so live status updates for the new run landed
-        // on the wrong node. Replace the existing orchestrator entry in
-        // place instead of appending a duplicate.
-        setAgentTimeline((prev) => {
-          const existingIndex = prev.findIndex((item) => item.id === "orchestrator");
-          const updatedNode: AgentTimelineNode = {
-            id: "orchestrator",
-            label: "Orchestrator (Editing)",
-            kind: "orchestrator",
-            status: "pending",
-            depth: 0,
-          };
-
-          if (existingIndex >= 0) {
-            const next = [...prev];
-            next[existingIndex] = updatedNode;
-            return next;
-          }
-          return [...prev, updatedNode];
-        });
-      }
-
+      if (!send({ prompt, file_context: fileContext, mode, rerun_target: rerunTarget }, "the run was not started")) return false;
+      dispatch({ type: "SEND", prompt, mode });
       addLog(`Initiated workflow: "${prompt.slice(0, 50)}${prompt.length > 50 ? "..." : ""}"`);
-
-      socketRef.current.send(
-        JSON.stringify({
-          prompt,
-          file_context: fileContext,
-          mode,
-          rerun_target: rerunTarget,
-        })
-      );
       return true;
     },
-    [addLog, finalArtifact]
+    [send, addLog]
   );
 
-  return {
-    connectionStatus,
-    reconnect,
-    agentTimeline,
-    specialistResults,
-    finalArtifact,
-    previousDrafts,
-    isFinalReady,
-    logs,
-    tokens,
-    latencyMs,
-    isRunning,
-    pendingApprovalNodes,
-    executionPlan,
-    sendPrompt,
-    sendAction,
-    sendCancel,
-    live,
-    stateLoaded,
-  };
+  return { connectionStatus, reconnect, session, logs, sendPrompt, sendAction, sendCancel, stateLoaded };
 }
