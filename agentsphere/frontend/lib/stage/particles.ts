@@ -61,7 +61,7 @@ export interface Shape {
 }
 
 export type ShapeSpec =
-  | { kind: "scatter" | "sphere" | "ring" | "dust" | "planets" }
+  | { kind: "scatter" | "globe" | "sphere" | "ring" | "dust" | "planets" }
   | { kind: "team"; ids: string[] }
   | { kind: "icon"; id: string }
   | { kind: "sheet"; aspect: number }
@@ -221,6 +221,22 @@ export function createParticles(canvas: HTMLCanvasElement, count: number, onFail
       case "scatter":
         at = () => [(random() - 0.5) * 4.4, (random() - 0.5) * 3, (random() - 0.5) * 2.4];
         break;
+      case "globe": {
+        // Wavy latitude lines wind around the lit core. Shuffle their order
+        // so a transition to the agent teams draws from the entire globe.
+        const rows = Math.round(Math.sqrt(count) * 0.55);
+        const cols = Math.ceil(count / rows);
+        const order = shuffle(Array.from({ length: count }, (_, i) => i), random);
+        at = (i) => {
+          const index = order[i];
+          const angle = (index % cols) * 2 * Math.PI / cols;
+          const lat = (Math.floor(index / cols) / rows - 0.5) * Math.PI;
+          const bent = lat + 0.32 * Math.cos(lat) * Math.sin(2 * angle + 3.4 * lat);
+          const radius = Math.cos(bent);
+          return [radius * Math.cos(angle), Math.sin(bent), radius * Math.sin(angle)];
+        };
+        break;
+      }
       case "sphere":
         // The last fifth orbits the sphere in three thin rings.
         at = (i) => {

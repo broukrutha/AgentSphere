@@ -25,7 +25,7 @@ import {
 const ConfirmDialog = dynamic(() => import("@/components/ConfirmDialog"), { ssr: false });
 const NewWorkspaceModal = dynamic(() => import("@/components/NewWorkspaceModal"), { ssr: false });
 
-const ROW = "grid items-center gap-x-6 md:grid-cols-[minmax(0,1fr)_170px_110px_118px_92px]";
+const ROW = "grid items-center gap-x-3 lg:grid-cols-[minmax(0,1fr)_180px_124px_118px_92px]";
 
 const formatDate = (value: string | null) =>
   value ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "No runs yet";
@@ -170,7 +170,7 @@ export default function WorkspacesDashboard() {
                     data-stagger
                     onPointerEnter={() => light(ws)}
                     onPointerLeave={() => light(null)}
-                    className={`${ROW} list-row max-md:grid-cols-[1fr_auto] max-md:gap-y-2`}
+                    className={`${ROW} list-row max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-2`}
                   >
                     <div className="min-w-0">
                       {/* The link covers the row, and opens in a new tab like any link. */}
@@ -178,23 +178,23 @@ export default function WorkspacesDashboard() {
                         href={`/workspace/${encodeURIComponent(ws.thread_id)}`}
                         onFocus={() => light(ws)}
                         onBlur={() => light(null)}
-                        className="row-link block truncate text-[22px] font-bold leading-snug max-md:text-[18px]"
+                        className="row-link block truncate text-[19px] font-semibold leading-snug max-md:text-[17px]"
                       >
                         {name}
                       </Link>
                       <p className="row-soft mt-0.5 truncate font-mono text-[13px]">{ws.thread_id}</p>
                     </div>
-                    <p className="row-soft text-[15px] max-md:order-3 max-md:text-[14px]">{formatDate(ws.created_at)}</p>
-                    <p className="text-right text-[15px] font-semibold tabular-nums max-md:hidden">
+                    <p className="row-soft text-[15px] max-lg:order-3 max-md:text-[14px]">{formatDate(ws.created_at)}</p>
+                    <p className="text-right text-[15px] font-semibold tabular-nums max-lg:hidden">
                       {(Number(ws.tokens) || 0).toLocaleString()}
-                      <span className="sr-only"> tokens</span>
+                      <span className="row-soft text-[13px] font-normal"> tokens</span>
                     </p>
-                    <p className="flex max-md:order-4 max-md:justify-end">
+                    <p className="flex max-lg:order-4 max-lg:justify-end">
                       <span className={`status-pill ${ws.completed ? "status-pill--success" : "status-pill--idle"}`}>
                         {ws.completed ? "Completed" : "In progress"}
                       </span>
                     </p>
-                    <div className="relative z-10 flex justify-end max-md:order-2">
+                    <div className="relative z-10 flex justify-end max-lg:order-2">
                       <button type="button" aria-label={`Duplicate ${name}`} title="Duplicate" disabled={copying === ws.thread_id} onClick={() => void duplicate(ws.thread_id)} className="row-btn">
                         {copying === ws.thread_id ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <Copy size={18} aria-hidden />}
                       </button>

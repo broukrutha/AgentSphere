@@ -8,6 +8,7 @@ gives general guidance; where the two differ, this file wins.
 |---|---|
 | `agentsphere/frontend/app/globals.css` | Colour tokens per theme, shared controls |
 | `agentsphere/frontend/app/stage.css` | The stage, screens, layouts for each screen shape |
+| `agentsphere/frontend/app/workspace.css` | Start screen, orbital artwork, shared workspace colours and navigation |
 | `agentsphere/frontend/tailwind.config.ts` | Class names for the tokens |
 | `agentsphere/frontend/lib/stage/` | Particles, giant words, the GSAP timeline |
 
@@ -17,11 +18,14 @@ One stage sits behind every page and never unloads. It has three materials, and
 each one tells you something:
 
 1. **Colour fields** say what kind of moment this is.
-2. **One giant word** says where you are, fitted to the full width.
+2. **One title** says where you are. Run steps use large animated words. The
+   start screen puts the question below the sphere and list pages keep space
+   beside the title for data.
 3. **Particles** are the work itself. They are never swapped, only rearranged:
    prompt → sphere → agents → ring → your result.
 
-The page's own text and controls sit in front, small and plain.
+Text and controls stay clear of the particles. The prompt, its toolbar and the
+example prompts form one column with a maximum width of 780px.
 
 ## Principles
 
@@ -40,11 +44,13 @@ Three colours carry the stage. They are the same in both themes.
 
 | Colour | Means | Where |
 |---|---|---|
-| Violet `#7a44f5` | Start and finish | Start screen, Done, giant words on neutral ground |
+| Violet `#7a44f5` | Start and finish | Start screen accents, Done, giant words on neutral ground |
 | Night `#120726` | Agents at work | Agents page, text on violet and coral |
 | Coral `#ff5f3d` | Needs you, or went wrong | Permission, failed runs, unsaved settings |
 
-The neutral ground of a run and of the list pages follows the theme.
+The neutral ground of a run follows the theme. The start screen and list pages
+use the same theme-aware wash and panel colours in `workspace.css`. The sky
+starts at `#faf9ff` in light mode and `#100c20` in dark mode.
 
 | Class | Use | Light | Dark |
 |---|---|---|---|
@@ -70,8 +76,8 @@ before the first paint.
 ## Type
 
 - **Archivo**, a variable font with a width axis, for everything. The giant words
-  use that axis: `fitWord()` widens "Done" and narrows "Research + Strategy" until
-  both fill the line. **JetBrains Mono** for code, ids and file names.
+  use that axis. `fitWord()` widens "Done" and narrows "Research + Strategy"
+  while leaving space for the approval ring and result sheet. **JetBrains Mono** for code, ids and file names.
 - `.headline` for the one title in a panel, 24px for dialog titles, 17px body text
   on the stage, 15px controls, 13px in Details. Fields are 16px on phones, or iOS
   zooms in on focus.
@@ -86,7 +92,12 @@ before the first paint.
 | Agents | A carousel with one agent per screen; settings open beside it |
 | Workspaces, Tools, Logs, not found | `StagePage`: word, particles that show real data, one line, one action, the list |
 
-On `StagePage` the particles are the page's numbers. Workspaces shows a planet for
+`HomeOrbit` draws the light, waves and rings. The stage measures the same
+element to place the animated globe. Keep the examples in a single row on
+wide screens and stack them when the form is narrow. Keep the connection
+status below the prompt even on short screens. Reconnect keeps the draft.
+
+On `StagePage` the particles illustrate the data when available. Workspaces shows a planet for
 each recent workspace, sized by its tokens. Logs shows a column for each run, tall
 if it took long and coral if it failed.
 
@@ -132,8 +143,8 @@ position particles by hand. A panel beside the page calls `stage.room()`.
 - Motion explains something. Only the particles drift on their own, and the command
   palette can hold them still.
 - Animate transform, opacity, clip-path and shader uniforms only.
-- The first paint never waits for a script: the start screen's word and question are
-  in the server's HTML, at the size the script works out.
+- The server renders the orbit and question before the stage starts. On screens
+  up to 480px high, the prompt takes the space of the illustration.
 - **Reduced motion**: no drift, no flights. Words and colours fade, and points are
   simply in their next place.
 - **No WebGL** (`html.no-gl`): words, colours and text still tell the run. The ring

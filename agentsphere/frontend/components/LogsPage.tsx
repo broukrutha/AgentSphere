@@ -134,12 +134,12 @@ export default function LogsPage() {
             <table className="hidden w-full table-fixed text-left text-[15px] lg:table">
               <colgroup>
                 <col className="w-[178px]" />
-                <col className="w-[200px]" />
+                <col className="w-[180px]" />
                 <col />
-                <col className="w-[104px]" />
-                <col className="w-[88px]" />
+                <col className="w-[98px]" />
+                <col className="w-[78px]" />
                 <col className="w-[84px]" />
-                <col className="w-[28%]" />
+                <col className="w-[20%]" />
               </colgroup>
               <thead className="border-y border-line-strong">
                 <tr className="text-[14px] text-ink-muted [&>th]:h-11 [&>th]:px-3 [&>th]:font-semibold">

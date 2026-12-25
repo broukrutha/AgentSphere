@@ -80,6 +80,8 @@ export function useAgentSocket(workspaceId: string) {
   const [live, dispatchLive] = useReducer(liveReducer, initialLiveRun);
 
   const socketRef = useRef<WebSocket | null>(null);
+  // Retry an exhausted connection without reloading the workspace or losing the draft.
+  const [retry, reconnect] = useReducer((attempt: number) => attempt + 1, 0);
 
   const addLog = useCallback(
     (message: string, level: LogEntry["level"] = "info") => {
@@ -410,7 +412,7 @@ export function useAgentSocket(workspaceId: string) {
           reconnectTimer = setTimeout(connect, delay);
         } else {
           setConnectionStatus("disconnected");
-          addLog("Disconnected from the backend. Reload the page to retry.", "error");
+          addLog("Disconnected from the backend.", "error");
         }
       };
     };
@@ -422,7 +424,7 @@ export function useAgentSocket(workspaceId: string) {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       socketRef.current?.close();
     };
-  }, [workspaceId, addLog, applyRehydratedState, stateLoaded]);
+  }, [workspaceId, addLog, applyRehydratedState, stateLoaded, retry]);
 
   /** False when it could not be sent. */
   const sendAction = useCallback(
@@ -539,6 +541,7 @@ export function useAgentSocket(workspaceId: string) {
 
   return {
     connectionStatus,
+    reconnect,
     agentTimeline,
     specialistResults,
     finalArtifact,

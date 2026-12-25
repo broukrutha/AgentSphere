@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { FolderOpen } from "lucide-react";
+import { ChevronDown, FolderOpen } from "lucide-react";
 import LeftDrawer from "@/components/LeftDrawer";
 import SideSheet from "@/components/SideSheet";
 import { HeaderSlot } from "@/components/SiteHeader";
@@ -109,6 +109,7 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
 
   const {
     connectionStatus,
+    reconnect,
     agentTimeline,
     specialistResults,
     finalArtifact,
@@ -370,6 +371,7 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
           refineTargets={refineTargets}
           draft={draft}
           connection={connectionStatus}
+          onReconnect={reconnect}
           health={health}
           fileCount={files.filter((file) => file.content).length}
           onAttach={(picked) => void importFiles(picked)}
@@ -483,13 +485,16 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
 
       {/* Last, because Next.js focuses whatever a page renders first when it opens. */}
       <HeaderSlot>
-        <button type="button" onClick={() => setFilesOpen(true)} aria-haspopup="dialog" title="Workspaces and files" className="head-item min-w-0 shrink justify-start md:max-w-[300px]">
-          <FolderOpen size={18} strokeWidth={2.2} className="shrink-0" aria-hidden />
+        <button type="button" onClick={() => setFilesOpen(true)} aria-haspopup="dialog" title="Workspaces and files" className="head-item head-workspace min-w-0 shrink justify-start md:max-w-[270px]">
+          <FolderOpen size={17} className="shrink-0" aria-hidden />
           <span className="truncate">{workspaceName}</span>
+          <ChevronDown size={15} className="shrink-0" aria-hidden />
         </button>
-        <span role="status" className="shrink-0 px-1 text-[14px] font-semibold">
-          {connectionStatus === "connected" ? <span className="sr-only">Connected</span> : connectionStatus === "connecting" ? "Connecting" : "Offline"}
-        </span>
+        {screen === "run" && connectionStatus !== "connected" && (
+          <span role="status" className="shrink-0 text-[13px] font-semibold">
+            {connectionStatus === "connecting" ? "Connecting" : "Offline"}
+          </span>
+        )}
       </HeaderSlot>
     </>
   );
