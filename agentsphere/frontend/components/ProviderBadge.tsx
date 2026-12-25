@@ -26,9 +26,7 @@ export default function ProviderBadge({
     >
       <span className="truncate">{compact ? name : `${name} · ${id}`}</span>
       {fellBack && (
-        <span className="rounded-sm bg-white/70 px-1 text-[8.5px] font-semibold uppercase tracking-wide">
-          fallback
-        </span>
+        <span className="shrink-0 font-semibold">fallback</span>
       )}
     </span>
   );

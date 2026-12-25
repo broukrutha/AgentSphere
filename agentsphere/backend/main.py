@@ -888,7 +888,7 @@ async def _workspace_state_payload(graph, workspace_id: str) -> dict:
             "id": sp,
             "label": sp.replace("_", " ").title(),
             "kind": "specialist",
-            "status": "pending" if sp in pending_nodes else ("error" if skipped else "completed"),
+            "status": "pending" if sp in pending_nodes else ("skipped" if skipped else "completed"),
             "owner": "Reviewer" if sp in gated else None,
             "gated": sp in gated,
             "depth": depth_by_name.get(sp, i + 1),
@@ -1271,7 +1271,7 @@ async def workspace_socket(websocket: WebSocket, workspace_id: str):
                         ch.state["collected_names"].append(node_name)
                         ch.state["collected_outputs"].append(skip_note)
                         await ch.publish({
-                            "type": "NODE_UPDATE", "node": node_name, "status": "error",
+                            "type": "NODE_UPDATE", "node": node_name, "status": "skipped",
                             "log": f"{_title(node_name)} Agent: Denied by reviewer, skipped.",
                         })
                 else:

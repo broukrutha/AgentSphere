@@ -1,216 +1,181 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { DURATION, EASE, MOTION_OK, gsap, useGSAP } from "@/lib/motion";
-// Async-light build: same highlighting, but each language grammar is fetched
-// only when a file needs it instead of shipping all ~300 in the first load.
-import { PrismAsyncLight as SyntaxHighlighter } from "react-syntax-highlighter";
-import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
-import PreviewPane, { type PreviewFile } from "./PreviewPane";
-import LiveView from "./LiveView";
-import Markdown from "./Markdown";
-import {
-  AlertTriangle,
-  ArrowLeftRight,
-  Check,
-  Code2,
-  Copy,
-  Download,
-  Eye,
-  FileCode2,
-  FileOutput,
-  PanelLeftClose,
-  PanelRightClose,
-  Radio,
-} from "lucide-react";
-import type { AgentTimelineNode, LogEntry, SpecialistResult, WorkspaceEntry } from "@/lib/types";
+import dynamic from "next/dynamic";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ArrowLeftRight, Download, FileClock, FileOutput, FileText, Radio, Workflow, X } from "lucide-react";
+import type { AgentTimelineNode, ExecutionPlan, LogEntry, SpecialistResult, WorkspaceEntry } from "@/lib/types";
 import type { LlmHealth } from "@/lib/health";
-import { formatDuration, initialLiveRun, linkCitations, type LiveRun, type SourceRef } from "@/lib/liveRun";
-import { inferFilename, stripCodeFence, parseFinalArtifact } from "@/lib/inferFilename";
+import { formatDuration, linkCitations, type LiveRun, type SourceRef } from "@/lib/liveRun";
+import { inferFilename, stripCodeFence, type ArtifactFile } from "@/lib/inferFilename";
+import { baseAgentId } from "@/lib/agents";
+import { kindOf, type PreviewFile } from "@/lib/preview";
+import { DURATION, EASE, MOTION_OK, gsap, useGSAP } from "@/lib/motion";
+import { onTabKeys } from "@/lib/tabs";
+import { useSlidingIndicator } from "@/hooks/useMotion";
+import AgentIcon from "./AgentIcon";
+import CopyButton from "./CopyButton";
 import EventTerminal from "./EventTerminal";
+import LiveDot from "./LiveDot";
+import LiveView from "./LiveView";
+
+// Markdown, highlighting and previews load with the first output, not with
+// the page: an empty workspace has nothing to render with them.
+const Loading = () => <div className="skeleton h-2.5 w-2/3" />;
+const ArtifactFiles = dynamic(() => import("./ArtifactFiles"), { ssr: false, loading: Loading });
+const CodeBlock = dynamic(() => import("./CodeBlock"), { ssr: false, loading: Loading });
+const Markdown = dynamic(() => import("./Markdown"), { ssr: false, loading: Loading });
+const PreviewPane = dynamic(() => import("./PreviewPane"), { ssr: false, loading: Loading });
+const RunGraph = dynamic(() => import("./run/RunGraph"), { ssr: false, loading: Loading });
+
+/** What to show when the details open; a new object each time. */
+export interface OutputRequest {
+  /** An agent's id, or nothing for whatever the run is at. */
+  id?: string;
+}
 
 interface OutputPanelProps {
   specialistResults: SpecialistResult[];
   finalArtifact: string;
-  isFinalReady: boolean;
+  /** The files inside finalArtifact. */
+  artifactFiles: ArtifactFile[];
   tokens: number | null;
   latencyMs: number | null;
-  isOpen: boolean;
+  previousDrafts: string[];
+  /** A new object each time a file is opened. */
+  openedFile: WorkspaceEntry | null;
+  request: OutputRequest | null;
+  logs: LogEntry[];
+  live: LiveRun;
+  isRunning: boolean;
+  agentTimeline: AgentTimelineNode[];
+  executionPlan: ExecutionPlan;
+  onAction: (action: "approve" | "deny") => void;
+  health: LlmHealth | null;
+  /** Undefined where the panel fills the screen. */
   side?: "left" | "right";
-  onSwapSide?: () => void;
-  onToggle: () => void;
-  logs?: LogEntry[];
-  pendingApprovalNodes?: string[];
-  onAction?: (action: "approve" | "deny") => void;
-  workspaceId: string;
-  openDeploymentRequest?: number;
-  previousDrafts?: string[];
-  openedFile?: WorkspaceEntry | null;
-  live?: LiveRun;
-  isRunning?: boolean;
-  agentTimeline?: AgentTimelineNode[];
-  health?: LlmHealth | null;
+  onExport: () => void;
+  onSwapSide: () => void;
+  onClose: () => void;
 }
 
-const FINAL_TAB_ID = "__final__";
-const LIVE_TAB_ID = "__live__";
+interface Tab {
+  id: string;
+  label: string;
+  icon: ReactNode;
+  /** Shown in the toolbar; its extension decides the preview. */
+  filename: string;
+  content: string;
+  language: string;
+  isCode: boolean;
+}
+
+const LIVE = "live";
+const GRAPH = "graph";
+const FINAL = "final";
+const VISUAL = new Set(["html", "svg", "csv"]);
 
 export default function OutputPanel({
   specialistResults,
   finalArtifact,
-  isFinalReady,
+  artifactFiles,
   tokens,
   latencyMs,
-  isOpen,
-  side = "right",
-  onSwapSide,
-  onToggle,
-  logs = [],
-  pendingApprovalNodes = [],
+  previousDrafts,
+  openedFile,
+  request,
+  logs,
+  live,
+  isRunning,
+  agentTimeline,
+  executionPlan,
   onAction,
-  workspaceId,
-  openDeploymentRequest = 0,
-  previousDrafts = [],
-  openedFile = null,
-  live = initialLiveRun,
-  isRunning = false,
-  agentTimeline = [],
-  health = null,
+  health,
+  side,
+  onExport,
+  onSwapSide,
+  onClose,
 }: OutputPanelProps) {
-  const [copied, setCopied] = useState(false);
-  const [deployOpen, setDeployOpen] = useState(false);
-  const [destination, setDestination] = useState("staging");
-  const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
-  const [deploying, setDeploying] = useState(false);
-  const [deployMessage, setDeployMessage] = useState("");
-  const [viewMode, setViewMode] = useState<"code" | "preview">("code");
-  const artifactFiles = useMemo(() => parseFinalArtifact(finalArtifact), [finalArtifact]);
+  const [view, setView] = useState<"code" | "preview">("preview");
+  // null = follow the run: Live while it works, the result once it is done.
+  const [picked, setPicked] = useState<string | null>(null);
 
-  const openDeploy = () => {
-    setSelectedFiles(artifactFiles.map((file) => file.path));
-    setDeployMessage("");
-    setDeployOpen(true);
-  };
-
-  useEffect(() => {
-    if (openDeploymentRequest <= 0) return;
-    setSelectedFiles(artifactFiles.map((file) => file.path));
-    setDeployMessage("");
-    setDeployOpen(true);
-  }, [openDeploymentRequest, artifactFiles]);
-
-  const handleDeploy = async () => {
-    const files = artifactFiles.filter((file) => selectedFiles.includes(file.path));
-    if (!files.length) return;
-    setDeploying(true);
-    setDeployMessage("");
-    try {
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}/deploy/export`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ workspace_id: workspaceId, destination, files }),
-        }
-      );
-      if (!response.ok) {
-        const detail = await response.text();
-        throw new Error(detail || `Export failed (HTTP ${response.status})`);
-      }
-      const contentType = response.headers.get("content-type") || "";
-      if (contentType.includes("application/json")) {
-        const result = await response.json();
-        setDeployMessage(`Uploaded to S3: ${result.key}`);
-      } else {
-        const blob = await response.blob();
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = `agentsphere-${destination}.zip`;
-        link.click();
-        URL.revokeObjectURL(url);
-        setDeployMessage("Package downloaded.");
-      }
-    } catch (error) {
-      setDeployMessage(error instanceof Error ? error.message : "Export failed.");
-    } finally {
-      setDeploying(false);
+  const tabs = useMemo<Tab[]>(() => {
+    const list: Tab[] = [];
+    if (finalArtifact.trim()) {
+      list.push({
+        id: FINAL,
+        label: "Result",
+        icon: <FileOutput size={13} aria-hidden />,
+        filename: artifactFiles.length === 1 ? artifactFiles[0].path : "result.md",
+        content: finalArtifact,
+        language: "markdown",
+        isCode: false,
+      });
     }
-  };
-
-  const tabs = useMemo(() => {
-    const specialistTabs = specialistResults.map((r) => {
-      const inferred = inferFilename(r.label, r.output);
-      return {
-        id: r.id,
-        label: r.filename ?? inferred.filename,
-        content: r.output,
+    for (const result of specialistResults) {
+      const inferred = inferFilename(result.filename ?? result.label, result.output);
+      list.push({
+        id: result.id,
+        label: result.label,
+        icon: <AgentIcon id={result.id} size={13} />,
+        filename: inferred.filename,
+        content: result.output,
         language: inferred.language,
         isCode: inferred.isCode,
-      };
-    });
-    const finalInferred = inferFilename("final result", finalArtifact);
-    const workspaceTab = openedFile
-      ? (() => {
-          const inferred = inferFilename(openedFile.path, openedFile.content ?? "");
-          return {
-            id: `workspace-${openedFile.path}`,
-            label: openedFile.path,
-            content: openedFile.content ?? "",
-            language: inferred.language,
-            isCode: inferred.isCode,
-          };
-        })()
-      : null;
-    return [
-      ...specialistTabs,
-      ...previousDrafts.map((draft, index) => ({
-        id: `draft-${index}`,
-        label: `Previous Draft ${index + 1}`,
+      });
+    }
+    previousDrafts.forEach((draft, i) =>
+      list.push({
+        id: `draft-${i}`,
+        label: `Draft ${i + 1}`,
+        icon: <FileClock size={13} aria-hidden />,
+        filename: `draft-${i + 1}.md`,
         content: draft,
         language: "markdown",
         isCode: false,
-      })),
-      {
-        id: FINAL_TAB_ID,
-        label: "Final Result",
-        content: finalArtifact,
-        language: finalInferred.language,
-        isCode: false,
-      },
-      ...(workspaceTab ? [workspaceTab] : []),
-    ];
-  }, [specialistResults, finalArtifact, previousDrafts, openedFile]);
-
-  const [activeTabId, setActiveTabId] = useState<string>(FINAL_TAB_ID);
-  const isLiveTab = activeTabId === LIVE_TAB_ID;
-  const activeTab = isLiveTab ? undefined : tabs.find((t) => t.id === activeTabId) ?? tabs[tabs.length - 1];
+      })
+    );
+    if (openedFile) {
+      const content = openedFile.content ?? "";
+      list.push({
+        id: `file-${openedFile.path}`,
+        label: openedFile.name,
+        icon: <FileText size={13} aria-hidden />,
+        content,
+        ...inferFilename(openedFile.path, content),
+      });
+    }
+    return list;
+  }, [specialistResults, finalArtifact, artifactFiles, previousDrafts, openedFile]);
 
   useEffect(() => {
-    if (openedFile) setActiveTabId(`workspace-${openedFile.path}`);
+    if (openedFile) setPicked(`file-${openedFile.path}`);
   }, [openedFile]);
 
-  // Jump to Live when a run starts, and to the result when it finishes
-  // (only if the reader is still on Live, so a picked tab is left alone).
-  const prevPhase = useRef(live.phase);
+  // An agent that is still writing has no output yet: its text is under Live.
   useEffect(() => {
-    const previous = prevPhase.current;
-    prevPhase.current = live.phase;
-    if (live.phase === previous) return;
-    if (live.phase === "running" && previous !== "paused") setActiveTabId(LIVE_TAB_ID);
-    if (live.phase === "completed") setActiveTabId((tab) => (tab === LIVE_TAB_ID ? FINAL_TAB_ID : tab));
+    if (request) setPicked(request.id ?? null);
+  }, [request]);
+
+  // A new run takes the panel back to following along.
+  const phase = useRef(live.phase);
+  useEffect(() => {
+    const previous = phase.current;
+    phase.current = live.phase;
+    if (live.phase === "running" && previous !== "running" && previous !== "paused") setPicked(null);
   }, [live.phase]);
 
+  const following = !isRunning && tabs.some((tab) => tab.id === FINAL) ? FINAL : LIVE;
+  const activeId = picked === LIVE || picked === GRAPH || tabs.some((tab) => tab.id === picked) ? picked! : following;
+  const activeTab = tabs.find((tab) => tab.id === activeId);
+
   // Sources found by research, for turning [n] markers into links.
-  const sourcesFor = (id: string | undefined): SourceRef[] => {
-    if (!id) return [];
-    const own = live.nodes[id]?.sources ?? live.nodes[id.split("__")[0]]?.sources;
+  const sources = useMemo<SourceRef[]>(() => {
+    const own = live.nodes[activeId]?.sources ?? live.nodes[baseAgentId(activeId)]?.sources;
     if (own?.length) return own;
-    if (id === FINAL_TAB_ID) {
-      return Object.values(live.nodes).find((n) => n.sources.length > 0)?.sources ?? [];
-    }
-    return [];
-  };
+    if (activeId !== FINAL) return [];
+    return Object.values(live.nodes).find((node) => node.sources.length > 0)?.sources ?? [];
+  }, [live.nodes, activeId]);
 
   const liveResults = useMemo(() => {
     const out: Record<string, string> = Object.fromEntries(specialistResults.map((r) => [r.id, r.output]));
@@ -218,332 +183,156 @@ export default function OutputPanel({
     return out;
   }, [specialistResults, finalArtifact]);
 
-  // FIX 1: Intercept raw HTML/Code that lacks markdown wrappers so ReactMarkdown doesn't delete it
-  let activeContent = activeTab?.content ?? "";
-  if (activeTabId !== FINAL_TAB_ID && !activeTab?.isCode) {
-    if (activeContent.trim().startsWith("<") && !activeContent.includes("```")) {
-      activeContent = "```html\n" + activeContent + "\n```";
-    }
-  }
+  // Raw HTML without a fence would be dropped by the markdown renderer.
+  const document =
+    activeTab && !activeTab.isCode && activeTab.content.trim().startsWith("<") && !activeTab.content.includes("```")
+      ? "```html\n" + activeTab.content + "\n```"
+      : activeTab?.content ?? "";
 
-  const hasArtifact = !isLiveTab && activeContent.trim().length > 0;
-  const showHitl = pendingApprovalNodes.length > 0;
-
-  // Files handed to the Preview pane. The Final Result tab exposes every
-  // file the merger produced; other tabs expose just their own content.
-  const previewFiles: PreviewFile[] = useMemo(() => {
+  // The result previews every file the merger produced, so a page finds its
+  // own stylesheet; other tabs preview just their own content.
+  const previewFiles = useMemo<PreviewFile[]>(() => {
     if (!activeTab) return [];
-    if (activeTab.id === FINAL_TAB_ID) {
-      if (artifactFiles.length === 0) {
-        return [{ path: "final.md", content: finalArtifact, language: "markdown" }];
-      }
-      return artifactFiles.map((f) => ({
-        path: f.path,
-        content: f.content,
-        language: f.language,
-      }));
-    }
-    return [
-      {
-        path: activeTab.label,
-        content: stripCodeFence(activeContent),
-        language: activeTab.language,
-      },
-    ];
-  }, [activeTab, artifactFiles, activeContent, finalArtifact]);
+    if (activeTab.id === FINAL && artifactFiles.length > 0) return artifactFiles;
+    return [{ path: activeTab.filename, content: stripCodeFence(activeTab.content), language: activeTab.language }];
+  }, [activeTab, artifactFiles]);
+  const canPreview = previewFiles.some((file) => VISUAL.has(kindOf(file)));
+  const previewing = canPreview && view === "preview";
 
-  // Motion: crossfade the viewer when switching tab or Code/Preview, slide
-  // the approval banner in, and pop the export dialog in.
-  const panelRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const hitlRef = useRef<HTMLDivElement>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const indicatorRef = useRef<HTMLSpanElement>(null);
+  useSlidingIndicator(tabsRef, indicatorRef, activeId);
 
   useGSAP(
     () => {
-      if (!contentRef.current) return;
       gsap.matchMedia().add(MOTION_OK, () => {
-        gsap.fromTo(
-          contentRef.current,
-          { opacity: 0, y: 6 },
-          { opacity: 1, y: 0, duration: DURATION.fast + 0.1, ease: EASE.soft, clearProps: "transform,opacity" }
-        );
+        gsap.from(contentRef.current, { opacity: 0, y: 6, duration: DURATION.fast + 0.1, ease: EASE.soft, clearProps: "transform,opacity" });
       });
     },
-    { dependencies: [activeTabId, viewMode], scope: panelRef }
+    { dependencies: [activeId, previewing], scope: contentRef }
   );
 
-  useGSAP(
-    () => {
-      if (!showHitl || !hitlRef.current) return;
-      gsap.matchMedia().add(MOTION_OK, () => {
-        gsap.fromTo(
-          hitlRef.current,
-          { opacity: 0, y: -12 },
-          { opacity: 1, y: 0, duration: DURATION.base, ease: EASE.out, clearProps: "transform,opacity" }
-        );
-      });
-    },
-    { dependencies: [showHitl], scope: panelRef }
+  const tabButton = (id: string, label: string, icon: ReactNode) => (
+    <button
+      key={id}
+      type="button"
+      role="tab"
+      id={`output-tab-${id}`}
+      aria-selected={activeId === id}
+      aria-controls="output-content"
+      data-active={activeId === id}
+      tabIndex={activeId === id ? 0 : -1}
+      onClick={() => setPicked(id === following ? null : id)}
+      className={`relative z-10 flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[12.5px] font-medium transition-colors ${
+        activeId === id ? "text-accent-fg" : "text-ink-muted hover:text-ink"
+      }`}
+    >
+      {icon}
+      {label}
+    </button>
   );
-
-  useGSAP(
-    () => {
-      if (!deployOpen || !dialogRef.current) return;
-      gsap.matchMedia().add(MOTION_OK, () => {
-        gsap.fromTo(
-          dialogRef.current,
-          { opacity: 0, y: 12, scale: 0.96 },
-          { opacity: 1, y: 0, scale: 1, duration: DURATION.base, ease: EASE.out, clearProps: "transform,opacity" }
-        );
-      });
-    },
-    { dependencies: [deployOpen], scope: panelRef }
-  );
-
-  const handleCopy = async () => {
-    if (!hasArtifact) return;
-    await navigator.clipboard.writeText(activeContent);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
 
   return (
-    <div ref={panelRef} className="relative flex h-full w-full flex-col gap-3 overflow-hidden bg-transparent">
-      <div className=" glass-panel flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-white/40 bg-white/15 backdrop-blur-md">
-
-        {showHitl && (
-          <div ref={hitlRef} className="flex shrink-0 items-start gap-2 border-b border-status-pending/30 bg-status-pending/10 px-3.5 py-2.5">
-            <AlertTriangle size={14} className="mt-0.5 shrink-0 text-status-pending" />
-            <div className="flex-1 text-[11.5px] text-amber-800">
-              <div className="flex items-center gap-2">
-                <p className="font-medium text-status-pending">Human approval required</p>
-                <span className="rounded border border-status-pending/40 bg-status-pending/10 px-1.5 py-0.5 text-[9.5px] font-medium uppercase tracking-wide text-status-pending">
-                  HITL required
-                </span>
-              </div>
-              <p className="mt-0.5 text-amber-700">
-                {pendingApprovalNodes.map((name) => name.replace(/_/g, " ")).join(", ")}
-                {pendingApprovalNodes.length === 1 ? " is waiting for approval." : " are waiting for approval."}
-              </p>
-            </div>
-            <div className="flex shrink-0 gap-1.5">
-              <button
-                onClick={() => onAction?.("deny")}
-                className="rounded-md border border-status-error/40 bg-status-error/10 px-2.5 py-1 text-[11px] font-medium text-status-error hover:bg-status-error/20"
-              >
-                Deny
-              </button>
-              <button
-                onClick={() => onAction?.("approve")}
-                className="rounded-md bg-status-stable/90 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-status-stable"
-              >
-                Approve
-              </button>
-            </div>
+    <div className="flex h-full w-full flex-col">
+      <section aria-label="Output" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="flex h-14 shrink-0 items-center gap-1 border-b border-line px-2">
+          <div ref={tabsRef} role="tablist" aria-label="Outputs" onKeyDown={onTabKeys} className="no-scrollbar relative flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto py-1">
+            <span ref={indicatorRef} aria-hidden className="pointer-events-none absolute left-0 top-0 rounded-lg bg-accent-soft opacity-0" />
+            {tabButton(LIVE, "Live", isRunning ? <LiveDot /> : <Radio size={13} aria-hidden />)}
+            {tabs.map((tab) => tabButton(tab.id, tab.label, tab.icon))}
+            {tabButton(GRAPH, "Graph", <Workflow size={13} aria-hidden />)}
           </div>
-        )}
-
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/45 px-3.5 py-2.5">
-          <div className="flex items-center gap-1.5 whitespace-nowrap text-[12px] font-medium text-gray-700">
-            <FileOutput size={13} className="text-gray-500" />
-            Output Viewer
-          </div>
-          <div className="flex flex-wrap items-center justify-end gap-1.5">
-            <div className="hidden items-center gap-0.5 rounded-md border border-border bg-card p-0.5 sm:flex">
+          <div className="flex shrink-0">
+            {side && (
               <button
-                onClick={() => setViewMode("code")}
-                title="Code view"
-                className={`flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium transition-colors ${
-                  viewMode === "code"
-                    ? "bg-accent-soft/25 text-accent"
-                    : "text-gray-500 hover:text-gray-700"
-                }`}
+                type="button"
+                onClick={onSwapSide}
+                className="icon-btn"
+                aria-label={`Move the details to the ${side === "right" ? "left" : "right"}`}
+                title={`Move the details to the ${side === "right" ? "left" : "right"}`}
               >
-                <Code2 size={12} /> Code
+                <ArrowLeftRight size={15} aria-hidden />
               </button>
-              <button
-                onClick={() => setViewMode("preview")}
-                title="Live preview"
-                className={`flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium transition-colors ${
-                  viewMode === "preview"
-                    ? "bg-accent-soft/25 text-accent"
-                    : "text-gray-500 hover:text-gray-700"
-                }`}
-              >
-                <Eye size={12} /> Preview
-              </button>
-            </div>
-            <button
-              onClick={onSwapSide}
-              title={side === "right" ? "Move panel to the left" : "Move panel to the right"}
-              className="rounded-md border border-border bg-card p-1.5 text-gray-500 transition-colors hover:text-gray-700"
-            >
-              <ArrowLeftRight size={12} />
-            </button>
-            <button
-              onClick={onToggle}
-              title={isOpen ? "Close output panel" : "Open output panel"}
-              className="rounded-md border border-border bg-card p-1.5 text-gray-500 transition-colors hover:text-gray-700"
-            >
-              {side === "right" ? <PanelRightClose size={12} /> : <PanelLeftClose size={12} />}
-            </button>
-            <button
-              onClick={handleCopy}
-              disabled={!hasArtifact}
-              className="flex items-center gap-1 whitespace-nowrap rounded-md border border-border bg-card px-2 py-1 text-[11px] text-gray-500 transition-colors hover:text-gray-700 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              {copied ? <Check size={12} className="text-status-stable" /> : <Copy size={12} />}
-              {copied ? "Copied" : "Copy"}
-            </button>
-            <button
-              onClick={openDeploy}
-              disabled={!isFinalReady || artifactFiles.length === 0}
-              className="flex items-center gap-1 whitespace-nowrap rounded-md border border-border bg-card px-2 py-1 text-[11px] text-gray-500 transition-colors hover:text-gray-700 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <Download size={12} />
-              Export / Deploy
+            )}
+            <button type="button" onClick={onClose} className="icon-btn" aria-label="Close the details" title="Close the details">
+              <X size={18} aria-hidden />
             </button>
           </div>
         </div>
 
-        {deployOpen && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-900/30 p-5 backdrop-blur-sm">
-            <div ref={dialogRef} className="w-full max-w-md rounded-xl border border-white/60 bg-white p-4 shadow-xl">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-gray-800">Deploy / Code Export</h3>
-                <button onClick={() => setDeployOpen(false)} className="text-lg text-gray-400" aria-label="Close">×</button>
-              </div>
-              <p className="mt-1 text-[11px] text-gray-500">Review generated files, then choose a destination.</p>
-              <div className="mt-3 max-h-40 overflow-y-auto rounded border border-gray-200 p-2">
-                {artifactFiles.map((file) => (
-                  <label key={file.path} className="flex items-center gap-2 py-1 text-xs text-gray-700">
-                    <input
-                      type="checkbox"
-                      checked={selectedFiles.includes(file.path)}
-                      onChange={() => setSelectedFiles((current) =>
-                        current.includes(file.path) ? current.filter((path) => path !== file.path) : [...current, file.path]
-                      )}
-                    />
-                    <span className="font-mono">{file.path}</span>
-                  </label>
+        {activeTab && (
+          <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-line bg-surface-raised pl-4 pr-2">
+            <span className="min-w-0 flex-1 truncate font-mono text-xs text-ink-muted" title={activeTab.filename}>
+              {activeTab.id === FINAL && artifactFiles.length > 1 ? `${artifactFiles.length} files` : activeTab.filename}
+            </span>
+            {canPreview && (
+              <div role="group" aria-label="View" className="flex shrink-0 rounded-lg border border-line bg-surface p-0.5">
+                {(["code", "preview"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={view === mode}
+                    onClick={() => setView(mode)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium capitalize transition-colors ${
+                      view === mode ? "bg-accent-soft text-accent-fg" : "text-ink-muted hover:text-ink"
+                    }`}
+                  >
+                    {mode}
+                  </button>
                 ))}
               </div>
-              <label className="mt-3 block text-xs font-medium text-gray-700">
-                Target environment
-                <select value={destination} onChange={(event) => setDestination(event.target.value)} className="mt-1 w-full rounded border border-gray-300 bg-white px-2 py-1.5 text-xs">
-                  <option value="development">Development</option>
-                  <option value="staging">Staging</option>
-                  <option value="production">Production</option>
-                </select>
-              </label>
-              {deployMessage && <p className="mt-2 break-words text-xs text-gray-600">{deployMessage}</p>}
-              <div className="mt-4 flex justify-end gap-2">
-                <button onClick={() => setDeployOpen(false)} className="rounded border border-gray-300 px-3 py-1.5 text-xs text-gray-600">Cancel</button>
-                <button onClick={handleDeploy} disabled={deploying || selectedFiles.length === 0} className="rounded bg-purple-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40">
-                  {deploying ? "Packaging…" : "Package and deploy"}
-                </button>
-              </div>
-            </div>
+            )}
+            <CopyButton text={activeTab.content} label={activeTab.label} />
+            {activeTab.id === FINAL && artifactFiles.length > 0 && (
+              <button type="button" onClick={onExport} className="btn btn-sm btn-ghost">
+                <Download size={13} aria-hidden />
+                Export
+              </button>
+            )}
           </div>
         )}
-
-        <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-white/45 bg-white/10 px-2 py-1.5">
-          <div className="flex gap-1">
-            <button
-              onClick={() => setActiveTabId(LIVE_TAB_ID)}
-              className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
-                isLiveTab
-                  ? "bg-purple-100 text-purple-700 ring-1 ring-purple-300"
-                  : "text-gray-600 hover:bg-white/40 hover:text-gray-800"
-              }`}
-            >
-              {isRunning ? (
-                <span className="relative flex h-2 w-2">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-status-running/60 motion-reduce:animate-none" />
-                  <span className="relative inline-flex h-2 w-2 rounded-full bg-status-running" />
-                </span>
-              ) : (
-                <Radio size={11} className="shrink-0" />
-              )}
-              Live
-            </button>
-            {tabs.map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTabId(tab.id)}
-                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
-                  activeTabId === tab.id
-                    ? "bg-purple-100 text-purple-700 ring-1 ring-purple-300"
-                    : "text-gray-600 hover:bg-white/40 hover:text-gray-800"
-                }`}
-              >
-                <FileCode2 size={11} className="shrink-0" />
-                {tab.label}
-              </button>
-            ))}
-          </div>
-        </div>
 
         <div
           ref={contentRef}
-          className={`min-h-0 flex-1 ${
-            isLiveTab ? "overflow-hidden pt-1" : viewMode === "preview" ? "overflow-hidden p-2" : "overflow-y-auto px-4 py-4"
+          id="output-content"
+          role="tabpanel"
+          aria-labelledby={`output-tab-${activeId}`}
+          tabIndex={activeTab && !previewing ? 0 : undefined}
+          className={`min-h-0 flex-1 focus-visible:!outline-offset-[-2px] ${
+            activeTab ? (previewing ? "p-2.5" : "overflow-y-auto p-4") : ""
           }`}
-          tabIndex={isLiveTab || viewMode === "preview" ? undefined : 0}
-          role={isLiveTab ? undefined : "region"}
-          aria-label={isLiveTab ? undefined : `${activeTab?.label ?? "Output"} content`}
         >
-          {isLiveTab && <LiveView live={live} timeline={agentTimeline} results={liveResults} health={health} />}
-
-          {!isLiveTab && !hasArtifact && (
-            <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-gray-500">
-              <FileOutput size={28} className="text-gray-400" />
-              <p className="text-[12.5px]">
-                {activeTabId === FINAL_TAB_ID && specialistResults.length === 0
-                  ? "Run a workflow to see agent outputs here."
-                  : "Waiting on this agent's output…"}
-              </p>
-            </div>
-          )}
-
-          {hasArtifact && viewMode === "preview" && <PreviewPane files={previewFiles} />}
-
-          {hasArtifact && viewMode === "code" && activeTab?.isCode && (
-            <SyntaxHighlighter
-              style={vscDarkPlus}
-              language={activeTab.language}
-              showLineNumbers
-              tabIndex={0}
-              customStyle={{
-                background: "#0F1218",
-                border: "1px solid #232834",
-                borderRadius: "8px",
-                fontSize: "12.5px",
-                margin: 0,
-              }}
-              lineNumberStyle={{ color: "#3a4150", minWidth: "2.4em" }}
-            >
-              {stripCodeFence(activeContent).replace(/\n$/, "")}
-            </SyntaxHighlighter>
-          )}
-
-          {hasArtifact && viewMode === "code" && !activeTab?.isCode && (
-            <Markdown>{linkCitations(activeContent, sourcesFor(activeTab?.id))}</Markdown>
+          {activeId === GRAPH ? (
+            <RunGraph agentTimeline={agentTimeline} executionPlan={executionPlan} isRunning={isRunning} onAction={onAction} live={live} />
+          ) : !activeTab ? (
+            <LiveView live={live} timeline={agentTimeline} results={liveResults} health={health} />
+          ) : previewing ? (
+            <PreviewPane files={previewFiles} />
+          ) : !activeTab.content.trim() ? (
+            <p className="flex h-full items-center justify-center px-6 text-center text-[13px] text-ink-muted">
+              {openedFile && activeId === `file-${openedFile.path}` && openedFile.content === undefined
+                ? "This file is not text, so it cannot be shown here or sent to the agents."
+                : "This file is empty."}
+            </p>
+          ) : activeTab.id === FINAL && artifactFiles.length > 0 ? (
+            <ArtifactFiles files={artifactFiles} artifact={finalArtifact} cite={(text) => linkCitations(text, sources)} />
+          ) : activeTab.isCode ? (
+            <CodeBlock code={stripCodeFence(activeTab.content)} language={activeTab.language} lineNumbers toolbar={false} />
+          ) : (
+            <Markdown>{linkCitations(document, sources)}</Markdown>
           )}
         </div>
 
-        {(tokens !== null || latencyMs !== null) && (
-          <div className="flex shrink-0 items-center gap-4 border-t border-white/45 px-3.5 py-2 font-mono text-[10.5px] text-gray-500">
-            {tokens !== null && <span>{tokens.toLocaleString()} tokens</span>}
-            {latencyMs !== null && <span>{formatDuration(latencyMs)} model time</span>}
+        {activeTab && Boolean(tokens || latencyMs) && (
+          <div className="flex shrink-0 items-center gap-4 border-t border-line px-4 py-2 font-mono text-meta tabular-nums text-ink-muted">
+            {tokens ? <span>{tokens.toLocaleString()} tokens</span> : null}
+            {latencyMs ? <span>{formatDuration(latencyMs)} model time</span> : null}
           </div>
         )}
-      </div>
+      </section>
 
-      <div className="flex h-32 shrink-0 flex-col overflow-hidden rounded-xl border border-white/40 bg-white/15 backdrop-blur-md">
-        <EventTerminal logs={logs} />
-      </div>
+      <EventTerminal logs={logs} />
     </div>
   );
 }

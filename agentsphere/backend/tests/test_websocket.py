@@ -268,8 +268,12 @@ def test_hitl_deny_skips_agent(ws_app):
         ws.send_json({"action": "deny"})
         msgs = read_until(ws, run_status("completed"))
     denied = next(m for m in updates(msgs) if m["node"] == "coder")
-    assert denied["status"] == "error" and "Denied" in denied["log"]
+    # Not "error": the reviewer chose this, and the run goes on.
+    assert denied["status"] == "skipped" and "Denied" in denied["log"]
     assert "### app.py" not in merger(msgs)["artifact"]
+    # Reopening the workspace says the same.
+    saved = client.get(f"/workspace/{wid}/state").json()["timeline"]
+    assert {n["id"]: n["status"] for n in saved}["coder"] == "skipped"
 
 
 def test_new_prompt_while_paused_repeats_the_approval_request(ws_app):

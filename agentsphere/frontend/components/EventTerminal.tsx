@@ -1,54 +1,61 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import { Terminal } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ChevronUp, Terminal } from "lucide-react";
 import type { LogEntry } from "@/lib/types";
 
-const LEVEL_CLASS: Record<LogEntry["level"], string> = {
-  info: "text-gray-500",
-  success: "text-status-stable",
-  error: "text-status-error",
+const TONE: Record<LogEntry["level"], string> = {
+  info: "text-ink-soft",
+  success: "text-status-stable-fg",
+  error: "text-status-error-fg",
 };
 
+/** Everything the backend reported, folded down to its latest line. */
 export default function EventTerminal({ logs }: { logs: LogEntry[] }) {
+  const [open, setOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const latest = logs[logs.length - 1];
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
-  }, [logs]);
+    const box = scrollRef.current;
+    if (open && box) box.scrollTop = box.scrollHeight;
+  }, [logs, open]);
 
   return (
-    <div className="flex h-[130px] shrink-0 flex-col rounded-xl border border-white/40 bg-white/15 backdrop-blur-md">
-      <div className="flex items-center justify-between border-b border-white/35 px-3 py-1.5">
-        <div className="flex items-center gap-1.5 text-[10.5px] font-medium uppercase tracking-wider text-gray-500">
-          <Terminal size={12} />
-          System Events &amp; Traces
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="flex items-center gap-1 text-[10px] text-status-stable">
-            <span className="h-1.5 w-1.5 rounded-full bg-status-stable animate-pulse-dot" />
-            Live
-          </span>
-          <span className="text-[10px] text-gray-500">{logs.length} recorded</span>
-        </div>
-      </div>
-      <div
-        ref={scrollRef}
-        role="log"
-        aria-label="System events and traces"
-        tabIndex={0}
-        className="flex-1 overflow-y-auto px-3 py-2 font-mono text-xs leading-relaxed focus:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
+    <section aria-label="System events" className="shrink-0 overflow-hidden border-t border-line">
+      <button
+        type="button"
+        onClick={() => setOpen((now) => !now)}
+        aria-expanded={open}
+        className="flex h-10 w-full items-center gap-2 px-3.5 text-left transition-colors hover:bg-surface-raised focus-visible:!outline-offset-[-2px]"
       >
-        {logs.length === 0 && (
-          <p className="text-gray-500">Awaiting first workflow run…</p>
-        )}
-        {logs.map((log) => (
-          <div key={log.id} className="animate-fade-in flex gap-2">
-            <span className="shrink-0 text-gray-500">{log.timestamp}</span>
-            <span className={LEVEL_CLASS[log.level]}>{log.message}</span>
-          </div>
-        ))}
-      </div>
-    </div>
+        <Terminal size={13} className="shrink-0 text-ink-muted" aria-hidden />
+        <span className="shrink-0 text-xs font-medium text-ink-soft">System events</span>
+        <span className={`min-w-0 flex-1 truncate font-mono text-meta ${latest && !open ? TONE[latest.level] : "text-ink-muted"}`}>
+          {open ? "" : latest?.message ?? "Nothing yet"}
+        </span>
+        <span className="shrink-0 font-mono text-meta tabular-nums text-ink-muted" title={`${logs.length} events`}>
+          {logs.length}
+        </span>
+        <ChevronUp size={14} aria-hidden className={`shrink-0 text-ink-muted transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && (
+        <div
+          ref={scrollRef}
+          role="log"
+          aria-label="Events"
+          tabIndex={0}
+          className="h-44 overflow-y-auto border-t border-line bg-surface-sunken px-3.5 py-2.5 font-mono text-[11.5px] leading-relaxed focus-visible:!outline-offset-[-2px]"
+        >
+          {logs.length === 0 && <p className="text-ink-muted">Run a workflow to see its events here.</p>}
+          {logs.map((log) => (
+            <div key={log.id} className="flex gap-2.5">
+              <span className="shrink-0 text-ink-muted">{log.timestamp}</span>
+              <span className={`min-w-0 break-words ${TONE[log.level]}`}>{log.message}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }

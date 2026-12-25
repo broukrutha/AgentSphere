@@ -1,10 +1,15 @@
-import type { Metadata } from "next";
-import { IBM_Plex_Sans, JetBrains_Mono } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { Archivo, JetBrains_Mono } from "next/font/google";
+import AppShell from "@/components/AppShell";
+import { HEAD_SCRIPT } from "@/lib/headScript";
+// Before the utilities, so a class on an element can still override it.
+import "./stage.css";
 import "./globals.css";
 
-const plexSans = IBM_Plex_Sans({
+// One variable file: every weight, and the width axis the giant words run on.
+const archivo = Archivo({
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+  axes: ["wdth"],
   variable: "--font-sans",
   display: "swap",
 });
@@ -14,17 +19,20 @@ const jetbrainsMono = JetBrains_Mono({
   weight: ["400", "500", "600"],
   variable: "--font-mono",
   display: "swap",
+  // Only the details use it, so it does not compete with the first paint.
+  preload: false,
 });
 
 export const metadata: Metadata = {
-  title: "AgentSphere — Explainable AI Workspace",
+  title: { default: "AgentSphere — Explainable AI Workspace", template: "%s · AgentSphere" },
   description:
     "AgentSphere is an explainable AI workspace dashboard for orchestrating and observing agent execution in real time.",
 };
 
-const MOTION_FLAG_SCRIPT =
-  "try{if(!matchMedia('(prefers-reduced-motion: reduce)').matches)" +
-  "document.documentElement.classList.add('motion')}catch(e){}";
+export const viewport: Viewport = {
+  // The browser's own bars match the start screen.
+  themeColor: "#7a44f5",
+};
 
 export default function RootLayout({
   children,
@@ -32,19 +40,19 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    // suppressHydrationWarning: the inline script below adds the "motion"
-    // class to <html> before React hydrates, which is intentional.
+    // suppressHydrationWarning: the inline script below adds the "dark" and
+    // "motion" classes to <html> before React hydrates, which is intentional.
     <html
       lang="en"
-      className={`${plexSans.variable} ${jetbrainsMono.variable}`}
+      className={`${archivo.variable} ${jetbrainsMono.variable}`}
       suppressHydrationWarning
     >
       <head>
-        {/* Runs before first paint: enables the CSS page entrance
-            ([data-reveal]) only for users who allow motion. */}
-        <script dangerouslySetInnerHTML={{ __html: MOTION_FLAG_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: HEAD_SCRIPT }} />
       </head>
-      <body className="font-sans bg-canvas text-gray-800 antialiased">{children}</body>
+      <body className="bg-canvas font-sans text-ink antialiased">
+        <AppShell>{children}</AppShell>
+      </body>
     </html>
   );
 }
