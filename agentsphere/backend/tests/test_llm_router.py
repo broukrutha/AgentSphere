@@ -196,13 +196,21 @@ def test_partial_text_from_a_failed_attempt_is_reset(fake_providers):
     assert text == "half an anscomplete answer"   # the UI clears on "reset"
 
 
-def test_every_model_failing_raises_with_the_trail(fake_providers):
+def test_every_model_failing_says_why_and_logs_the_trail(fake_providers, capsys):
     for p in fake_providers.values():
         p.script = lambda m, r: LLMError("nope", kind="auth")
     with pytest.raises(LLMError) as err:
         chat()
     assert err.value.kind == "auth"
-    assert "groq:llama-3.3-70b-versatile: auth; gemini:gemini-flash-latest: auth" in str(err.value)
+    assert str(err.value).startswith("No model accepted its API key")
+    assert "groq:llama-3.3-70b-versatile: auth; gemini:gemini-flash-latest: auth" in capsys.readouterr().out
+
+
+def test_models_failing_for_different_reasons_are_not_lumped_together(fake_providers):
+    fake_providers["groq"].script = lambda m, r: LLMError("invalid key", kind="auth")
+    fake_providers["gemini"].script = lambda m, r: LLMError("The model is not in this region", kind="bad_request")
+    with pytest.raises(LLMError, match="The last one said: The model is not in this region"):
+        chat()
 
 
 def test_no_key_for_any_provider(monkeypatch):
@@ -290,7 +298,7 @@ def test_stall_before_first_chunk_times_out_and_falls_over(fake_providers, monke
     assert events[1]["reason"] == "timeout"
 
 
-def test_idle_stream_times_out(monkeypatch):
+def test_idle_stream_times_out(monkeypatch, capsys):
     monkeypatch.setenv("LLM_IDLE_TIMEOUT", "0.05")
     monkeypatch.setenv("LLM_MAX_RETRIES", "0")
     monkeypatch.setenv("LLM_FALLBACK", "false")
@@ -304,7 +312,7 @@ def test_idle_stream_times_out(monkeypatch):
     router.set_provider("groq", GoesQuiet())
     with pytest.raises(LLMError) as err:
         chat()
-    assert err.value.kind == "timeout" and "went quiet" in str(err.value)
+    assert err.value.kind == "timeout" and "went quiet" in capsys.readouterr().out
 
 
 def test_concurrency_is_capped_per_provider(fake_providers, monkeypatch):

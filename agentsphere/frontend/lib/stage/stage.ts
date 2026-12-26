@@ -65,6 +65,7 @@ interface Slot {
 
 const TAU = Math.PI * 2;
 const WHITE = [1, 1, 1];
+const VIOLET = [0.53, 0.36, 0.96];
 const CORAL = [1, 0.373, 0.239];
 const LENGTH = { plan: 3, step: 3, ask: 2.2, merge: 2.8, end: 4.4 };
 const FULL = 150; // radius, in percent, at which a circle covers any screen
@@ -108,6 +109,9 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
     ink = getComputedStyle(document.documentElement).getPropertyValue("--ink").trim().split(/\s+/).map((v) => Number(v) / 255);
   };
   readInk();
+  /** White belongs on the sphere. Away from it, on a light page, it cannot be seen. */
+  const away = () => (ink[0] > 0.5 ? WHITE : VIOLET);
+  const flying = () => away().map((to, i) => lerp(WHITE[i], to, S.tone));
   const theme = new MutationObserver(readInk);
   theme.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
   cleanup.push(() => theme.disconnect());
@@ -115,7 +119,7 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
   // --- What GSAP tweens ----------------------------------------------------
   /** Everything about a run that has to rewind with it. */
   const RUN = { m: 0, orb: 0, seats: 1, r: 1, lab: 0, flow: 0, back: 0, core: 1, speed: 1, look: 1, grow: 0, alpha: 1, fill: 0 };
-  const S = { ...RUN, gather: 0, squash: 1, spin: 0, noise: 0.03, fade: 0, mix: 1, wr: 0, wa: 0, hold: 0 };
+  const S = { ...RUN, gather: 0, tone: 0, squash: 1, spin: 0, noise: 0.03, fade: 0, mix: 1, wr: 0, wa: 0, hold: 0 };
   const heat = Array.from({ length: TEAM_MAX }, () => ({ heat: 0, en: 0, done: 0 }));
   /** Where things are, in the shader's units: y from -1 to 1, x scaled by the aspect. */
   const L = {
@@ -128,7 +132,8 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
   let waveAt: Point = { x: 0, y: 0 };
 
   // --- Layout --------------------------------------------------------------
-  let W = 1, H = 1, asp = 1, density = 1, small = false, measured = false, scrolled = 0;
+  // small: stacked, for a phone. crowded: no room for names beside the icons.
+  let W = 1, H = 1, asp = 1, density = 1, small = false, crowded = false, measured = false, scrolled = 0;
   let shape: ScreenShape = "wide";
   let maxDensity = 2;
   let drawnAt = "";
@@ -145,19 +150,21 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
     asp = W / H;
     shape = screenShape(W, H);
     small = shape === "tall";
+    crowded = small || (document.querySelector<HTMLElement>(".run-screen")?.clientWidth ?? W) < 860;
     density = Math.min(window.devicePixelRatio || 1, maxDensity);
     const size = `${W} ${H} ${density}`;
     if (size !== drawnAt) gl?.resize(W, H, density);
     drawnAt = size;
     scrolled = window.scrollY;
 
-    fitMark(mark.clientWidth);
     const room = document.querySelector<HTMLElement>('[data-anchor="room"]')?.clientWidth ?? W - 2 * mark.offsetLeft;
     story.segments.forEach(({ beat }) => fitBeat(beat, room));
 
     const to: Partial<typeof L> = {};
-    const m = mark.getBoundingClientRect();
-    if (m.width) Object.assign(to, named("h", world(m.left + m.width / 2, m.top + m.height / 2)), { homeR: Math.min(0.5, asp * 0.72) });
+    // Use the untransformed core so the launch animation cannot change its own target.
+    Object.assign(to, named("h", world(mark.offsetLeft + mark.offsetWidth / 2, mark.offsetTop + mark.offsetHeight / 2)), {
+      homeR: mark.offsetHeight / H,
+    });
     const hub = anchor("hub");
     if (hub) {
       const middle = hub.left + hub.width / 2;
@@ -194,21 +201,14 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
   const named = (key: string, { x, y }: Point) => ({ [`${key}x`]: x, [`${key}y`]: y });
 
   // --- Words ---------------------------------------------------------------
-  const markLetters = all(".l", mark);
-  function fitMark(room: number) {
-    const rows = all(".row", mark);
-    if (small) {
-      mark.style.fontSize = "";
-      rows.forEach((row) => fitWord(row, row.dataset.row!, room, H * 0.19, 78));
-    } else {
-      rows.forEach((row) => row.removeAttribute("style"));
-      fitWord(mark, rows.map((row) => row.dataset.row).join(""), room, H * (shape === "flat" ? 0.3 : 0.42), 84);
-    }
-  }
   const beatWords = new Map<string, HTMLElement>();
   function fitBeat(beat: Beat, room: number) {
     const el = beatWords.get(beat.key);
-    if (el) fitWord(el, beat.word, room, H * WORD_SHARE[shape]);
+    if (el) {
+      // Leave room below the title for the approval ring and result sheet.
+      const share = Math.min(WORD_SHARE[shape], shape === "wide" ? 0.28 : 0.16);
+      fitWord(el, beat.word, room, H * share);
+    }
   }
 
   // --- Colour fields -------------------------------------------------------
@@ -221,7 +221,7 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
     el.style.setProperty("--x", `${x}px`);
     el.style.setProperty("--y", `${y}px`);
   };
-  const groundOf = (to: Scene) => (to.name === "home" ? "violet" : to.name === "agents" ? "ink" : "neutral");
+  const groundOf = (to: Scene) => (to.name === "story" ? "neutral" : to.name === "agents" ? "ink" : to.name);
 
   /** The next colour grows from where you clicked, with a thin ring of coral ahead of it. */
   function paintGround(to: Scene, from: Point | null) {
@@ -276,20 +276,19 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
   };
 
   const POSES = {
-    scatter: (tone = WHITE): Pose => ({
+    scatter: (tone = WHITE, alpha = 0.55): Pose => ({
       spec: { kind: "scatter" },
       dot: 2.4,
       push: 1,
-      place: (put) => everyone(put, 0, 0, 0, Math.max(1, asp / 1.6), T * 0.06, tone, tone === WHITE ? 1 : 0.55),
+      place: (put) => everyone(put, 0, 0, 0, Math.max(1, asp / 1.6), T * 0.06, tone, alpha),
     }),
     sphere: (): Pose => ({
-      spec: { kind: "sphere" },
-      dot: 2.7,
+      spec: { kind: "globe" },
+      dot: 5.5 * L.homeR,
       noise: S.noise,
-      push: 1,
-      place: (put) => {
-        for (let i = 0; i < GROUPS; i++) put(i, L.hx, L.hy, 0, L.homeR * S.squash, (i < CORE ? T * 0.22 : -T * 0.3) + S.spin, WHITE, 1);
-      },
+      push: 0.14,
+      look: 0.14,
+      place: (put) => everyone(put, L.hx, L.hy, 0, L.homeR * S.squash, T * 0.18 + S.spin, flying(), lerp(0.78, 1, S.tone)),
     }),
     whole: (): Pose => ({
       spec: { kind: "sphere" },
@@ -337,8 +336,9 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
       spec: { kind: "dust" },
       dot: 2.2,
       push: 0.6,
-      // It settles on the floor beside the text, or just above it on a phone.
-      place: (put) => everyone(put, L.ux, small ? 0.3 : 0, 0, small ? 0.5 : 1, 0, ink, 0.6),
+      // It settles beside the text, clear of the timeline, or just above the
+      // text on a phone.
+      place: (put) => everyone(put, L.ux, small ? 0.3 : 0.42, 0, small ? 0.5 : 1, 0, ink, 0.6),
     }),
     icon: (id: string, tone: number[]): Pose => ({
       spec: { kind: "icon", id },
@@ -348,28 +348,29 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
     }),
     planets: (sizes: number[]): Pose => ({
       spec: { kind: "planets" },
-      dot: 1.9,
-      push: 0.5,
+      dot: 1.6,
+      push: 0.1,
+      look: 0.2,
       noise: 0.03,
       place: (put) => {
         const n = Math.min(CORE, sizes.length);
         const most = Math.max(1, ...sizes);
         const step = L.iw / Math.max(3, n);
         for (let i = 0; i < CORE; i++) {
-          const size = i < n ? Math.min(step * 0.52, L.ih * (0.14 + 0.26 * Math.sqrt(sizes[i] / most))) * (1 + 0.16 * heat[i].heat) : 0;
+          const size = i < n ? Math.min(step * 0.41, L.ih * (0.14 + 0.26 * Math.sqrt(sizes[i] / most))) * (1 + 0.16 * heat[i].heat) : 0;
           const x = L.ix + (i - (Math.max(1, n) - 1) / 2) * step;
-          put(i, x, pageY() + Math.sin(i * 2.1 + T * 0.35) * L.ih * 0.13, 0.12 * Math.cos(i * 1.7), size, T * (0.3 + 0.07 * i), ink, 0.62 + 0.38 * heat[i].heat);
+          put(i, x, pageY() + Math.sin(i * 2.1 + T * 0.35) * L.ih * 0.13, 0.12 * Math.cos(i * 1.7), size, T * (0.3 + 0.07 * i), VIOLET, i < n ? 0.68 + 0.32 * heat[i].heat : 0);
         }
-        put(CORE, 0, scrollShift(), -0.4, 1, T * 0.03, ink, 0.4);
+        put(CORE, L.ix, pageY(), 0, 0, 0, ink, 0);
       },
     }),
     bars: (bars: { height: number; hot: boolean }[]): Pose => ({
       spec: { kind: "bars", bars, aspect: Math.max(0.5, Math.round((L.iw / Math.max(0.01, L.ih)) * 20) / 20) },
       dot: 2.3,
       even: 0.7,
-      push: 0.4,
-      look: 0.35,
-      place: (put) => everyone(put, L.ix, pageY(), 0, L.ih, 0, ink),
+      push: 0,
+      look: 0,
+      place: (put) => everyone(put, L.ix, pageY(), 0, L.ih, 0, VIOLET),
     }),
   };
   const scrollShift = () => (window.scrollY / H) * 2;
@@ -383,7 +384,7 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
 
   /** The two poses a scene is between, and how far along it is. */
   function posesOf(of: Scene): [Pose, Pose, number] {
-    if (of.name === "home") return [POSES.scatter(), POSES.sphere(), S.gather];
+    if (of.name === "home") return [POSES.scatter(VIOLET, 0.12), POSES.sphere(), S.gather];
     if (of.name === "story") {
       const at = clamp(S.m, 0, story.poses.length - 1);
       const from = Math.min(Math.floor(at), Math.max(0, story.poses.length - 2));
@@ -399,8 +400,12 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
       const make = (index: number) => POSES.icon(of.ids[Math.min(index, of.ids.length - 1)] ?? "", WHITE);
       return [make(from), make(from + 1), at - from];
     }
-    const pose =
-      of.show === "planets" ? POSES.planets(of.sizes) : of.show === "bars" ? POSES.bars(of.bars) : of.show === "plug" ? POSES.icon("plug", ink) : of.show === "dust" ? POSES.dust() : POSES.scatter(ink);
+    let pose: Pose;
+    if (of.show === "planets") pose = of.sizes.length ? POSES.planets(of.sizes) : POSES.icon("file_manager", VIOLET);
+    else if (of.show === "bars") pose = POSES.bars(of.bars);
+    else if (of.show === "dust") pose = POSES.icon("data_analyst", VIOLET);
+    else if (of.show === "plug") pose = POSES.icon("plug", VIOLET);
+    else pose = POSES.scatter(ink);
     return [pose, pose, 0];
   }
   const restOf = (of: Scene): Pose => {
@@ -431,7 +436,7 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
     // Other scenes borrow some of its values; the timeline puts them back.
     else story.tl?.render(story.head, true, true);
     gsap.to(words, { opacity: next.name === "story" ? 1 : 0, duration: next.name === "story" ? 0.01 : 0.25, overwrite: true });
-    if (next.name === "home") enterHome(next, first);
+    if (next.name === "home") enterHome(next);
     else if (first) mark.style.visibility = "hidden";
     else if (last.name === "home" && !launching) leaveHome();
     publish();
@@ -440,38 +445,23 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
   let intro: gsap.core.Timeline | null = null;
   function leaveHome() {
     intro?.kill();
-    intro = gsap.timeline({ onComplete: () => void (mark.style.visibility = "hidden") });
-    intro.to(all("b", mark), RM ? { opacity: 0, duration: 0.15 } : { yPercent: -120, duration: 0.4, ease: "power3.in", stagger: { each: 0.012, from: "edges" } });
+    intro = gsap.timeline().to(mark, { autoAlpha: 0, duration: 0.25 });
   }
-  function enterHome(next: { waiting?: boolean }, first: boolean) {
+  function enterHome(next: { waiting?: boolean }) {
     if (next.waiting) {
+      intro?.kill();
       S.gather = 0;
-      mark.style.visibility = "hidden";
+      gsap.set(mark, { autoAlpha: 0 });
       return;
     }
-    if (intro?.isActive() || (S.gather === 1 && mark.style.visibility === "visible" && !leaving)) return;
+    if (!leaving && (intro?.isActive() || S.gather === 1) && mark.style.visibility !== "hidden") return;
     intro?.kill();
-    const letters = all("b", mark);
-    const back = Boolean(leaving);
-    gsap.set([mark, ...markLetters, ...letters], { clearProps: "transform,opacity" });
-    mark.style.visibility = "visible";
-    Object.assign(S, { squash: 1, spin: 0, noise: 0.03 });
-    if (back) S.gather = 1;
-    intro = gsap.timeline();
-    if (RM) {
-      S.gather = 1;
-      return;
-    }
-    if (!back) intro.to(S, { gather: 1, duration: 2.1, ease: "power2.inOut" }, 0);
-    intro
-      .fromTo(S, { spin: -5 }, { spin: 0, duration: 3, ease: "expo.out" }, 0)
-      .fromTo(S, { squash: back ? 1.25 : 1.5 }, { squash: 1, duration: 2.6, ease: "elastic.out(1,.55)" }, 0.5);
-    // On the very first paint the letters are already up: CSS did that part.
-    if (!first) {
-      intro
-        .fromTo(letters, { yPercent: 120, rotation: 9 }, { yPercent: 0, rotation: 0, duration: 1.1, ease: "expo.out", stagger: { each: 0.05, from: "center" } }, 0.15)
-        .fromTo(mark, { "--k": -0.6 }, { "--k": 1, duration: 1.7, ease: "elastic.out(1,.55)" }, 0.35);
-    }
+    Object.assign(S, { squash: 1, spin: 0, noise: 0.03, tone: 0 });
+    gsap.set(mark, { clearProps: "transform" });
+    intro = gsap.timeline().to(mark, { autoAlpha: 1, duration: 0.25 });
+    if (leaving || RM) S.gather = 1;
+    else intro.to(S, { gather: 1, duration: 1.45, ease: "power2.inOut" }, 0);
+    if (!RM) intro.fromTo(S, { spin: -2 }, { spin: 0, duration: 2, ease: "expo.out" }, 0);
   }
 
   // --- The run, as one timeline that grows ---------------------------------
@@ -775,21 +765,18 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
 
   // --- Pointer -------------------------------------------------------------
   const M = { x: 9, y: 9, on: 0, lx: 0, ly: 0 };
-  const pointer: Point = { x: -999, y: -999 };
   let click: Point | null = null;
   const quick = (key: keyof typeof M, duration: number) => gsap.quickTo(M, key, { duration, ease: "power3" });
   const follow = { x: quick("x", 0.35), y: quick("y", 0.35), lx: quick("lx", 1.1), ly: quick("ly", 1.1), on: quick("on", 0.5) };
   listen("pointermove", (event) => {
     if (event.pointerType !== "mouse") return;
-    pointer.x = event.clientX;
-    pointer.y = event.clientY;
-    const at = world(pointer.x, pointer.y);
+    const at = world(event.clientX, event.clientY);
     if (M.x > 8) gsap.set(M, at);
     follow.x(at.x);
     follow.y(at.y);
     follow.on(1);
-    follow.lx((pointer.x / W) * 2 - 1);
-    follow.ly((pointer.y / H) * 2 - 1);
+    follow.lx((event.clientX / W) * 2 - 1);
+    follow.ly((event.clientY / H) * 2 - 1);
   });
   listen("pointerdown", (event) => void (click = { x: event.clientX, y: event.clientY }));
   // A page opened from the keyboard grows from the control that opened it.
@@ -809,10 +796,9 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
   const slots = [slot(), slot()];
   const extras = new Float32Array(GROUPS * 4);
   const ends = new Float32Array(GROUPS * 4);
-  const boost = markLetters.map(() => 0);
   const watchers = new Set<(clock: Clock) => void>();
   let tags: { names: HTMLElement[]; path: SVGPathElement | null } = { names: [], path: null };
-  let signature = NaN;
+  let signature = "";
   let last = gsap.ticker.time;
   let slow = 0, frames = 0, skip = false;
 
@@ -833,7 +819,6 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
     if (!still) T += dt * (scene.name === "story" ? S.speed : 1);
     advance(dt);
     if (scene.name === "story") publish();
-    if (scene.name === "home" && !leaving && !small && !still) stretchMark();
     placeTags();
     if (watchers.size) {
       const clock = { head: story.head, total: total(), segments: story.segments };
@@ -848,8 +833,12 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
     placeInto(slots[1], to);
     // With nothing drifting, a frame like the last one need not be drawn again.
     if (still) {
-      const now =
-        t + alpha * 3 + S.wa + S.hold * 5 + S.grow + scrollShift() + to.dot + slots[1].offset.reduce((sum, v, i) => sum + v * (i + 1), 0) + slots[1].colour.reduce((sum, v, i) => sum + v * i, 0) + heat.reduce((sum, one) => sum + one.en, 0) + W * H;
+      // Both ends count: the scene can change while the target looks the same.
+      const now = [
+        t, alpha, W, H, density, from.dot, to.dot, scrollShift(), ...Object.values(S), ...heat.map((one) => one.en),
+        ...[from, to].map((pose) => JSON.stringify(pose.spec)),
+        ...slots.flatMap((one) => [...one.offset, ...one.colour, ...one.spin]),
+      ].join();
       if (now === signature) return;
       signature = now;
     }
@@ -911,22 +900,6 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
     frames = 0;
   }
 
-  /** Letters near the pointer grow wider and the others make room. */
-  function stretchMark() {
-    const wants = markLetters.map((el) => {
-      const box = el.getBoundingClientRect();
-      const far = Math.hypot((box.left + box.width / 2 - pointer.x) / (W * 0.13), (box.top + box.height / 2 - pointer.y) / (H * 0.3));
-      return 38 * Math.exp(-far * far) * M.on;
-    });
-    const mean = wants.reduce((a, b) => a + b, 0) / wants.length;
-    markLetters.forEach((el, i) => {
-      const next = boost[i] + (wants[i] - mean - boost[i]) * 0.14;
-      if (Math.abs(next - boost[i]) < 0.005) return;
-      boost[i] = next;
-      el.style.setProperty("--b", next.toFixed(2));
-    });
-  }
-
   /** Names under the icons, and the dotted path they travel on. */
   function placeTags() {
     const { names, path } = tags;
@@ -959,7 +932,7 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
       const at = onScreen({ ...place, y: place.y - (gl ? iconSize(i, names.length) * 1.12 : -0.03) });
       // A name behind a bigger icon gives way to it.
       const free = Math.min(...icons.map((other, k) => (k === i || other.z <= icons[i].z ? 1 : clamp((Math.hypot(other.x - at.x, other.y - at.y - 14) - other.r - 18) / 24))));
-      const opacity = small ? 0 : !gl ? shown : shown * free * lerp(0.75, 1, clamp((at.z + 0.5) / 0.7)) * (1 - clamp(heat[i].heat * 1.5));
+      const opacity = crowded ? 0 : !gl ? shown : shown * free * lerp(0.75, 1, clamp((at.z + 0.5) / 0.7)) * (1 - clamp(heat[i].heat * 1.5));
       el.style.transform = `translate(${at.x.toFixed(1)}px,${at.y.toFixed(1)}px) translate(-50%,0)`;
       el.style.opacity = opacity.toFixed(3);
     });
@@ -995,7 +968,7 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
     const place = field!.getBoundingClientRect();
     line.textContent = text.length > 180 ? `${text.slice(0, 180)}…` : text;
     line.className = "flying";
-    Object.assign(line.style, { left: `${place.left}px`, top: `${place.top}px`, width: `${place.width}px`, padding: getComputedStyle(field!).padding });
+    Object.assign(line.style, { color: getComputedStyle(field!).color, left: `${place.left}px`, top: `${place.top}px`, width: `${place.width}px`, padding: getComputedStyle(field!).padding });
     fly.replaceChildren(copy, line);
 
     const boom = 1.26;
@@ -1024,12 +997,13 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
         tl.to(letter, { x: target.x - at.left - at.width / 2, duration: 0.72, ease: "power2.in" }, s)
           .to(letter, { y: target.y - at.top - at.height / 2, duration: 0.72, ease: "back.in(1.5)" }, s)
           .to(letter, { rotation: (i % 2 ? 1 : -1) * (90 + ((i * 13) % 160)), scale: 1.9, duration: 0.5, ease: "power1.in" }, s)
-          .to(letter, { color: "#ffffff", duration: 0.16 }, s + 0.08)
+          .to(letter, { color: ink[0] > 0.5 ? "#ffffff" : "#7a44f5", duration: 0.16 }, s + 0.08)
           .to(letter, { scale: 0, duration: 0.2, ease: "power2.in" }, s + 0.52);
       });
       tl.to(S, { squash: 1.12, duration: 0.6, ease: "power2.out" }, 0.2)
         .to(S, { squash: 0.5, duration: 0.42, ease: "back.in(2.2)" }, 0.85)
         .to(S, { noise: 0.2, duration: 0.8, ease: "power2.in" }, 0.25)
+        .to(S, { tone: 1, duration: 0.4, ease: "none" }, 0.7)
         .to(S, { spin: 3.4, duration: 1.3, ease: "power3.in" }, 0.1);
     }
     const start = RM ? 0.3 : boom;
@@ -1038,16 +1012,8 @@ export function createStage(layers: { fields: HTMLElement; words: HTMLElement; m
       show({ name: "story" }, { from: pixel(L.hx, L.hy) });
       if (!RM) gsap.timeline().fromTo(S, { wr: 0, wa: 0.62 }, { wr: 3.4, wa: 0, duration: 1.5, ease: "power2.out" }, 0);
     }, start);
-    // The wordmark is thrown clear of the blast.
-    if (RM) tl.to(mark, { opacity: 0, duration: 0.2 }, start);
-    else {
-      const middle = (markLetters.length - 1) / 2;
-      markLetters.forEach((letter, i) => {
-        const n = i - middle;
-        const s = Math.sin(i * 2.4);
-        tl.to(letter, { x: (n * 0.24 + Math.sign(n || 1) * 0.25) * W, y: (s > 0 ? 1 : -1) * H * (1 + Math.abs(s) * 0.3), rotation: n * 34 + s * 60, scale: 1.5, duration: 1.25, ease: "power1.out" }, start + 0.02);
-      });
-    }
+    // The orbit collapses with the particles.
+    tl.to(mark, { autoAlpha: 0, scale: RM ? 1 : 0.5, duration: RM ? 0.2 : 0.42, ease: "power2.in" }, RM ? 0 : 0.85);
     tl.add(() => void (story.held = false), start + 0.3);
   }
 

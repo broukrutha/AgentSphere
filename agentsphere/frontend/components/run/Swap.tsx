@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { EASE, MOTION_OK, gsap, useGSAP } from "@/lib/motion";
 
 // React 18 has no typed `inert` prop.
-const INERT = { inert: "" } as Record<string, string>;
+const INERT = { inert: true };
 
 /**
  * Shows one panel at a time. The old one lifts away while the parts of the new

@@ -3,6 +3,7 @@
 import { usePathname } from "next/navigation";
 import { memo, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { provideStage, useStageView, withStage, type Act } from "@/lib/stage/store";
+import HomeOrbit from "@/components/stage/HomeOrbit";
 import type { Scene } from "@/lib/stage/stage";
 
 /** The colour a page is on before the stage has loaded (and without it). */
@@ -10,16 +11,6 @@ function actOf(pathname: string): Act {
   if (pathname === "/" || pathname.startsWith("/workspace/")) return "home";
   return pathname === "/agents" ? "agents" : "page";
 }
-
-const Row = ({ text, from = 0 }: { text: string; from?: number }) => (
-  <span className="row" data-row={text}>
-    {Array.from(text, (character, i) => (
-      <span key={i} className="l">
-        <b style={{ "--i": from + i } as React.CSSProperties}>{character}</b>
-      </span>
-    ))}
-  </span>
-);
 
 /**
  * Fields, words and particles. Everything in here belongs to lib/stage once it
@@ -60,10 +51,9 @@ const Layers = memo(function Layers() {
     <div aria-hidden>
       <div ref={fields} className="grounds" />
       <div ref={words} className="words" />
-      <div className="words">
-        <div ref={mark} className="word mark">
-          <Row text="Agent" />
-          <Row text="Sphere" from={5} />
+      <div className="words home-art">
+        <div ref={mark} className="orbit-mark">
+          <HomeOrbit />
         </div>
       </div>
       <canvas ref={canvas} className="particles" />

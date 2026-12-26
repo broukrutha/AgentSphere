@@ -147,6 +147,7 @@ async def chat(
     idle = _env_float("LLM_IDLE_TIMEOUT", 60)
     total = _env_float("LLM_REQUEST_TIMEOUT", 180)
     attempts: list[str] = []
+    kinds: set[str] = set()
     last_error: Optional[LLMError] = None
     started = time.perf_counter()
     req_now = req
@@ -182,6 +183,7 @@ async def chat(
             except LLMError as exc:
                 last_error = exc
                 attempts.append(f"{ref}: {exc.kind}")
+                kinds.add(exc.kind)
                 if emitted and on_event:
                     await on_event({"kind": "reset", "reason": exc.kind, "model": str(ref)})
                 if exc.kind == "model_missing" and not substituted:
@@ -220,10 +222,24 @@ async def chat(
             except Exception as exc:  # a provider bug must not escape as a bare error
                 last_error = LLMError(str(exc) or type(exc).__name__, kind="error", model=str(ref))
                 attempts.append(f"{ref}: error")
+                kinds.add("error")
                 break
         req_now = req  # the next model starts from the original request
 
-    detail = "; ".join(attempts)
-    message = last_error.short() if last_error else "unknown error"
-    raise LLMError(f"Every model failed ({detail}). Last error: {message}",
-                   kind=last_error.kind if last_error else "error", model=str(primary))
+    print(f"Every model failed ({'; '.join(attempts)}). Last error: {last_error}")
+    raise LLMError(_why(kinds, last_error), kind=last_error.kind if last_error else "error", model=str(primary))
+
+
+REASONS = {
+    "auth": "No model accepted its API key. Check GROQ_API_KEY and GEMINI_API_KEY in backend/.env",
+    "rate_limit": "Every model is at its rate limit. Wait a minute, then try again",
+    "timeout": "No model answered in time",
+    "unavailable": "The models are unavailable right now",
+}
+
+
+def _why(kinds: set[str], last: Optional[LLMError]) -> str:
+    """What to tell the reader; which model failed how is in the server's log."""
+    if len(kinds) == 1 and kinds <= REASONS.keys():
+        return REASONS[next(iter(kinds))]
+    return f"No model could answer. The last one said: {last.short()}" if last else "No model could answer"

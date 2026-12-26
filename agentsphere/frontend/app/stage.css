@@ -67,11 +67,8 @@
 .tint {
   --r: 0;
 }
-.ground-violet {
-  background: var(--violet);
-}
 .ground-ink {
-  background: var(--night);
+  background: radial-gradient(ellipse at 58% 48%, #352361, var(--night) 72%);
 }
 .ground-neutral {
   background: rgb(var(--canvas));
@@ -102,7 +99,7 @@
 
 /* The giant word ------------------------------------------------------------
    Set to the full width by lib/stage/words.ts. --k runs the width axis from
-   condensed (0) to the fitted width (1); --b widens single letters. */
+   condensed (0) to the fitted width (1). */
 .words {
   z-index: 1;
   overflow: hidden;
@@ -116,7 +113,8 @@
   right: calc(var(--gut) + var(--room-r));
   top: calc(var(--head) - 0.13em);
   display: flex;
-  justify-content: center;
+  /* From the same edge as the text below it. */
+  justify-content: flex-start;
   visibility: hidden;
   white-space: nowrap;
   line-height: 1.1;
@@ -140,7 +138,7 @@
 .word b,
 .word-ruler {
   font-weight: inherit;
-  font-variation-settings: "wdth" calc(var(--base) + (var(--fit) - var(--base)) * var(--k) + var(--b, 0));
+  font-variation-settings: "wdth" calc(var(--base) + (var(--fit) - var(--base)) * var(--k));
   letter-spacing: var(--ls, 0);
 }
 .word b {
@@ -154,34 +152,6 @@
   white-space: nowrap;
   font-size: 100px;
   line-height: 1;
-}
-
-/* The wordmark on the start screen. Its CSS size matches what the script
-   works out, so it can be painted before any script has run. */
-.mark {
-  --fit: 84;
-  top: 37%;
-  transform: translateY(-50%);
-  font-size: min(42vh, calc((100vw - 2 * var(--gut)) / 5.75));
-  color: var(--night);
-}
-.mark .row {
-  display: flex;
-  justify-content: center;
-}
-.first-visit .mark {
-  visibility: visible;
-}
-.first-visit.motion .mark b {
-  animation: letter-up 1s cubic-bezier(0.16, 1, 0.3, 1) backwards;
-}
-.mark b:nth-child(1) {
-  animation-delay: calc(var(--i, 0) * 45ms);
-}
-@keyframes letter-up {
-  from {
-    transform: translateY(120%) rotate(9deg);
-  }
 }
 
 /* What the next page holds waits until its colour is behind it. */
@@ -206,10 +176,6 @@
   color: var(--on);
   transition: color 0.35s ease;
 }
-/* Lists scroll under the header, so it brings its own background. */
-[data-act="page"] .site-head {
-  background: linear-gradient(rgb(var(--canvas)) 78%, rgb(var(--canvas) / 0));
-}
 .head-item {
   display: inline-flex;
   flex-shrink: 0;
@@ -220,11 +186,50 @@
   min-height: 44px;
   padding: 0 8px;
   border-radius: 12px;
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 550;
   white-space: nowrap;
 }
+.head-brand {
+  gap: 7px;
+  font-size: 20px;
+  font-weight: 740;
+  letter-spacing: -0.045em;
+}
+.head-workspace {
+  position: relative;
+  margin-left: 12px;
+  color: var(--on-soft);
+}
+.head-workspace::before {
+  content: "";
+  position: absolute;
+  left: -11px;
+  width: 1px;
+  height: 20px;
+  background: currentColor;
+  opacity: 0.22;
+}
+.head-search kbd {
+  padding: 2px 5px;
+  border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+  border-radius: 5px;
+  font: 500 12px/1.25 var(--font-sans), sans-serif;
+}
+.head-nav::after {
+  content: "";
+  height: 20px;
+  width: 1px;
+  margin-left: 14px;
+  opacity: 0.2;
+  background-color: currentColor;
+}
+.site-head > button:hover,
+.head-workspace:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
 .head-link {
+  padding-inline: 14px;
   position: relative;
 }
 .head-link::after {
@@ -316,92 +321,6 @@
   text-wrap: balance;
 }
 
-/* Start screen ------------------------------------------------------------- */
-.home-screen {
-  position: fixed;
-  inset: var(--head) var(--room-r) 0 var(--room-l);
-  z-index: 3;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-  padding: 0 var(--gut) max(20px, env(safe-area-inset-bottom));
-  overflow-y: auto;
-}
-html:not(.first-visit) .home-screen[data-waiting="true"] {
-  visibility: hidden;
-}
-.composer {
-  width: min(780px, 100%);
-}
-.composer h1 {
-  margin-bottom: 18px;
-  font-size: clamp(24px, 2.5vw, 34px);
-  font-weight: 700;
-  line-height: 1.1;
-  text-align: center;
-  text-wrap: balance;
-}
-.prompt-bar {
-  display: flex;
-  align-items: flex-end;
-  gap: 4px;
-  padding: 8px;
-  border-radius: 20px;
-  background: #fff;
-  color: var(--night);
-}
-.prompt-bar:focus-within {
-  box-shadow: 0 0 0 4px var(--night);
-}
-.prompt-bar textarea {
-  flex: 1;
-  min-width: 0;
-  max-height: 168px;
-  padding: 12px 10px;
-  border: 0;
-  outline: 0;
-  background: none;
-  resize: none;
-  font-size: 18px;
-  line-height: 28px;
-}
-.on-field .prompt-bar textarea:focus-visible {
-  outline: 0;
-}
-.prompt-bar textarea::placeholder {
-  white-space: nowrap;
-  color: #6a5a94;
-}
-.prompt-bar .pill {
-  min-height: 52px;
-  padding: 0 28px;
-  background: var(--night);
-  color: #fff;
-  font-size: 18px;
-}
-.prompt-tool {
-  position: relative;
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 52px;
-  border-radius: 12px;
-  color: var(--night);
-  cursor: pointer;
-}
-.prompt-tool:hover {
-  background: #eee8ff;
-}
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-  margin-top: 14px;
-}
 .chip {
   display: inline-flex;
   flex: none;
@@ -425,13 +344,6 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
   color: var(--night);
 }
 
-.flying {
-  position: absolute;
-  font-size: 18px;
-  line-height: 28px;
-  white-space: pre-wrap;
-}
-
 /* Run ---------------------------------------------------------------------- */
 .run-screen {
   position: fixed;
@@ -440,6 +352,10 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
   left: var(--room-l);
   right: var(--room-r);
   z-index: 3;
+}
+/* It only takes focus to keep the place of someone using the keyboard. */
+.run-screen:focus {
+  outline: none;
 }
 .run-hub {
   position: absolute;
@@ -457,20 +373,64 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
 .run-panel p {
   text-wrap: pretty;
 }
+.chip-row .chip {
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: 14px;
+}
+.chip-row .chip:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: inherit;
+}
+.chip-row .chip[aria-pressed="true"] {
+  border-color: var(--violet);
+  background: var(--violet);
+  color: #fff;
+}
+/* Text starts at the top; once there is more than fits, its end stays in view. */
 .run-text {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  height: 9.4em;
-  margin-top: 16px;
+  height: 7lh;
+  margin-top: 14px;
   overflow: hidden;
-  font-size: 15px;
-  line-height: 1.56;
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .run-text[data-from="top"] {
   justify-content: flex-start;
+}
+.run-text > :last-child {
+  flex-shrink: 0;
+  margin-bottom: auto;
+}
+/* The newest searches, one line each where there is little room. */
+.run-search,
+.plan-task {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.run-text[data-many="true"] .run-search {
+  -webkit-line-clamp: 1;
+}
+.plan-list {
+  max-height: 42dvh;
+  margin-top: 16px;
+  overflow-y: auto;
+  font-size: 17px;
+}
+.plan-list li + li {
+  margin-top: 10px;
+}
+.plan-task {
+  font-size: 15px;
+  color: var(--on-soft);
 }
 .run-text[data-code="true"] {
   font-family: var(--font-mono), monospace;
@@ -575,8 +535,9 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
   top: 36%;
   bottom: 142px;
   overflow: hidden;
-  border-radius: 6px;
+  border-radius: 16px;
   background: #fff;
+  box-shadow: var(--shadow-float);
   color: var(--night);
 }
 .run-sheet[data-shown="false"] {
@@ -594,6 +555,7 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
   height: 64px;
 }
 .track {
+  container-type: inline-size;
   position: relative;
   flex: 1;
   min-width: 0;
@@ -635,6 +597,15 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
   background:
     linear-gradient(currentColor, currentColor) no-repeat 0 / calc(var(--p, 0) * 1%) 100%,
     color-mix(in srgb, currentColor 24%, transparent);
+}
+/* Where the words would only be cut off, the bars do without them. */
+@container (max-width: 520px) {
+  .track-parts > * {
+    justify-content: center;
+  }
+  .track-parts b {
+    display: none;
+  }
 }
 .track-parts > .ahead {
   opacity: 0.6;
@@ -723,10 +694,10 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
   position: absolute;
   left: var(--gut);
   bottom: 112px;
-  width: min(380px, 80%);
+  width: min(380px, 43%);
 }
 .agent-word {
-  color: var(--violet);
+  color: #a281ff;
 }
 /* The outline of the agent, for browsers without WebGL. */
 .agent-still {
@@ -735,16 +706,22 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
 .no-gl .agent-still {
   position: absolute;
   left: calc(50% - var(--room-r) * 0.25);
-  top: 56%;
+  top: 61%;
   display: block;
+  width: min(37vh, 36vw);
+  height: min(37vh, 36vw);
   transform: translate(-50%, -50%);
+}
+.no-gl .agent-still svg {
+  width: 100%;
+  height: 100%;
 }
 .agent-icon {
   position: fixed;
   left: calc(50% - var(--room-r) * 0.25);
-  top: 56%;
-  width: min(46vh, 60vw);
-  height: min(46vh, 60vw);
+  top: 61%;
+  width: min(40vh, 40vw);
+  height: min(40vh, 40vw);
   transform: translate(-50%, -50%);
   pointer-events: none;
 }
@@ -795,48 +772,66 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
 
 /* Pages with lists ---------------------------------------------------------- */
 .page {
+  --banner: clamp(116px, 18vh, 170px);
   position: relative;
+  width: min(1240px, 100% - 2 * var(--gut));
   min-height: 100dvh;
-  padding: calc(var(--head) - 6px) var(--gut) 96px;
+  margin-inline: auto;
+  padding: var(--head) 0 64px;
 }
-/* A fixed height, so nothing below moves when the script fits the word. */
 .page-title {
   position: relative;
   z-index: 1;
-  height: min(31vh, 19vw);
+  height: var(--banner);
 }
 .page-word {
-  inset: auto 0 0;
-  font-size: min(30vh, 17vw);
+  --ls: -0.042em;
+  inset: 0;
+  align-items: center;
+  justify-content: flex-start;
+  font-size: min(6.8vw, 76px);
+  font-weight: 700;
   visibility: visible;
+  color: rgb(var(--ink));
 }
 .page-art {
   position: absolute;
-  left: var(--gut);
-  right: var(--gut);
-  top: calc(var(--head) + min(17vh, 11vw));
-  height: 30vh;
+  width: 42%;
+  right: 3%;
+  top: calc(var(--head) + var(--banner) * 0.2);
+  height: calc(var(--banner) * 0.6);
   pointer-events: none;
 }
 .page-body {
   position: relative;
   z-index: 3;
-  max-width: 1240px;
-  margin: calc(min(17vh, 11vw) + 30vh - min(31vh, 19vw) + 12px) auto 0;
+  padding: clamp(16px, 2.4vw, 32px);
+  border-radius: 22px;
+  background: var(--prompt-panel);
+  border: 1px solid var(--prompt-line);
+  box-shadow: 0 14px 50px -20px #40248421;
+  overflow-wrap: anywhere;
 }
-/* Nothing stands under the word: the points are all over the page. */
-.page--open .page-body {
-  margin-top: 7vh;
+.page-body .headline {
+  font-size: clamp(22px, 2vw, 28px);
+  letter-spacing: -0.03em;
+}
+.page .pill:not(.pill-ghost):hover {
+  background: rgb(var(--accent-hover));
+}
+.page .pill:focus-visible {
+  outline-color: var(--prompt-accent);
 }
 .search {
   display: flex;
   align-items: center;
   gap: 12px;
-  height: 56px;
-  padding: 0 18px;
-  border: 2px solid rgb(var(--ink));
-  border-radius: 14px;
-  background: rgb(var(--surface));
+  height: 48px;
+  padding: 0 14px;
+  border: 1px solid var(--prompt-line);
+  border-radius: 12px;
+  background: var(--sky);
+  color: rgb(var(--ink-soft));
 }
 .search:focus-within {
   outline: 3px solid var(--violet);
@@ -847,7 +842,7 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
   min-width: 0;
   background: none;
   outline: 0;
-  font-size: 17px;
+  font-size: 16px;
 }
 .search input::placeholder {
   color: rgb(var(--ink-muted));
@@ -859,7 +854,7 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
   position: relative;
   isolation: isolate;
   padding: 18px 0;
-  border-top: 1px solid rgb(var(--line-strong));
+  border-top: 1px solid rgb(var(--line));
   color: rgb(var(--ink));
   transition:
     color 0.25s ease,
@@ -905,7 +900,7 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
 @media (hover: hover) {
   .list-row:hover {
     --row-soft: #fff;
-    padding-inline: 18px;
+    padding-inline: min(1.4vw, 16px);
     color: #fff;
   }
   .list-row:hover::before {
@@ -923,47 +918,27 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
     width: min(42%, 420px);
   }
 }
+@media (min-width: 761px) {
+  .agent-icon,
+  .no-gl .agent-still {
+    left: calc(67% - var(--room-r) * 0.5);
+  }
+}
 /* Stacked: phones and narrow windows. These queries match lib/stage/screen.ts. */
 @media (max-width: 760px) and (min-height: 481px), (max-width: 559px) {
   :root {
     --head: 60px;
     --gut: 16px;
   }
-  .mark {
-    top: 32%;
-    flex-direction: column;
-    align-items: center;
-    font-size: min(19vh, 30vw);
+  .site-head {
+    gap: 2px;
   }
-  .mark .row {
-    --base: 78;
-    --fit: 78;
-    line-height: 0.98;
-    font-size: min(19vh, calc((100vw - 2 * var(--gut)) / 2.455));
+  .head-workspace {
+    margin-left: 0;
+    gap: 6px;
   }
-  .mark .row + .row {
-    font-size: min(19vh, calc((100vw - 2 * var(--gut)) / 2.94));
-  }
-  .composer h1 {
-    white-space: nowrap;
-    margin-bottom: 12px;
-    font-size: min(24px, 5.6vw);
-  }
-  .chips {
-    flex-wrap: nowrap;
-    justify-content: flex-start;
-    margin-inline: calc(var(--gut) * -1);
-    padding-inline: var(--gut);
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .prompt-bar textarea,
-  .flying {
-    font-size: 16px;
-    line-height: 24px;
-  }
-  .prompt-bar .pill {
-    padding: 0 20px;
+  .head-workspace::before {
+    display: none;
   }
   .run-hub {
     left: 4%;
@@ -979,8 +954,20 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
   }
   .run-text {
     /* Whatever is left between the panel's other parts and the timeline. */
-    height: clamp(3.2em, calc(42dvh - 238px), 7.8em);
+    height: clamp(3lh, calc(42dvh - 196px), 7lh);
+    height: clamp(3lh, round(down, calc(42dvh - 196px), 1lh), 7lh);
     margin-top: 10px;
+  }
+  .run-search {
+    -webkit-line-clamp: 1;
+  }
+  .plan-list {
+    max-height: calc(42dvh - 158px);
+    margin-top: 12px;
+  }
+  .run-panel .chip-row ~ .run-text {
+    height: clamp(3lh, calc(42dvh - 252px), 7lh);
+    height: clamp(3lh, round(down, calc(42dvh - 252px), 1lh), 7lh);
   }
   .hold {
     width: 150px;
@@ -1005,12 +992,6 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
   .run-details {
     bottom: 62px;
   }
-  .track-parts > * {
-    justify-content: center;
-  }
-  .track-parts b {
-    display: none;
-  }
   .orbit-names {
     display: none;
   }
@@ -1019,8 +1000,11 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
     bottom: 92px;
     width: auto;
   }
-  .agent-icon {
-    top: 48%;
+  .agent-icon,
+  .no-gl .agent-still {
+    top: 39%;
+    width: min(29dvh, 57vw);
+    height: min(29dvh, 57vw);
   }
   .agent-index {
     display: none;
@@ -1028,35 +1012,31 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
   .agent-count {
     flex: 1;
   }
-  .no-gl .agent-still {
-    top: 48%;
-  }
-  .page-title {
-    height: 27vw;
+  .page {
+    --banner: 98px;
   }
   .page-word {
-    font-size: 20vw;
+    font-size: min(9.3vw, 48px);
   }
   .page-art {
-    top: calc(var(--head) + 18vw);
-    height: 22vh;
+    width: 34%;
+    right: 1%;
   }
-  .page:not(.page--open) .page-body {
-    margin-top: calc(22vh - 9vw + 12px);
+  .page-body {
+    border-radius: 16px;
   }
 }
 @media (min-width: 761px) and (max-height: 660px) {
+  .agent-info {
+    bottom: 84px;
+    max-height: calc(76dvh - 160px);
+    overflow-y: auto;
+  }
   .run-panel {
     bottom: 88px;
   }
   .run-text {
-    height: 6.4em;
-  }
-  .composer h1 {
-    margin-bottom: 10px;
-  }
-  .home-note {
-    display: none;
+    height: 5lh;
   }
 }
 
@@ -1073,17 +1053,32 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
     height: 30%;
   }
   .run-text {
-    height: clamp(3.2em, calc(46dvh - 238px), 7.8em);
+    height: clamp(3lh, calc(46dvh - 196px), 7lh);
+    height: clamp(3lh, round(down, calc(46dvh - 196px), 1lh), 7lh);
+  }
+  .run-panel .chip-row ~ .run-text {
+    height: 3lh;
+  }
+  .plan-list {
+    max-height: calc(46dvh - 158px);
+  }
+  .plan-task {
+    display: none;
+  }
+}
+/* Tall phones have room for more of the result. */
+@media (max-width: 760px) and (min-height: 741px) {
+  .run-sheet {
+    height: 41%;
+  }
+  .end-room {
+    height: 8dvh;
   }
 }
 /* A phone held sideways: a small word, everything else below it. */
 @media (min-width: 560px) and (max-height: 480px) {
   :root {
     --head: 48px;
-  }
-  .mark {
-    top: 27%;
-    font-size: min(30vh, calc((100vw - 2 * var(--gut)) / 5.75));
   }
   .run-panel,
   .agent-info {
@@ -1095,8 +1090,17 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
     margin-top: 12px;
   }
   .run-text {
-    height: 3.2em;
+    height: 3lh;
     margin-top: 8px;
+  }
+  .run-search {
+    -webkit-line-clamp: 1;
+  }
+  .plan-list {
+    margin-top: 8px;
+  }
+  .plan-task {
+    display: none;
   }
   .run-panel .pill,
   .agent-info .pill {
@@ -1104,14 +1108,20 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
     padding: 0 14px;
     font-size: 15px;
   }
-  .home-note {
-    display: none;
-  }
   .run-details {
     bottom: 63px;
   }
   .agent-info {
     width: 46%;
+    max-height: calc(78dvh - 120px);
+    overflow-y: auto;
+  }
+  .agent-info .headline {
+    font-size: 22px;
+  }
+  .agent-info .mt-2 {
+    font-size: 15px;
+    line-height: 1.35;
   }
   .run-sheet {
     top: 104px;
@@ -1130,10 +1140,9 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
   .agent-icon,
   .no-gl .agent-still {
     left: 72%;
-  }
-  .agent-icon {
-    width: 50vh;
-    height: 50vh;
+    top: 58%;
+    width: 40dvh;
+    height: 40dvh;
   }
 }
 /* The smallest phones. */
@@ -1145,6 +1154,12 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
   .run-panel {
     top: 50%;
   }
+  .plan-list {
+    max-height: calc(50dvh - 158px);
+  }
+  .plan-task {
+    display: none;
+  }
   .run-panel .pill,
   .agent-info .pill {
     min-height: 44px;
@@ -1155,7 +1170,7 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
     gap: 8px;
   }
   .run-text {
-    height: 3.2em;
+    height: 3lh;
   }
   .run-sheet {
     top: 19%;
@@ -1167,10 +1182,25 @@ html:not(.first-visit) .home-screen[data-waiting="true"] {
     margin: -62px;
     font-size: 18px;
   }
-  .agent-icon {
-    top: 41%;
-    width: 34vh;
-    height: 34vh;
+  .agent-icon,
+  .no-gl .agent-still {
+    top: 35%;
+    width: 22dvh;
+    height: 22dvh;
+  }
+  .agent-info {
+    bottom: 68px;
+    max-height: 50dvh;
+    overflow-y: auto;
+  }
+  .agent-info .headline {
+    font-size: 23px;
+  }
+  .agent-info .mt-5 {
+    margin-top: 10px;
+  }
+  .agent-nav {
+    bottom: 8px;
   }
 }
 

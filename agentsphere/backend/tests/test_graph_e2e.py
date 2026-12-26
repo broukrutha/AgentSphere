@@ -8,7 +8,7 @@ except ImportError:  # older LangGraph
     from langgraph.checkpoint.memory import MemorySaver
 
 from core.graph import compile_graph
-from main import _has_pending_approval
+from core.run_state import has_pending_approval
 
 FENCE = "```"
 
@@ -92,7 +92,7 @@ def test_hitl_pauses_before_coder_and_resumes_on_approve(fake_llm):
         await graph.ainvoke(inputs(), config)
         paused = await graph.aget_state(config)
         assert paused.next == ("coder",)
-        assert _has_pending_approval(paused)
+        assert has_pending_approval(graph, paused)
 
         final = await graph.ainvoke(None, config)  # approve = resume as-is
         return final
@@ -109,12 +109,7 @@ def test_hitl_deny_skips_the_agent(fake_llm):
     async def scenario():
         await graph.ainvoke(inputs(), config)
         # Same update main.py applies when the reviewer clicks "Deny".
-        await graph.aupdate_state(
-            config,
-            {"specialist_output": ["[Skipped — denied by reviewer before execution]"],
-             "specialist_name": ["coder"]},
-            as_node="coder",
-        )
+        await graph.aupdate_state(config, {"denied": ["coder"]}, as_node="router")
         return await graph.ainvoke(None, config)
 
     final = asyncio.run(scenario())

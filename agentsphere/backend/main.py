@@ -1,6 +1,5 @@
 import os
 import json
-import time
 import traceback
 from uuid import uuid4
 import io
@@ -22,9 +21,12 @@ from langgraph.types import Command
 from core.common import normalize_model
 from core.llm import is_legacy_openai_model, parse_model, provider_status
 from core.research import search_backends
-from core.runs import runs
+from core.runs import Relay, runs
 from core.mcp_client import get_mcp
-from core.graph import compile_graph, HITL_NODES
+from core.graph import compile_graph
+from core.run_state import (
+    gates, has_pending_approval, outcome, pending_updates, saved_state, step_of, title, tool_interrupts,
+)
 from core.agents import AGENT_DEFAULTS, AGENT_REGISTRY
 from core.registry import configure_registry
 from core.telemetry import configure as configure_telemetry
@@ -327,25 +329,30 @@ async def global_logs(
     where = ""
     params = []
     if term:
-        where = """WHERE agent_name ILIKE %s OR agent_type ILIKE %s
-                   OR COALESCE(workspace_id, '') ILIKE %s
-                   OR COALESCE(thread_id, '') ILIKE %s
-                   OR COALESCE(model, '') ILIKE %s
-                   OR COALESCE(error, '') ILIKE %s
-                   OR metadata::text ILIKE %s"""
-        params = [f"%{term}%"] * 7
+        where = """WHERE t.agent_name ILIKE %s OR t.agent_type ILIKE %s
+                   OR REPLACE(t.agent_name, '_', ' ') ILIKE %s
+                   OR COALESCE(t.workspace_id, '') ILIKE %s
+                   OR COALESCE(t.thread_id, '') ILIKE %s
+                   OR COALESCE(m.name, '') ILIKE %s
+                   OR COALESCE(t.model, '') ILIKE %s
+                   OR COALESCE(t.error, '') ILIKE %s
+                   OR t.metadata::text ILIKE %s"""
+        params = [f"%{term}%"] * where.count("%s")
+    source = """agent_telemetry t
+                LEFT JOIN workspace_meta m ON m.workspace_id = COALESCE(t.workspace_id, t.thread_id)"""
     offset = (page - 1) * page_size
     try:
         async with pool.connection() as conn:
             total_row = await conn.execute(
-                f"SELECT COUNT(*) AS count FROM agent_telemetry {where}", params
+                f"SELECT COUNT(*) AS count FROM {source} {where}", params
             )
             total = (await total_row.fetchone())["count"]
             rows = await conn.execute(
-                f"""SELECT id, occurred_at, agent_name, agent_type, workspace_id,
-                           thread_id, success, latency_ms, tokens, error, model, metadata
-                    FROM agent_telemetry {where}
-                    ORDER BY occurred_at DESC, id DESC
+                f"""SELECT t.id, t.occurred_at, t.agent_name, t.agent_type, t.workspace_id,
+                           m.name AS workspace_name, t.thread_id, t.success, t.latency_ms,
+                           t.tokens, t.error, t.model, t.metadata
+                    FROM {source} {where}
+                    ORDER BY t.occurred_at DESC, t.id DESC
                     LIMIT %s OFFSET %s""",
                 params + [page_size, offset],
             )
@@ -373,12 +380,14 @@ async def list_workspaces():
                 SELECT COALESCE(cp.thread_id, m.workspace_id) AS thread_id,
                        m.name AS name,
                        COALESCE(cp.created_at, m.created_at) AS created_at,
+                       GREATEST(cp.updated_at, m.updated_at) AS updated_at,
                        COALESCE(cp.tokens, 0) AS tokens,
                        COALESCE(cp.completed, FALSE) AS completed,
-                       COALESCE(cp.status, 'in_progress') AS status
+                       COALESCE(cp.status, 'new') AS status
                 FROM (
                     SELECT latest.thread_id,
                            MIN((c.checkpoint->>'ts')::timestamptz) AS created_at,
+                           (latest.checkpoint->>'ts')::timestamptz AS updated_at,
                            COALESCE((latest.checkpoint->'channel_values'->>'total_tokens')::bigint, 0) AS tokens,
                            (latest.checkpoint->'channel_values'->>'final_artifact') IS NOT NULL
                                AND latest.checkpoint->'channel_values'->>'final_artifact' <> '' AS completed,
@@ -399,11 +408,13 @@ async def list_workspaces():
                     GROUP BY latest.thread_id, latest.checkpoint
                 ) cp
                 FULL OUTER JOIN workspace_meta m ON m.workspace_id = cp.thread_id
-                ORDER BY created_at DESC NULLS LAST
+                ORDER BY updated_at DESC NULLS LAST
                 """
             )
             rows = await cur.fetchall()
-    return {"workspaces": [dict(row) for row in rows]}
+    return {"workspaces": [
+        {**row, "status": "running"} if runs.is_running(row["thread_id"]) else dict(row) for row in rows
+    ]}
 
 
 @app.post("/workspace/{workspace_id}/duplicate")
@@ -771,50 +782,6 @@ async def delete_workspace(workspace_id: str):
     return {"status": "deleted", "workspace_id": workspace_id}
 
 
-def _depths_from_plan(plan: list) -> dict:
-    """Maps each specialist name to the 1-indexed depth (batch position) it
-    ran at, using the orchestrator's original execution_plan — which records
-    each step exactly as planned (including which steps were grouped into a
-    parallel sub-list), and is never mutated after the orchestrator sets it
-    (unlike execution_queue, which router_node pops down to empty).
-
-    This is what lets rehydration reconstruct the *true* fan-out/sequential
-    shape of a completed run instead of guessing: previously the timeline
-    either lumped every specialist into one row (looks like "all parallel",
-    wrong for sequential runs) or spread them one-per-row (looks like "all
-    sequential", wrong for parallel runs) — neither reflected what actually
-    happened.
-    """
-    depths = {}
-    for i, step in enumerate(plan or []):
-        if isinstance(step, list):
-            for name in step:
-                depths[name] = i + 1
-        elif isinstance(step, str):
-            depths[step] = i + 1
-    return depths
-
-
-def _tool_interrupts(snapshot) -> dict:
-    """Map node name -> payload of a tool-approval interrupt() raised inside
-    that node. Empty when the pause is a plain node-level HITL pause."""
-    out = {}
-    for task in getattr(snapshot, "tasks", None) or []:
-        for it in getattr(task, "interrupts", None) or []:
-            out[task.name] = it.value
-    return out
-
-def _has_pending_approval(snapshot) -> bool:
-    """True only when the checkpoint is paused for a human decision. A run that
-    crashed (task has an error) is NOT pending, so the user can start over."""
-    tasks = list(getattr(snapshot, "tasks", None) or [])
-    if any(getattr(t, "error", None) for t in tasks):
-        return False
-    if any(getattr(t, "interrupts", None) for t in tasks):
-        return True
-    return bool(set(snapshot.next or []) & set(HITL_NODES))
-
-
 def _build_tool_resume(snapshot, approved: bool):
     """Resume value for tool approvals. When several parallel agents are asking
     at once, answer each interrupt by id (if this LangGraph version exposes ids)."""
@@ -827,116 +794,20 @@ def _build_tool_resume(snapshot, approved: bool):
         return Command(resume={i: {"approved": approved} for i in ids})
     return Command(resume={"approved": approved})
 
-def _gated_nodes(graph, snapshot, tool_details: dict) -> set[str]:
-    """Nodes in a paused step that actually need a decision. A gated agent
-    pauses its whole parallel step, so the others are only waiting."""
-    pending = set(snapshot.next or [])
-    gated = set(tool_details) | (pending & set(getattr(graph, "interrupt_before_nodes", HITL_NODES) or []))
-    return gated or pending
 
-
-def _pending_update(node: str, gated: bool, tool_info: dict | None) -> dict:
-    if tool_info:
-        log = (f"{_title(node)} Agent: wants to run tool {tool_info.get('tool')} "
-               f"with {json.dumps(tool_info.get('arguments'))[:300]}. Awaiting approval.")
-    elif gated:
-        log = f"{_title(node)} Agent: Awaiting approval before execution."
-    else:
-        log = f"{_title(node)} Agent: Waiting for the approval in this parallel step."
-    return {"type": "NODE_UPDATE", "node": node, "status": "pending",
-            "owner": "Reviewer" if gated else None, "gated": gated, "log": log,
-            "tool": tool_info or None}
-
-
-async def _workspace_state_payload(graph, workspace_id: str) -> dict:
+async def _workspace_state(graph, workspace_id: str) -> dict:
+    """What a tab needs to show this workspace: the run in flight, or the
+    checkpoint of the last one."""
+    ch = runs.get(workspace_id)
+    if ch and ch.running:
+        return ch.snapshot()
     run_config = {"configurable": {"thread_id": workspace_id}}
     try:
-        state_snapshot = await graph.aget_state(run_config)
+        snapshot = await graph.aget_state(run_config)
     except psycopg.OperationalError:
         print(f"Workspace {workspace_id}: stale DB connection while loading state, retrying once.")
-        state_snapshot = await graph.aget_state(run_config)
-
-    vals = (state_snapshot.values if state_snapshot else {}) or {}
-    sp_names = vals.get("specialist_name", [])
-    if isinstance(sp_names, str):
-        sp_names = [s.strip() for s in sp_names.split(",") if s.strip()]
-
-    plan = vals.get("execution_plan") or vals.get("execution_queue") or []
-    depth_by_name = _depths_from_plan(plan)
-    pending_nodes = list(state_snapshot.next or []) if state_snapshot else []
-    gated = _gated_nodes(graph, state_snapshot, _tool_interrupts(state_snapshot)) if pending_nodes else set()
-
-    meta_by_agent = {
-        m.get("agent"): m for m in (vals.get("agent_meta") or []) if isinstance(m, dict)
-    }
-    timeline = []
-    if vals.get("orchestrator_reasoning") or plan:
-        timeline.append({
-            "id": "orchestrator",
-            "label": "Orchestrator",
-            "kind": "orchestrator",
-            "status": "completed",
-            "depth": 0,
-            "model": vals.get("orchestrator_model", ""),
-        })
-
-    for i, sp in enumerate(sp_names):
-        meta = meta_by_agent.get(sp, {})
-        outputs = vals.get("specialist_output") or []
-        skipped = i < len(outputs) and str(outputs[i]).startswith("[Skipped")
-        timeline.append({
-            "id": sp,
-            "label": sp.replace("_", " ").title(),
-            "kind": "specialist",
-            "status": "pending" if sp in pending_nodes else ("skipped" if skipped else "completed"),
-            "owner": "Reviewer" if sp in gated else None,
-            "gated": sp in gated,
-            "depth": depth_by_name.get(sp, i + 1),
-            "model": meta.get("model", ""),
-            "sources": meta.get("sources", []),
-            "latency_ms": meta.get("latency_ms", 0),
-        })
-
-    if pending_nodes:
-        for pending_node in pending_nodes:
-            if not any(n["id"] == pending_node for n in timeline):
-                timeline.append({
-                    "id": pending_node,
-                    "label": pending_node.replace("_", " ").title(),
-                    "kind": "specialist",
-                    "status": "pending",
-                    "owner": "Reviewer" if pending_node in gated else None,
-                    "gated": pending_node in gated,
-                    "depth": depth_by_name.get(pending_node, len(plan) or 1),
-                })
-    elif vals.get("final_artifact"):
-        max_specialist_depth = max(
-            (n["depth"] for n in timeline if n["id"] != "orchestrator"),
-            default=0,
-        )
-        timeline.append({
-            "id": "merger",
-            "label": "Merger",
-            "kind": "merger",
-            "status": "completed",
-            "depth": max_specialist_depth + 1,
-        })
-
-    return {
-        "type": "REHYDRATE_STATE",
-        "timeline": timeline,
-        # Only gated nodes ask for approval; their parallel siblings just wait.
-        "pending_approval_nodes": [n for n in pending_nodes if n in gated],
-        "values": {
-            "execution_plan": plan,
-            "final_artifact": vals.get("final_artifact", ""),
-            "specialist_name": vals.get("specialist_name", []),
-            "specialist_output": vals.get("specialist_output", []),
-            "tokens": vals.get("total_tokens", 0),
-            "latency_ms": vals.get("total_latency", 0),
-            "agent_meta": vals.get("agent_meta", []),
-        },
-    }
+        snapshot = await graph.aget_state(run_config)
+    return saved_state(graph, snapshot)
 
 
 @app.get("/workspace/{workspace_id}/state")
@@ -947,17 +818,13 @@ async def workspace_state(workspace_id: str):
         raise HTTPException(status_code=503, detail="Database not ready yet.")
 
     try:
-        return await _workspace_state_payload(graph, workspace_id)
+        return await _workspace_state(graph, workspace_id)
     except Exception as e:
         print(f"Failed to load workspace {workspace_id}: {traceback.format_exc()}")
         raise HTTPException(
             status_code=500,
             detail=f"Failed to load workspace state: {e}",
         ) from e
-
-
-def _title(node: str) -> str:
-    return node.replace("_", " ").title()
 
 
 def _custom_to_message(node: str, payload: dict) -> dict | None:
@@ -976,11 +843,96 @@ def _custom_to_message(node: str, payload: dict) -> dict | None:
     return None
 
 
+async def _close_stopped_run(ch, graph, run_config) -> None:
+    """End a run the user stopped, keeping the steps that finished."""
+    elapsed_ms = ch.stop_clock()
+    stopped = sorted(ch.open_nodes)
+    try:
+        # Close the thread (as if the merger ran) so the next prompt starts
+        # cleanly instead of resuming the stopped run.
+        await graph.aupdate_state(run_config, {"event_logs": ["Run stopped by user."]}, as_node="merger")
+    except Exception as exc:  # the run is stopped either way
+        print(f"Workspace {ch.workspace_id}: could not close stopped run: {exc}")
+    for node in stopped:
+        await ch.publish({"type": "NODE_UPDATE", "node": node, "status": "cancelled",
+                          "log": f"{title(node)} Agent: Stopped."})
+    await ch.publish({"type": "RUN_STATUS", "status": "cancelled", "elapsed_ms": elapsed_ms})
+
+
 async def _run_graph(ch, graph, run_config, stream_input, *, resume: bool) -> None:
     """Execute (or resume) the graph for one workspace and publish everything
     that happens to the workspace's channel."""
     publish = ch.publish
     run_state = ch.state
+
+    async def running(node: str, log: str, depth: int) -> None:
+        await publish({"type": "NODE_UPDATE", "node": node, "status": "running",
+                       "log": f"{title(node)} Agent: {log}", "depth": depth})
+
+    async def on_update(node_name: str, node_state: dict) -> None:
+        run_state["current_node"] = node_name
+        if node_name == "orchestrator":
+            queue = node_state.get("execution_queue", [])
+            plan = node_state.get("execution_plan", queue)
+            run_state["plan_steps"] = len(plan)
+            await publish({
+                "type": "NODE_UPDATE",
+                "node": "orchestrator",
+                "status": "completed",
+                "log": f"Orchestrator Agent: Planned sequence {queue}.",
+                "reasoning": node_state.get("orchestrator_reasoning", ""),
+                "execution_queue": queue,
+                "execution_plan": plan,
+                "agent_tasks": node_state.get("agent_tasks") or {},
+                "model": node_state.get("orchestrator_model", ""),
+            })
+
+        elif node_name == "router":
+            next_agent = node_state.get("next_agent")
+            if next_agent == "merger":
+                await running("merger", "Formatting final artifact...", run_state["plan_steps"] + 1)
+            elif next_agent:
+                depth = run_state["plan_steps"] - len(node_state.get("execution_queue") or [])
+                agents = next_agent if isinstance(next_agent, list) else [next_agent]
+                if gates(graph) & set(agents):
+                    return      # it waits for permission first, which is reported next
+                for agent in agents:
+                    await running(agent, "Working in parallel..." if len(agents) > 1 else "Working...", depth)
+
+        # A step that is picked up again repeats the results of the agents that
+        # had finished (or were denied): those have been reported.
+        elif node_name in AGENT_REGISTRY and node_name in ch.open_nodes:
+            meta = (node_state.get("agent_meta") or [{}])[-1] or {}
+            await publish({
+                "type": "NODE_UPDATE",
+                "node": node_name,
+                "status": "completed",
+                "log": f"{title(node_name)} Agent: Done. Returning to router.",
+                "artifact": (node_state.get("specialist_output") or [""])[-1],
+                "tool_calls": node_state.get("tool_calls", []),
+                "model": meta.get("model", ""),
+                "sources": meta.get("sources", []),
+                "tokens": meta.get("tokens", 0),
+                "latency_ms": meta.get("latency_ms", 0),
+            })
+
+        elif node_name == "merger":
+            # The update holds only the merger's own delta; the whole run is
+            # in the checkpoint.
+            values = (await graph.aget_state(run_config)).values
+            run_state["finished"] = True
+            await publish({
+                "type": "NODE_UPDATE",
+                "node": "merger",
+                "status": "completed",
+                "log": "Workflow complete.",
+                "artifact": node_state.get("final_artifact", ""),
+                "specialist_output": values.get("specialist_output", []),
+                "specialist_name": values.get("specialist_name", []),
+                "tokens": values.get("total_tokens", 0),
+                "latency_ms": ch.elapsed_ms(),
+                "compute_ms": values.get("total_latency", 0),
+            })
 
     async def consume(stream) -> None:
         async for mode, payload in stream:
@@ -991,96 +943,9 @@ async def _run_graph(ch, graph, run_config, stream_input, *, resume: bool) -> No
                         await publish(msg)
                 continue
             for node_name, node_state in (payload or {}).items():
-                # "__interrupt__" is LangGraph's marker for an approval pause.
-                if node_name == "__interrupt__":
-                    continue
-                node_state = node_state or {}
-                run_state["current_node"] = node_name
-
-                if node_name == "orchestrator":
-                    queue = node_state.get("execution_queue", [])
-                    await publish({
-                        "type": "NODE_UPDATE",
-                        "node": "orchestrator",
-                        "status": "completed",
-                        "log": f"Orchestrator Agent: Planned sequence {queue}.",
-                        "reasoning": node_state.get("orchestrator_reasoning", ""),
-                        "execution_queue": queue,
-                        "execution_plan": node_state.get("execution_plan", queue),
-                        "model": node_state.get("orchestrator_model", ""),
-                    })
-
-                elif node_name == "router":
-                    next_agent = node_state.get("next_agent")
-                    if next_agent and next_agent != "merger":
-                        depth = run_state["current_depth"]
-                        agents = next_agent if isinstance(next_agent, list) else [next_agent]
-                        for agent in agents:
-                            await publish({
-                                "type": "NODE_UPDATE",
-                                "node": agent,
-                                "status": "running",
-                                "log": f"{_title(agent)} Agent: "
-                                       + ("Working in parallel..." if len(agents) > 1 else "Working..."),
-                                "depth": depth,
-                            })
-                        run_state["current_depth"] += 1
-                    elif next_agent == "merger":
-                        await publish({
-                            "type": "NODE_UPDATE",
-                            "node": "merger",
-                            "status": "running",
-                            "log": "Merger Agent: Formatting final artifact...",
-                            "depth": run_state["current_depth"],
-                        })
-
-                elif node_name in AGENT_REGISTRY:
-                    artifact = (node_state.get("specialist_output") or [""])[-1]
-                    meta = (node_state.get("agent_meta") or [{}])[-1] or {}
-                    run_state["collected_names"].append(node_name)
-                    run_state["collected_outputs"].append(artifact)
-                    await publish({
-                        "type": "NODE_UPDATE",
-                        "node": node_name,
-                        "status": "completed",
-                        "log": f"{_title(node_name)} Agent: Done. Returning to router.",
-                        "artifact": artifact,
-                        "tool_calls": node_state.get("tool_calls", []),
-                        "model": meta.get("model", ""),
-                        "sources": meta.get("sources", []),
-                        "tokens": meta.get("tokens", 0),
-                        "latency_ms": meta.get("latency_ms", 0),
-                    })
-
-                elif node_name == "merger":
-                    wall_latency_ms = int((time.perf_counter() - run_state["run_start"]) * 1000)
-                    # The update holds only the merger's own delta; run totals
-                    # live in the checkpoint.
-                    totals = (await graph.aget_state(run_config)).values
-                    await publish({
-                        "type": "NODE_UPDATE",
-                        "node": "merger",
-                        "status": "completed",
-                        "log": "Workflow complete.",
-                        "artifact": node_state.get("final_artifact", ""),
-                        "specialist_output": run_state["collected_outputs"],
-                        "specialist_name": run_state["collected_names"],
-                        "tokens": totals.get("total_tokens", 0),
-                        "latency_ms": wall_latency_ms,
-                        "compute_ms": totals.get("total_latency", 0),
-                    })
-
-    async def check_for_interrupt() -> bool:
-        snapshot = await graph.aget_state(run_config)
-        pending_nodes = list(snapshot.next or [])
-        if not pending_nodes:
-            return False
-        tool_details = _tool_interrupts(snapshot)
-        gated = _gated_nodes(graph, snapshot, tool_details)
-        run_state["pausing"] = True
-        for pending_node in pending_nodes:
-            await publish(_pending_update(pending_node, pending_node in gated, tool_details.get(pending_node)))
-        return True
+                # Names like "__interrupt__" are LangGraph's own markers.
+                if not node_name.startswith("__"):
+                    await on_update(node_name, node_state or {})
 
     def stream(value):
         return graph.astream(value, config=run_config, stream_mode=["updates", "custom"])
@@ -1103,37 +968,33 @@ async def _run_graph(ch, graph, run_config, stream_input, *, resume: bool) -> No
             async for item in stream(None if already_applied else stream_input):
                 yield item
 
-    run_state["pausing"] = False
-    await publish({"type": "RUN_STATUS", "status": "running", "resume": resume,
-                   "started_at": ch.started_at})
+    async def finish(status: str) -> None:
+        tokens = ((await graph.aget_state(run_config)).values or {}).get("total_tokens", 0)
+        await publish({"type": "RUN_STATUS", "status": status, "elapsed_ms": ch.stop_clock(), "tokens": tokens})
+
+    run_state["pausing"] = run_state["finished"] = False
+    ch.start_clock()
+    await publish({"type": "RUN_STATUS", "status": "running", "resume": resume, "elapsed_ms": ch.elapsed_ms()})
     try:
         await consume(stream_with_retry())
-        paused = await check_for_interrupt()
-        values = (await graph.aget_state(run_config)).values or {}
-        await publish({
-            "type": "RUN_STATUS",
-            "status": "paused" if paused else "completed",
-            "elapsed_ms": int((time.perf_counter() - run_state["run_start"]) * 1000),
-            "tokens": values.get("total_tokens", 0),
-        })
+        snapshot = await graph.aget_state(run_config)
+        if snapshot.next:
+            run_state["pausing"] = True
+            for update in pending_updates(graph, snapshot):
+                await publish(update)
+        await finish("paused" if snapshot.next else "completed")
     except asyncio.CancelledError:
-        stopped = sorted(ch.running_nodes)
-        try:
-            # Close the thread (as if the merger ran) so the next prompt starts
-            # cleanly instead of resuming the stopped run.
-            await graph.aupdate_state(
-                run_config, {"event_logs": ["Run stopped by user."]}, as_node="merger",
-            )
-        except Exception as exc:  # the run is stopped either way
-            print(f"Workspace {ch.workspace_id}: could not close stopped run: {exc}")
-        for node in stopped:
-            await publish({"type": "NODE_UPDATE", "node": node, "status": "cancelled",
-                           "log": f"{_title(node)} Agent: Stopped."})
-        await publish({"type": "RUN_STATUS", "status": "cancelled",
-                       "elapsed_ms": int((time.perf_counter() - run_state["run_start"]) * 1000)})
+        if run_state["finished"]:   # stopped a moment too late: the result is there
+            await finish("completed")
+        else:
+            await _close_stopped_run(ch, graph, run_config)
     except Exception as e:
         print(f"Graph {'Resume' if resume else 'Execution'} Error: {traceback.format_exc()}")
         failing_node = getattr(e, "node_name", None) or run_state["current_node"] or "orchestrator"
+        # The agents working beside it were stopped with it.
+        for node in sorted(ch.open_nodes - {failing_node}):
+            await publish({"type": "NODE_UPDATE", "node": node, "status": "cancelled",
+                           "log": f"{title(node)} Agent: Stopped, another agent in this step failed."})
         await publish({
             "type": "NODE_UPDATE",
             "node": failing_node,
@@ -1141,8 +1002,32 @@ async def _run_graph(ch, graph, run_config, stream_input, *, resume: bool) -> No
             "log": f"Execution failed{' on resume' if resume else ''}: {e}",
         })
         await publish({"type": "RUN_STATUS", "status": "error", "node": failing_node,
-                       "message": str(e)[:500],
-                       "elapsed_ms": int((time.perf_counter() - run_state["run_start"]) * 1000)})
+                       "message": str(e)[:500], "elapsed_ms": ch.stop_clock()})
+
+
+async def _resume_run(ch, graph, run_config, snapshot, resume_input, log: str) -> None:
+    """Pick the run in the checkpoint up again."""
+    values = snapshot.values or {}
+    if not ch.events:
+        # The server restarted, or every tab was closed, since the run last
+        # moved: a tab that joins now starts from the checkpoint.
+        ch.base = saved_state(graph, snapshot)
+    ch.state["plan_steps"] = len(values.get("execution_plan") or [])
+    denied = set(values.get("denied") or [])
+
+    async def resumed(channel):
+        for node in snapshot.next or []:
+            state = "skipped" if node in denied else "running"
+            await channel.publish({
+                "type": "NODE_UPDATE", "node": node, "status": state, "depth": step_of(values),
+                "log": f"{title(node)} Agent: {'Denied by reviewer, skipped.' if node in denied else log}",
+            })
+        await _run_graph(channel, graph, run_config, resume_input, resume=True)
+
+    runs.start(ch.workspace_id, resumed, fresh=False)
+
+
+ALREADY_RUNNING = "A run is already in progress in this workspace."
 
 
 @app.websocket("/ws/{workspace_id}")
@@ -1158,7 +1043,7 @@ async def workspace_socket(websocket: WebSocket, workspace_id: str):
     graph = websocket.app.state.agentsphere_graph
     run_config = {
         "configurable": {"thread_id": workspace_id},
-        "recursion_limit": int(os.getenv("GRAPH_RECURSION_LIMIT", "20")),
+        "recursion_limit": int(os.getenv("GRAPH_RECURSION_LIMIT", "100")),
     }
     ch = runs.channel(workspace_id)
     connected = True
@@ -1180,15 +1065,20 @@ async def workspace_socket(websocket: WebSocket, workspace_id: str):
         except Exception:
             pass
 
-    # Rehydrate the last checkpoint, then catch up on a run already in flight.
+    async def refuse(message: str) -> None:
+        """Say why nothing was started, and show the run that is in the way."""
+        await notify({"type": "RUN_STATUS", "status": "busy", "message": message})
+        await notify(await _workspace_state(graph, workspace_id))
+
+    # Subscribed before anything is loaded, so no event of a run in flight is
+    # missed; the relay lets them through once this tab has caught up.
+    relay = Relay(ch, send)
     try:
-        await send(await _workspace_state_payload(graph, workspace_id))
-        if ch.running:
-            for event in ch.replay():
-                await send(event)
+        await relay.catch_up(lambda: _workspace_state(graph, workspace_id))
     except Exception as e:
         print(f"Rehydration error: {e}")
-    ch.subscribers.add(send)
+        # Not the saved state, but new runs work: the tab may go ahead.
+        await notify({"type": "RUN_STATUS", "status": "idle", "message": "The saved run could not be loaded."})
 
     try:
         while True:
@@ -1216,77 +1106,59 @@ async def workspace_socket(websocket: WebSocket, workspace_id: str):
             # Stop the run in flight.
             # ------------------------------------------------------------
             if action in ("cancel", "stop"):
-                if not await runs.cancel(workspace_id):
+                if await runs.cancel(workspace_id):
+                    continue
+                snapshot = await graph.aget_state(run_config)
+                if ch.running or not has_pending_approval(graph, snapshot):
                     await notify({"type": "RUN_STATUS", "status": "idle", "message": "Nothing is running."})
+                    continue
+                # Paused for permission: there is no task to stop, only a
+                # question to take back.
+                ch.open_nodes.update(snapshot.next or [])
+                await _close_stopped_run(ch, graph, run_config)
                 continue
 
             # ------------------------------------------------------------
-            # HITL decision: resume the paused checkpoint.
+            # Continue the run in the checkpoint: a decision on a paused
+            # step, or another try at a failed one.
             # ------------------------------------------------------------
-            if action in ("approve", "deny"):
+            if action in ("approve", "deny", "retry"):
                 if ch.running and ch.state.get("pausing"):
                     # "Awaiting approval" is announced just before the paused
                     # run's task ends; give it a moment to settle.
                     await asyncio.wait({ch.task}, timeout=1.5)
                 if ch.running:
-                    await notify({"type": "NODE_UPDATE", "node": ch.state["current_node"],
-                                  "status": "running",
-                                  "log": "A run is already in progress for this workspace."})
+                    await refuse(ALREADY_RUNNING)
                     continue
                 snapshot = await graph.aget_state(run_config)
-                pending_nodes = list(snapshot.next or [])
-                if not pending_nodes:
-                    await notify({"type": "NODE_UPDATE", "node": ch.state["current_node"],
-                                  "status": "error", "log": "Nothing is currently awaiting approval."})
+                status = outcome(graph, snapshot)
+
+                if action == "retry":
+                    if not snapshot.next or status == "paused":
+                        await notify({"type": "RUN_STATUS", "status": "idle", "message": "There is no failed step to try again."})
+                        continue
+                    # Finished steps are kept: only the failed step runs again.
+                    await _resume_run(ch, graph, run_config, snapshot, None, "Trying again...")
                     continue
 
-                # After a restart or reconnect, restore the outputs collected
-                # so far from the checkpoint before continuing the same run.
-                if not ch.state["collected_names"]:
-                    vals = snapshot.values or {}
-                    ch.state["collected_names"] = list(vals.get("specialist_name", []) or [])
-                    ch.state["collected_outputs"] = list(vals.get("specialist_output", []) or [])
-
-                tool_pending = _tool_interrupts(snapshot)
+                if status != "paused":
+                    await notify({"type": "RUN_STATUS", "status": "idle",
+                                  "message": "Nothing is currently awaiting approval."})
+                    continue
+                approved = action == "approve"
                 resume_input = None  # None resumes a plain node-level pause
-
-                if tool_pending:
-                    resume_input = _build_tool_resume(snapshot, action == "approve")
-                    for node_name in pending_nodes:
-                        await ch.publish({
-                            "type": "NODE_UPDATE", "node": node_name, "status": "running",
-                            "log": (f"{_title(node_name)} Agent: Tool approved, resuming..."
-                                    if action == "approve"
-                                    else f"{_title(node_name)} Agent: Tool denied, continuing without it..."),
-                            "depth": ch.state["current_depth"],
-                        })
-                elif action == "deny":
-                    for node_name in pending_nodes:
-                        skip_note = "[Skipped — denied by reviewer before execution]"
-                        await graph.aupdate_state(
-                            run_config,
-                            {"specialist_output": [skip_note], "specialist_name": [node_name]},
-                            as_node=node_name,
-                        )
-                        ch.state["collected_names"].append(node_name)
-                        ch.state["collected_outputs"].append(skip_note)
-                        await ch.publish({
-                            "type": "NODE_UPDATE", "node": node_name, "status": "skipped",
-                            "log": f"{_title(node_name)} Agent: Denied by reviewer, skipped.",
-                        })
-                else:
-                    for node_name in pending_nodes:
-                        await ch.publish({
-                            "type": "NODE_UPDATE", "node": node_name, "status": "running",
-                            "log": f"{_title(node_name)} Agent: Approved, resuming...",
-                            "depth": ch.state["current_depth"],
-                        })
-
-                runs.start(
-                    workspace_id,
-                    lambda c, value=resume_input: _run_graph(c, graph, run_config, value, resume=True),
-                    fresh=False,
-                )
+                log = "Approved, resuming..."
+                if tool_interrupts(snapshot):
+                    resume_input = _build_tool_resume(snapshot, approved)
+                    log = "Tool approved, resuming..." if approved else "Tool denied, continuing without it..."
+                elif not approved:
+                    # Only the agents that asked are denied. The step is handed
+                    # out again and the others in it do their work.
+                    gated = [u["node"] for u in pending_updates(graph, snapshot) if u["gated"]]
+                    await graph.aupdate_state(run_config, {"denied": gated}, as_node="router")
+                    snapshot = await graph.aget_state(run_config)
+                    log = "Working..."
+                await _resume_run(ch, graph, run_config, snapshot, resume_input, log)
                 continue
 
             # ------------------------------------------------------------
@@ -1299,20 +1171,14 @@ async def workspace_socket(websocket: WebSocket, workspace_id: str):
             rerun_target = data.get("rerun_target", "")
 
             if ch.running:
-                await notify({"type": "NODE_UPDATE", "node": ch.state["current_node"],
-                              "status": "running",
-                              "log": "A run is already in progress for this workspace."})
+                await refuse(ALREADY_RUNNING)
                 continue
 
             # A run paused for approval must be approved/denied first; a new
             # prompt would otherwise be merged into the paused checkpoint.
             snapshot = await graph.aget_state(run_config)
-            if snapshot is not None and _has_pending_approval(snapshot):
-                tool_details = _tool_interrupts(snapshot)
-                gated = _gated_nodes(graph, snapshot, tool_details)
-                for pending_node in snapshot.next or []:
-                    await notify(_pending_update(pending_node, pending_node in gated,
-                                                 tool_details.get(pending_node)))
+            if snapshot is not None and has_pending_approval(graph, snapshot):
+                await refuse("Answer the open question first, or stop that run.")
                 continue
 
             inputs = {
@@ -1329,6 +1195,7 @@ async def workspace_socket(websocket: WebSocket, workspace_id: str):
                     "type": "NODE_UPDATE",
                     "node": "orchestrator",
                     "status": "running",
+                    "prompt": inputs["user_prompt"],
                     "log": (
                         f"Orchestrator Agent: Modifier mode — re-running '{rerun_target or '?'}' directly, no planning call."
                         if mode == "modifier"
@@ -1340,5 +1207,5 @@ async def workspace_socket(websocket: WebSocket, workspace_id: str):
             runs.start(workspace_id, start_run, fresh=True)
 
     finally:
-        ch.subscribers.discard(send)
+        relay.close()
         runs.release(workspace_id)

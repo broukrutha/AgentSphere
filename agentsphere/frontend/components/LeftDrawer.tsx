@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { useStaggerIn } from "@/hooks/useMotion";
+import { timeAgo } from "@/lib/time";
 import type { Workspace, WorkspaceEntry } from "@/lib/types";
 
 interface LeftDrawerProps {
@@ -64,7 +65,7 @@ export default function LeftDrawer({
 
       <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-3 pb-4">
         <section aria-labelledby="recent-heading">
-          <div className="flex items-center justify-between pl-2.5">
+          <div className="mb-1.5 flex items-center justify-between pl-2.5">
             <h3 id="recent-heading" className="text-[14px] font-semibold text-ink-muted">
               Switch to
             </h3>
@@ -83,12 +84,17 @@ export default function LeftDrawer({
                     onClick={() => onSelectWorkspace(ws.id)}
                     aria-current={active ? "true" : undefined}
                     title={ws.name}
-                    className={`${ROW} pr-10 ${
+                    className={`${ROW} !h-[52px] pr-11 ${
                       active ? "bg-accent-soft font-semibold text-ink" : "text-ink-soft hover:bg-surface-sunken hover:text-ink"
                     }`}
                   >
                     <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${active ? "bg-accent" : "bg-line-strong"}`} />
-                    <span className="truncate">{ws.name}</span>
+                    <span className="min-w-0">
+                      <span className="block truncate leading-snug">{ws.name}</span>
+                      <span className="block truncate text-[13px] font-normal leading-snug text-ink-muted">
+                        {ws.usedAt ? timeAgo(ws.usedAt) : "Not started"}
+                      </span>
+                    </span>
                   </button>
                   {/* Visible on hover, on keyboard focus, and always on touch. */}
                   <button
@@ -96,9 +102,9 @@ export default function LeftDrawer({
                     onClick={() => onDeleteWorkspace(ws)}
                     aria-label={`Delete ${ws.name}`}
                     title="Delete workspace"
-                    className="icon-btn icon-btn--danger absolute right-0.5 top-1/2 !h-8 !w-8 -translate-y-1/2 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
+                    className="icon-btn icon-btn--danger absolute right-0.5 top-1/2 !h-10 !w-10 -translate-y-1/2 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
                   >
-                    <Trash2 size={13} aria-hidden />
+                    <Trash2 size={15} aria-hidden />
                   </button>
                 </li>
               );
@@ -114,7 +120,7 @@ export default function LeftDrawer({
             {entries.length > 0 && <span className="font-mono text-meta text-ink-muted">{entries.length}</span>}
           </div>
           <label className="mb-1 flex h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-line-strong text-[15px] font-medium text-ink-muted transition-colors focus-within:border-accent hover:border-accent/70 hover:text-ink">
-            <FileUp size={14} aria-hidden />
+            <FileUp size={16} aria-hidden />
             Add files
             <input type="file" multiple className="sr-only" onChange={onFiles} />
           </label>
@@ -130,9 +136,9 @@ export default function LeftDrawer({
                     type="button"
                     title={entry.path}
                     onClick={() => onOpenFile(entry)}
-                    className="flex h-10 w-full items-center gap-2 rounded-xl px-2.5 text-left font-mono text-[13px] text-ink-soft transition-colors hover:bg-surface-sunken hover:text-ink"
+                    className="flex h-11 w-full items-center gap-2.5 rounded-xl px-2.5 text-left font-mono text-[14px] text-ink-soft transition-colors hover:bg-surface-sunken hover:text-ink"
                   >
-                    <FileText size={13} className="shrink-0 text-ink-muted" aria-hidden />
+                    <FileText size={15} className="shrink-0 text-ink-muted" aria-hidden />
                     <span className="truncate">{entry.path}</span>
                   </button>
                 </li>
@@ -140,15 +146,15 @@ export default function LeftDrawer({
             </ul>
           )}
           {onExport && (
-            <button type="button" onClick={onExport} className="btn btn-sm btn-ghost mt-2 w-full">
-              <PackageOpen size={13} aria-hidden />
+            <button type="button" onClick={onExport} className="btn btn-ghost mt-2 w-full">
+              <PackageOpen size={16} aria-hidden />
               Export result
             </button>
           )}
         </section>
       </div>
 
-      <div className="flex items-center gap-1 border-t border-line p-2 text-xs text-ink-muted">
+      <div className="flex items-center gap-1 border-t border-line p-2 text-[14px] text-ink-muted">
         {[
           { href: `${REPO_URL}#readme`, label: "Docs", Icon: BookOpen },
           { href: `${REPO_URL}/issues`, label: "Support", Icon: LifeBuoy },
@@ -158,9 +164,9 @@ export default function LeftDrawer({
             href={href}
             target="_blank"
             rel="noreferrer"
-            className="flex h-8 items-center gap-1.5 rounded-lg px-2.5 transition-colors hover:bg-surface-sunken hover:text-ink"
+            className="flex h-11 items-center gap-2 rounded-xl px-2.5 transition-colors hover:bg-surface-sunken hover:text-ink"
           >
-            <Icon size={13} aria-hidden />
+            <Icon size={16} aria-hidden />
             {label}
           </a>
         ))}

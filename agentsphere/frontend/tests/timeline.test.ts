@@ -54,13 +54,12 @@ describe("applyReport", () => {
     expect(tell([], { node: "strategist", status: "pending", gated: false })[0].asked).toBe(0);
   });
 
-  it("gives an agent that failed or was skipped before a new entry too", () => {
-    for (const status of ["error", "skipped", "cancelled"] as const) {
-      expect(shape(tell([], { node: "coder", status: "running" }, { node: "coder", status }, { node: "coder", status: "running" }))).toEqual([
-        `coder ${status}`,
-        "coder__1 running",
-      ]);
-    }
+  it("tries a failed or stopped call again in its own entry, and gives a skipped one a new one", () => {
+    const after = (status: "error" | "cancelled" | "skipped") =>
+      shape(tell([], { node: "coder", status: "running" }, { node: "coder", status }, { node: "coder", status: "running" }));
+    expect(after("error")).toEqual(["coder running"]);
+    expect(after("cancelled")).toEqual(["coder running"]);
+    expect(after("skipped")).toEqual(["coder skipped", "coder__1 running"]);
   });
 
   it("does not mix up agents whose names start alike", () => {
@@ -81,6 +80,6 @@ it("a refined agent's question reaches the story", () => {
   const first = stepsOf(working, plan, earlier);
   const steps = stepsOf(waiting, plan, earlier);
   const asks = trackAsks(trackAsks([], first, []), steps, first);
-  const beats = buildStory({ steps, asks, merging: false, phase: "paused", finished: false });
+  const beats = buildStory({ steps, asks, merging: false, phase: "paused" });
   expect(beats[beats.length - 1]).toMatchObject({ kind: "ask", ids: ["coder__1"] });
 });

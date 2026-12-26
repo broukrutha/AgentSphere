@@ -10,11 +10,10 @@ import os
 
 from core.common import AgentResult, run_with_tools
 from core.registry import current_agent_config
-from core.state import WorkspaceState
+from core.state import WorkspaceState, is_skipped
 
 # Hard cap on how much earlier-step output is fed to a later agent.
 MAX_PREVIOUS_CHARS = int(os.getenv("MAX_PREVIOUS_OUTPUT_CHARS", "24000"))
-_SKIPPED_PREFIX = "[Skipped"
 
 
 def _previous_outputs(state: WorkspaceState) -> str:
@@ -22,7 +21,7 @@ def _previous_outputs(state: WorkspaceState) -> str:
     outputs = state.get("specialist_output") or []
     pairs = []
     for idx, output in enumerate(outputs):
-        if not output or output.startswith(_SKIPPED_PREFIX):
+        if not output or is_skipped(output):
             continue
         name = names[idx] if idx < len(names) else "specialist"
         pairs.append((name, output))

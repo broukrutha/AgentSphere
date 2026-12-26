@@ -2,9 +2,9 @@
 
 A run is an asyncio task owned by its workspace's channel, not by the
 socket that started it. So a run keeps going when the tab closes, a second
-tab sees the same live stream, a reconnecting tab is replayed everything it
-missed (statuses, activity and the text streamed so far), and a run can be
-stopped from any tab.
+tab sees the same live stream, a reconnecting tab is handed everything it
+missed (statuses, activity and the text streamed so far) in one message, and
+a run can be stopped from any tab.
 """
 from __future__ import annotations
 
@@ -28,19 +28,24 @@ class RunChannel:
         self.task: Optional[asyncio.Task] = None
         self.events: list[dict] = []
         self.live_text: dict[str, str] = {}
-        self.running_nodes: set[str] = set()
-        self.started_at: Optional[int] = None
+        # Nodes that are working or waiting for approval.
+        self.open_nodes: set[str] = set()
+        # The saved state `events` continue from: None when they hold the
+        # whole run, set when a run is picked up again after a restart.
+        self.base: Optional[dict] = None
         # Per-run bookkeeping shared by every socket (and kept across reconnects).
         self.state: dict = self.fresh_state()
 
     @staticmethod
     def fresh_state() -> dict:
         return {
-            "collected_names": [],
-            "collected_outputs": [],
-            "current_depth": 1,
+            "plan_steps": 0,
             "current_node": "orchestrator",
-            "run_start": time.perf_counter(),
+            "pausing": False,       # announcing a question; the task is about to end
+            "finished": False,      # the result has been announced
+            # Time spent working, without the time a question waited for you.
+            "worked_ms": 0,
+            "resumed_at": None,
         }
 
     @property
@@ -50,8 +55,25 @@ class RunChannel:
     def begin(self) -> None:
         self.events.clear()
         self.live_text.clear()
-        self.running_nodes.clear()
-        self.started_at = now_ms()
+        self.open_nodes.clear()
+        self.base = None
+
+    # --- The clock ------------------------------------------------------------
+
+    def start_clock(self) -> None:
+        self.state["resumed_at"] = time.perf_counter()
+
+    def stop_clock(self) -> int:
+        self.state["worked_ms"] = self.elapsed_ms()
+        self.state["resumed_at"] = None
+        return self.state["worked_ms"]
+
+    def elapsed_ms(self) -> int:
+        since = self.state["resumed_at"]
+        extra = (time.perf_counter() - since) * 1000 if since is not None else 0
+        return int(self.state["worked_ms"] + extra)
+
+    # --- Events ---------------------------------------------------------------
 
     def _record(self, event: dict) -> None:
         etype = event.get("type")
@@ -64,12 +86,11 @@ class RunChannel:
             return
         if etype == "NODE_UPDATE":
             status = event.get("status")
-            if status == "running":
-                self.running_nodes.add(node)
+            if status in ("running", "pending"):
+                self.open_nodes.add(node)
             else:
-                self.running_nodes.discard(node)
-                if status in ("completed", "error", "cancelled"):
-                    self.live_text.pop(node, None)
+                self.open_nodes.discard(node)
+                self.live_text.pop(node, None)
         self.events.append(event)
         if len(self.events) > MAX_EVENTS:
             # Drop the oldest activity notes first; statuses matter more.
@@ -97,6 +118,64 @@ class RunChannel:
                 out.append({"type": "NODE_STREAM", "node": node, "delta": text, "replay": True, "ts": now_ms()})
         return out
 
+    def snapshot(self) -> dict:
+        """The REHYDRATE_STATE message for a run in flight: what was there when
+        it (re)started, and everything it has reported since."""
+        base = self.base or {"timeline": [], "values": {}}
+        said = [e["status"] for e in self.events if e.get("type") == "RUN_STATUS"]
+        return {
+            **base,
+            "type": "REHYDRATE_STATE",
+            # The end of a run is announced a moment before its task is done.
+            "status": said[-1] if said else "running",
+            "pending_approval_nodes": [],
+            "elapsed_ms": self.elapsed_ms(),
+            "events": self.replay(),
+        }
+
+
+class Relay:
+    """One socket's subscription. It is held back until the socket has been
+    told how things stand, so an event published in between arrives after the
+    snapshot, instead of being lost or overtaking it."""
+
+    def __init__(self, channel: RunChannel, send: Send):
+        self._channel = channel
+        self._send = send
+        self._held: Optional[list[dict]] = []
+        channel.subscribers.add(self)
+
+    async def __call__(self, event: dict) -> None:
+        if self._held is not None:
+            self._held.append(event)
+        else:
+            await self._send(event)
+
+    async def catch_up(self, saved_state: Callable[[], Awaitable[dict]]) -> None:
+        """Send the state of the workspace, then let events through."""
+        channel = self._channel
+        try:
+            state = None
+            while not channel.running:
+                self._held = []
+                state = await saved_state()
+                # A run moved while the state was loading: load it again.
+                if not self._held:
+                    break
+            if channel.running:
+                state = channel.snapshot()
+            # No await since the state was taken: what is held is in it.
+            self._held = []
+            await self._send(state)
+            while self._held:
+                await self._send(self._held.pop(0))
+        finally:
+            self._held = None
+
+    def close(self) -> None:
+        self._held = None
+        self._channel.subscribers.discard(self)
+
 
 class RunManager:
     def __init__(self) -> None:
@@ -110,6 +189,10 @@ class RunManager:
 
     def get(self, workspace_id: str) -> Optional[RunChannel]:
         return self._channels.get(workspace_id)
+
+    def is_running(self, workspace_id: str) -> bool:
+        ch = self._channels.get(workspace_id)
+        return ch is not None and ch.running
 
     def start(self, workspace_id: str, factory: Callable[[RunChannel], Awaitable[None]], *, fresh: bool) -> bool:
         """Start factory(channel) as the workspace's run. False if one is running."""

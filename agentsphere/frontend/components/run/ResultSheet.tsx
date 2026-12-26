@@ -48,14 +48,16 @@ function Page({ html, title }: { html: string; title: string }) {
 interface ResultSheetProps {
   /** The run is done; the sheet is laid out before it is shown. */
   finished: boolean;
+  /** The details beside the run show the same result, so this one steps back. */
+  covered: boolean;
   artifact: string;
   files: ArtifactFile[];
   sources: SourceRef[];
 }
 
 /** The result itself. It takes over from the points once they have landed. */
-export default function ResultSheet({ finished, artifact, files, sources }: ResultSheetProps) {
-  const shown = useStageView((view) => view.revealed);
+export default function ResultSheet({ finished, covered, artifact, files, sources }: ResultSheetProps) {
+  const shown = useStageView((view) => view.revealed) && !covered;
   const page = files.find((file) => kindOf(file) === "html");
   const html = useMemo(() => (page ? inlineAssets(page.content, files) : ""), [page, files]);
   const cite = (text: string) => linkCitations(text, sources);

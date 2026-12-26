@@ -36,7 +36,7 @@ export interface Ask {
   during: boolean;
   tool?: ToolRequest;
   decision?: Decision;
-  /** The question left the screen after the answer; a new one can follow. */
+  /** The question left the screen; a new one can follow. Without a decision, the run was stopped. */
   cleared?: boolean;
   /** Which request of these agents this is. */
   asked: number;
@@ -97,8 +97,9 @@ export function trackAsks(asks: Ask[], steps: StoryStep[][], before: StoryStep[]
     // Answered, and asking again: about the next tool, without working in between.
     const again = last.decision !== undefined && asked > last.asked;
     if (waiting.length > 0 && !again) return asks;
-    const denied = steps[last.step]?.some(({ id, status }) => last.ids.includes(id) && status === "skipped");
-    known = [...asks.slice(0, -1), { ...last, decision: last.decision ?? (denied ? "deny" : "approve"), cleared: true }];
+    const became = (status: NodeStatus) => steps[last.step]?.some((one) => last.ids.includes(one.id) && one.status === status);
+    const decision = last.decision ?? (became("skipped") ? "deny" : became("cancelled") ? undefined : "approve");
+    known = [...asks.slice(0, -1), { ...last, decision, cleared: true }];
   }
   if (waiting.length === 0) return known;
   return [
@@ -137,11 +138,9 @@ interface StoryInput {
   /** The merger of this run, once it has started. */
   merging: boolean;
   phase: RunPhase;
-  /** A saved run is complete even though nothing was ever live. */
-  finished: boolean;
 }
 
-export function buildStory({ steps, asks, merging, phase, finished }: StoryInput): Beat[] {
+export function buildStory({ steps, asks, merging, phase }: StoryInput): Beat[] {
   const team = steps.flat().map(({ id }) => id).slice(0, TEAM_MAX);
   const beats: Beat[] = [{ key: "plan", kind: "plan", ids: ["orchestrator"], team: [], word: agentWord("orchestrator") }];
 
@@ -153,7 +152,7 @@ export function buildStory({ steps, asks, merging, phase, finished }: StoryInput
       kind: "step",
       ids: step.filter(({ status }) => status !== "skipped").map(({ id }) => id),
       team,
-      word: stepWord(step.map(({ id }) => id)),
+      word: stepWord(step.filter(({ status }) => status !== "skipped").map(({ id }) => id)),
     });
     const own = asks.filter((ask) => ask.step === index);
     let part = 0;
@@ -162,11 +161,11 @@ export function buildStory({ steps, asks, merging, phase, finished }: StoryInput
       beats.push({ key: `ask-${index}-${n}`, kind: "ask", ids: ask.ids, team, word: "Allow?", decision: ask.decision, tool: ask.tool });
     });
     const last = own[own.length - 1];
-    if (working && (!last || last.cleared)) beats.push(work(part));
+    if (working && (!last || (last.cleared && last.decision))) beats.push(work(part));
   }
 
-  if (merging || finished) beats.push({ key: "merge", kind: "merge", ids: ["merger"], team, word: agentWord("merger") });
-  if (phase === "completed" || finished) beats.push({ key: "end", kind: "end", ids: [], team, word: "Done", outcome: "completed" });
+  if (merging) beats.push({ key: "merge", kind: "merge", ids: ["merger"], team, word: agentWord("merger") });
+  if (phase === "completed") beats.push({ key: "end", kind: "end", ids: [], team, word: "Done", outcome: "completed" });
   else if (phase === "cancelled") beats.push({ key: "end", kind: "end", ids: [], team, word: "Stopped", outcome: "cancelled" });
   else if (phase === "error") beats.push({ key: "end", kind: "end", ids: [], team, word: "Failed", outcome: "error" });
   return beats;

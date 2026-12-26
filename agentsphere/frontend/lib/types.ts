@@ -47,7 +47,8 @@ export interface LogEntry {
 export interface Workspace {
   id: string;
   name: string;
-  createdAt: number;
+  /** When it last ran, in ms; 0 before its first run. */
+  usedAt: number;
 }
 
 export interface WorkspaceEntry {

@@ -1,0 +1,437 @@
+/* The start screen. Both the illustration and the form use the same dimensions
+   so the sphere never covers the question, even before the stage starts. */
+.stage-root {
+  --sky: #faf9ff;
+  --wash: radial-gradient(ellipse 70% 55% at 50% 30%, #e2daff 0%, transparent 83%),
+    linear-gradient(120deg, #f3f6ff, var(--sky) 55%, #fff6fe);
+  --orb-size: clamp(128px, min(23dvh, 42vw), 264px);
+  --orb-top: calc(var(--head) + max(24px, (100dvh - var(--head) - var(--orb-size) - 396px) * 0.4));
+  --orb-gap: clamp(26px, 4.3dvh, 52px);
+  --prompt-muted: #625f78;
+  --prompt-panel: #fff;
+  --prompt-line: #dedbee;
+  --prompt-accent: #6b40e1;
+}
+.dark .stage-root {
+  --sky: #100c20;
+  --wash: radial-gradient(ellipse 68% 53% at 50% 29%, #382268 0%, transparent 89%),
+    linear-gradient(115deg, #0e1026, var(--sky) 55%, #160e20);
+  --prompt-muted: #bab4cf;
+  --prompt-panel: #211c35;
+  --prompt-line: #453c61;
+  --prompt-accent: #bc9cff;
+}
+.stage-root[data-act="home"],
+.ground-home,
+.ground-page {
+  background: var(--wash);
+}
+.stage-root[data-act="home"] {
+  --on: rgb(var(--ink));
+  --on-soft: var(--prompt-muted);
+}
+:is([data-act="home"], [data-act="page"]) .site-head {
+  background: color-mix(in srgb, var(--sky) 76%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--prompt-line) 70%, transparent);
+  backdrop-filter: blur(16px);
+}
+:is([data-act="home"], [data-act="run"], [data-act="page"]) .head-brand svg {
+  color: var(--prompt-accent);
+}
+:is([data-act="home"], [data-act="page"], [data-act="run"]) .head-link {
+  color: var(--on-soft);
+}
+:is([data-act="home"], [data-act="page"], [data-act="run"]) .head-link:is(:hover, [aria-current]) {
+  color: var(--prompt-accent);
+}
+:is([data-act="home"], [data-act="page"], [data-act="run"]) .head-link[aria-current] {
+  background: color-mix(in srgb, var(--prompt-accent) 10%, transparent);
+  font-weight: 650;
+}
+:is([data-act="home"], [data-act="page"], [data-act="run"]) .head-link::after {
+  display: none;
+}
+
+/* The sphere also reads as an orbit when the browser has no WebGL. */
+.home-art,
+[data-act="home"] .particles {
+  position: absolute;
+  height: 100dvh;
+}
+.orbit-mark {
+  position: absolute;
+  visibility: hidden;
+  left: calc(var(--gut) + var(--room-l));
+  right: calc(var(--gut) + var(--room-r));
+  top: var(--orb-top);
+  height: var(--orb-size);
+  color: #8966f8;
+}
+.first-visit .orbit-mark {
+  visibility: visible;
+}
+.orbit-mark > * {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  max-width: none;
+}
+.orbit-waves {
+  width: max(101vw, 700px);
+  height: 144%;
+  opacity: 0.3;
+}
+.orbit-tracks {
+  height: 120%;
+  width: calc(var(--orb-size) * 2.4);
+}
+.orbit-core {
+  width: var(--orb-size);
+  height: 100%;
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse 55% 42% at 30% 14%, #fff9ff 2%, #ffc5f9a3 34%, transparent 90%),
+    radial-gradient(ellipse 72% 47% at 80% 88%, #6ddcff, #4083ffb3 44%, transparent 95%),
+    radial-gradient(ellipse 56% 64% at 8% 75%, #ff86de, transparent 84%),
+    linear-gradient(142deg, #a598ff 18%, #8c36ff 44%, #4822da 70%, #9aebff);
+  box-shadow:
+    inset 3px 4px 12px 2px #fffc,
+    inset -7px -7px 20px #a4e9ff94,
+    0 0 34px #a789ffa8,
+    0 0 76px 26px #8746fe33;
+}
+
+/* Composer and starter prompts -------------------------------------------- */
+.home-screen {
+  position: relative;
+  z-index: 3;
+  min-height: 100dvh;
+  margin-inline: var(--room-l) var(--room-r);
+  padding: calc(var(--orb-top) + var(--orb-size) + var(--orb-gap)) var(--gut) max(20px, env(safe-area-inset-bottom));
+}
+.first-visit .home-screen + .late-notice {
+  display: none;
+}
+html:not(.first-visit) .home-screen[data-waiting="true"] {
+  visibility: hidden;
+}
+.back-to-run {
+  position: absolute;
+  top: calc(var(--head) + 8px);
+  left: var(--gut);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.back-to-run:hover {
+  color: var(--prompt-accent);
+}
+.composer {
+  width: min(780px, 100%);
+  margin-inline: auto;
+  color: rgb(var(--ink));
+  text-align: center;
+  container-type: inline-size;
+}
+.home-intro {
+  margin-bottom: clamp(22px, 3.6dvh, 36px);
+  text-wrap: balance;
+}
+.home-intro h1 {
+  margin-bottom: 12px;
+  font-size: clamp(32px, 6cqi, 48px);
+  font-weight: 660;
+  line-height: 1.12;
+  letter-spacing: -0.045em;
+}
+.home-intro h1 span {
+  color: var(--prompt-accent);
+}
+.home-intro p {
+  font-size: 17px;
+  line-height: 1.5;
+  color: var(--prompt-muted);
+}
+.prompt-bar {
+  padding: 18px 16px 14px;
+  border-radius: 22px;
+  border: 1px solid color-mix(in srgb, var(--prompt-line) 66%, var(--prompt-accent));
+  background: var(--prompt-panel);
+  box-shadow: 0 4px 10px #30166308, 0 16px 48px -12px #4f289a2b;
+  transition: box-shadow 0.2s, border-color 0.2s;
+}
+.prompt-bar:focus-within {
+  border-color: var(--prompt-accent);
+  box-shadow: 0 0 0 3px #9464ff38, 0 12px 46px -10px #5a30bb38;
+}
+.prompt-bar textarea,
+.flying {
+  font-size: 17px;
+  line-height: 26px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.flying {
+  position: absolute;
+}
+.prompt-bar textarea {
+  display: block;
+  width: 100%;
+  min-height: 66px;
+  max-height: 180px;
+  padding: 3px 6px;
+  background: transparent;
+  resize: none;
+  caret-color: var(--prompt-accent);
+}
+.on-field .prompt-bar textarea:focus-visible {
+  outline: 0;
+}
+.prompt-bar textarea::placeholder {
+  color: var(--prompt-muted);
+}
+.prompt-toolbar,
+.prompt-tool,
+.prompt-examples button,
+.home-note,
+.chips {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.prompt-toolbar {
+  margin-top: 10px;
+  color: var(--prompt-muted);
+}
+.prompt-tool {
+  position: relative;
+  min-height: 44px;
+  padding-inline: 9px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.prompt-tool:hover,
+.file-count {
+  background: rgb(var(--accent-soft) / 0.55);
+  color: var(--prompt-accent);
+}
+.prompt-tool:focus-within {
+  outline: 2px solid var(--prompt-accent);
+}
+.prompt-hint {
+  margin-left: auto;
+  margin-right: 10px;
+  font-size: 13px;
+}
+.prompt-bar .pill {
+  min-height: 44px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 600;
+  background: linear-gradient(115deg, #7740eb, #5934df);
+  color: white;
+  box-shadow: 0 4px 12px #6033dc33;
+}
+.prompt-bar .pill:disabled {
+  background: #8362dc;
+  opacity: 0.82;
+  box-shadow: none;
+}
+.prompt-bar .pill:hover:enabled {
+  background: #5425cc;
+}
+.on-field .prompt-bar .pill:focus-visible {
+  outline-color: var(--prompt-accent);
+}
+.prompt-examples,
+.chips {
+  margin-top: 22px;
+  justify-content: center;
+  gap: 12px;
+}
+.prompt-examples {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.prompt-examples button,
+.chips .chip {
+  border: 1px solid var(--prompt-line);
+  border-radius: 14px;
+  color: rgb(var(--ink-soft));
+  background: color-mix(in srgb, var(--prompt-panel) 72%, transparent);
+  font-size: 14px;
+  font-weight: 550;
+  transition: background 0.18s, border-color 0.18s, transform 0.18s;
+}
+.prompt-examples button {
+  padding: 0 16px;
+  min-height: 54px;
+  text-align: left;
+}
+.prompt-examples svg:first-child {
+  color: var(--prompt-accent);
+}
+.prompt-examples button:nth-child(2) svg:first-child {
+  color: #3983e0;
+}
+.prompt-examples button:nth-child(3) svg:first-child {
+  color: #00a088;
+}
+.prompt-examples svg:last-child {
+  margin-left: auto;
+  color: var(--prompt-muted);
+}
+.chips {
+  flex-wrap: wrap;
+}
+.prompt-examples button:hover,
+.chips .chip:is(:hover, [aria-pressed="true"]) {
+  border-color: var(--prompt-accent);
+  color: var(--prompt-accent);
+  background: var(--prompt-panel);
+  transform: translateY(-2px);
+}
+.home-note {
+  justify-content: center;
+  color: var(--prompt-muted);
+  margin-top: 24px;
+  font-size: 13px;
+  min-height: 24px;
+}
+.home-note button {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  color: var(--prompt-accent);
+  min-height: 32px;
+  font-weight: 600;
+}
+.connection-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.connection-dot.connected {
+  background: #14ae85;
+  box-shadow: 0 0 0 4px #13af821c;
+}
+
+@container (max-width: 655px) {
+  .home-intro p {
+    font-size: 15px;
+  }
+  .prompt-hint {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .prompt-bar {
+    padding: 12px;
+  }
+  .prompt-bar textarea {
+    font-size: 16px;
+  }
+  .prompt-tool {
+    padding-inline: 6px;
+  }
+  .prompt-bar .pill {
+    padding-inline: 16px;
+    margin-left: auto;
+  }
+  .prompt-examples {
+    margin-top: 16px;
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .prompt-examples button {
+    min-height: 44px;
+  }
+  .home-note {
+    margin-top: 14px;
+  }
+}
+@container (max-width: 340px) {
+  .prompt-tool:has(+ .file-count) {
+    min-width: 44px;
+    justify-content: center;
+  }
+  .prompt-tool:has(+ .file-count) span {
+    display: none;
+  }
+}
+@media (max-width: 700px) {
+  .stage-root {
+    --orb-top: calc(var(--head) + max(14px, (100dvh - var(--head) - var(--orb-size) - 495px) * 0.4));
+  }
+}
+@media (max-height: 680px) {
+  .stage-root {
+    --orb-size: min(18dvh, 36vw);
+    --orb-gap: 18px;
+    --orb-top: calc(var(--head) + 14px);
+  }
+  .home-intro {
+    margin-bottom: 16px;
+  }
+  .home-intro h1 {
+    font-size: clamp(26px, 5.5cqi, 40px);
+    margin-bottom: 6px;
+  }
+}
+@media (max-height: 620px) {
+  .home-intro p {
+    display: none;
+  }
+}
+@media (max-width: 700px) and (max-height: 740px) {
+  .stage-root {
+    --orb-size: clamp(78px, calc(100dvh - 550px), 146px);
+    --orb-gap: 14px;
+    --orb-top: calc(var(--head) + 12px);
+  }
+  .home-intro {
+    margin-bottom: 14px;
+  }
+  .prompt-bar {
+    padding-block: 8px;
+  }
+  .prompt-bar textarea {
+    min-height: 58px;
+  }
+  .prompt-toolbar,
+  .home-note {
+    margin-top: 4px;
+  }
+  .prompt-examples {
+    margin-top: 10px;
+    gap: 5px;
+  }
+}
+@media (max-height: 480px) {
+  .stage-root {
+    --orb-size: 0px;
+    --orb-top: var(--head);
+    --orb-gap: 8px;
+  }
+  [data-act="home"] .particles,
+  .orbit-mark,
+  .home-screen:has(.back-to-run) .home-intro {
+    display: none;
+  }
+  .back-to-run {
+    position: static;
+  }
+  .prompt-bar,
+  .home-note,
+  .prompt-examples {
+    margin-top: 8px;
+  }
+}

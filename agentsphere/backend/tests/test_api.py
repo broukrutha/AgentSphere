@@ -152,11 +152,3 @@ def test_deploy_export_rejects_bad_destination(client):
         json={"workspace_id": "w", "destination": "../prod", "files": [{"path": "a", "content": ""}]},
     )
     assert response.status_code == 400
-
-
-def test_depths_from_plan_matches_parallel_shape():
-    assert main._depths_from_plan([["web_researcher", "coder"], "qa_reviewer"]) == {
-        "web_researcher": 1,
-        "coder": 1,
-        "qa_reviewer": 2,
-    }
