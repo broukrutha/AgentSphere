@@ -18,7 +18,7 @@ import { fitWord } from "@/lib/stage/words";
 
 const SHEET = 520;
 const useBeforePaint = typeof window === "undefined" ? useEffect : useLayoutEffect;
-const INERT = { inert: "" } as Record<string, string>;
+const INERT = { inert: true };
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 
 /** Every agent, one after the other: scrolling melts one icon into the next. */
@@ -90,7 +90,7 @@ export default function AgentsPage() {
   const fit = useCallback(() => {
     const room = words.current?.firstElementChild as HTMLElement | null;
     if (!room) return;
-    const tallest = window.innerHeight * Math.min(0.4, WORD_SHARE[screenShape(window.innerWidth, window.innerHeight)]);
+    const tallest = window.innerHeight * Math.min(0.28, WORD_SHARE[screenShape(window.innerWidth, window.innerHeight)]);
     Array.from(words.current!.children).forEach((el) => fitWord(el as HTMLElement, (el as HTMLElement).dataset.text!, (el as HTMLElement).clientWidth, tallest));
     draw();
   }, [draw]);
@@ -100,6 +100,7 @@ export default function AgentsPage() {
     void document.fonts.ready.then(fit);
     // Its width also changes when the settings open beside it.
     const observer = new ResizeObserver(fit);
+    observer.observe(words.current!);
     observer.observe(words.current!.firstElementChild!);
     return () => observer.disconnect();
   }, [fit, ids]);
@@ -156,6 +157,9 @@ export default function AgentsPage() {
     let resting = 0;
     const onWheel = (event: WheelEvent) => {
       if (Math.abs(event.deltaY) <= Math.abs(event.deltaX) || event.ctrlKey) return;
+      // Short screens can have a scrollable description. Keep its actions reachable.
+      const info = event.target instanceof Element && event.target.closest(".agent-info");
+      if (info && info.scrollHeight > info.clientHeight) return;
       event.preventDefault();
       if (event.timeStamp < resting || Math.abs(event.deltaY) < 8) return;
       resting = event.timeStamp + 520;

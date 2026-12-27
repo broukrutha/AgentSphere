@@ -32,7 +32,8 @@ back as real, previewable, downloadable files.
 - **Durable.** Runs are LangGraph checkpoints in Postgres, and a run keeps going
   if its tab closes. Reload or open a second tab and the run so far is replayed,
   then streams on. Come back tomorrow and the workspace rehydrates exactly where
-  it was. **Stop** cancels a run and keeps the steps that finished.
+  it was. **Stop** cancels a run and keeps the steps that finished. If a step
+  fails, **Try again** picks the run up at that step instead of starting over.
 - **Refine instead of restart.** Re-run one agent with a change request and keep
   every other generated file (**Next prompt** → *Only <agent>*).
 - **Real files out.** The merger emits `### path` + fenced blocks. The UI renders
@@ -163,8 +164,8 @@ your approval.
 | `GET` / `PUT` | `/workspace/{id}/name` | Workspace display name |
 | `POST` | `/workspace/{id}/duplicate` | Copy a workspace, including its run history |
 | `DELETE` | `/workspace/{id}` | Delete checkpoints, telemetry, name and memory notes |
-| `GET` | `/workspaces` | All workspaces, with status and token totals |
-| `GET` | `/logs?page=&page_size=&search=` | Agent telemetry, paginated and searchable |
+| `GET` | `/workspaces` | All workspaces, last used first, with `updated_at`, token totals and `status`: `new` \| `running` \| `in_progress` \| `completed` |
+| `GET` | `/logs?page=&page_size=&search=` | Agent telemetry with workspace names, paginated and searchable |
 | `GET` / `PUT` | `/agents`, `/agents/{id}` | Agent registry |
 | `GET` / `POST` / `DELETE` | `/mcp/servers[/{name}]` | MCP server config (`POST .../reconnect` too) |
 | `GET` | `/mcp/tools` | Tools from all connected MCP servers |
@@ -172,14 +173,19 @@ your approval.
 
 ### WebSocket protocol
 
-On connect the server sends `{"type": "REHYDRATE_STATE", ...}` with the saved
-timeline and artifact. The client then sends:
+On connect the server sends one `{"type": "REHYDRATE_STATE", ...}` that says how
+things stand: `status` (`idle`, or one of the `RUN_STATUS` values below),
+`prompt`, `timeline`, `pending_approval_nodes`, and in `values` the plan, each
+agent's task and output, and the artifact. A failed run adds `failed_node` and a
+plain `message`. A run in flight adds `elapsed_ms` and `events`, everything it has
+reported so far. The client then sends:
 
 ```jsonc
 {"prompt": "Build a landing page", "file_context": "...", "mode": "creator"}
 {"prompt": "Make the hero copy shorter", "mode": "modifier", "rerun_target": "communications"}
 {"action": "approve"}   // or {"action": "deny"} while a node is pending
 {"action": "cancel"}    // stop the run; finished steps are kept
+{"action": "retry"}     // run a failed step again; finished steps are kept
 ```
 
 The server streams (every message carries `ts`; ones replayed to a late tab
@@ -187,7 +193,7 @@ also carry `replay: true`):
 
 | Type | Fields | Meaning |
 |---|---|---|
-| `RUN_STATUS` | `status`: `running` \| `paused` \| `completed` \| `cancelled` \| `error`, `tokens`, `elapsed_ms` | The run as a whole |
+| `RUN_STATUS` | `status`: `running` \| `paused` \| `completed` \| `cancelled` \| `error`, `tokens`, `elapsed_ms`, `message` | The run as a whole. Two more go only to the sender of a request that cannot be done: `busy` (a run is already going) and `idle` (there is nothing to do it to) |
 | `NODE_UPDATE` | `node`, `status`: `running` \| `pending` \| `completed` \| `error` \| `cancelled` \| `skipped`, `log`, `depth`, `model`, `latency_ms`, `sources` | A step started or finished. `pending` carries `gated`: only gated steps ask for approval. `skipped` means you denied it |
 | `NODE_STREAM` | `node`, `delta` (or `reset: true`) | Text the step is writing, batched every 50 ms |
 | `NODE_ACTIVITY` | `node`, `phase`: `model` \| `fallback` \| `retry` \| `plan` \| `search` \| `sources` \| `tool` …, `label` | Progress notes: model answering, fallback, queries, sources |
@@ -233,15 +239,15 @@ cd agentsphere/frontend && npm run typecheck && npm run lint && npm test && npm 
 
 | Metric | Value |
 |---|---|
-| Backend tests | 259 (250 without Postgres), ~7 s |
+| Backend tests | 276 (267 without Postgres), ~7 s |
 | Backend coverage (`core` + `main`) | 94% with the Postgres suite (CI fails under 90%) |
-| Frontend tests (vitest) | 138, under 1 s |
+| Frontend tests (vitest) | 158, under 2 s |
 | Lint | ruff and ESLint (Next.js + React Hooks rules): clean |
 | `npm audit` | 0 vulnerabilities |
 | Accessibility (axe, WCAG 2.2 A/AA) | 0 violations on every page in both themes, on desktop and phone, and during a live run (streaming, asking, finished, details, dialogs) |
 | Lighthouse, desktop | 99 performance; 100 accessibility, best practices, SEO |
 | Lighthouse, mobile | 82–86 performance on a machine without a GPU, where the CPU draws the particles; 97–99 with WebGL off. Largest paint 0.9 s; 100 accessibility, best practices, SEO |
-| First-load JS | 146–166 kB per route (the stage, language grammars, previews and dialogs load on demand) |
+| First-load JS | 146–169 kB per route (the stage, language grammars, previews and dialogs load on demand) |
 
 Groq and Gemini are scripted in tests (streaming, retries, fallback, grounded
 search, stalls), so nothing is ever sent to either. CI runs both suites on
@@ -268,6 +274,7 @@ agentsphere/
 │   │   ├── research.py       Deep research: query plan, parallel grounded search, sources, citations
 │   │   ├── events.py         Live stream / activity events bound to the running node
 │   │   ├── runs.py           One background run per workspace: fan-out, replay, cancel
+│   │   ├── run_state.py      What a saved run looks like to the UI: outcome, timeline, approvals
 │   │   ├── graph.py          LangGraph StateGraph (orchestrator → router → specialists → merger)
 │   │   ├── orchestrator.py   Planning, validation and dependency ordering
 │   │   ├── merger.py         Deterministic ### file merger
@@ -279,8 +286,8 @@ agentsphere/
 └── frontend/
     ├── app/                  Routes: /, /workspace/[id], /workspaces, /agents, /mcp, /logs
     ├── components/           Pages, stage/ (behind every page), run/ (prompt, timeline, approval, result), agents/, details, dialogs
-    ├── hooks/                useAgentSocket (WS + reconnect), useStory (a run as beats), useTicker (one shared clock), useMotion
-    ├── lib/                  stage/ (particles, giant words, the GSAP timeline), story, live run reducer, artifact parsing, theme, API client
+    ├── hooks/                useAgentSocket (WS + reconnect), useStory (a run as beats), useFollowed (which parallel agent to show), useTicker (one shared clock), useMotion
+    ├── lib/                  stage/ (particles, giant words, the GSAP timeline), session reducer (what the socket reports), story, live run reducer, artifact parsing, theme, API client
     └── tests/                vitest suites
 ```
 

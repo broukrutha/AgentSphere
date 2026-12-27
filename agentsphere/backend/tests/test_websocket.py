@@ -6,7 +6,8 @@ Messages a client receives:
   NODE_UPDATE      a node started, finished, failed, paused or was stopped
   NODE_STREAM      live text from a node (delta) or "clear what you have" (reset)
   NODE_ACTIVITY    progress notes: model chosen, searches, sources found, tools
-  RUN_STATUS       running / paused / completed / cancelled / error / idle
+  RUN_STATUS       running / paused / completed / cancelled / error, or an
+                   answer to this socket only: idle / busy
 """
 import asyncio
 import json
@@ -282,8 +283,9 @@ def test_new_prompt_while_paused_repeats_the_approval_request(ws_app):
         ws.receive_json()
         run_prompt(ws)
         ws.send_json({"prompt": "Something else"})
-        again = ws.receive_json()
-    assert again["node"] == "coder" and again["status"] == "pending"
+        refusal, again = ws.receive_json(), ws.receive_json()
+    assert refusal["status"] == "busy" and "open question" in refusal["message"]
+    assert again["type"] == "REHYDRATE_STATE" and again["pending_approval_nodes"] == ["coder"]
 
 
 def test_approve_with_nothing_pending_reports_error(ws_app):
@@ -292,8 +294,8 @@ def test_approve_with_nothing_pending_reports_error(ws_app):
         ws.receive_json()
         ws.send_json({"action": "approve"})
         msg = ws.receive_json()
-    assert msg["status"] == "error"
-    assert "Nothing is currently awaiting approval" in msg["log"]
+    assert msg["status"] == "idle"
+    assert "Nothing is currently awaiting approval" in msg["message"]
 
 
 # --- robustness ----------------------------------------------------------------------
@@ -338,7 +340,7 @@ def test_llm_failure_is_reported_on_the_failing_node(ws_app, fake_providers, mon
         msgs = run_prompt(ws, "Plan")
     failed = [m for m in updates(msgs) if m["status"] == "error"]
     assert failed[-1]["node"] == "orchestrator"
-    assert "provider unavailable" in failed[-1]["log"]
+    assert "models are unavailable" in failed[-1]["log"]
     assert msgs[-1] == {**msgs[-1], "type": "RUN_STATUS", "status": "error", "node": "orchestrator"}
 
 
@@ -430,33 +432,13 @@ def test_prompt_while_running_is_refused(ws_app, gated):
         ws.send_json({"prompt": "Plan"})
         wait_for(gated.waiting)
         ws.send_json({"prompt": "Another one"})
-        refusal = read_until(ws, lambda m: "already in progress" in (m.get("log") or ""))[-1]
-        assert refusal["status"] == "running"
+        refusal = read_until(ws, run_status("busy"))[-1]
+        assert "already in progress" in refusal["message"]
+        # The tab is shown the run that is in the way, with its prompt.
+        shown = read_until(ws, lambda m: m["type"] == "REHYDRATE_STATE")[-1]
+        assert shown["events"][0]["prompt"] == "Plan"
         gated.gate.set()
         read_until(ws, run_status("completed"))
-
-
-def test_second_tab_is_replayed_the_run_so_far_and_sees_it_finish(ws_app, gated):
-    client, wid = ws_app(["strategist"])
-    with client.websocket_connect(f"/ws/{wid}") as first:
-        first.receive_json()
-        first.send_json({"prompt": "Plan"})
-        wait_for(gated.waiting)
-        time.sleep(0.15)   # past the stream batching interval
-        with client.websocket_connect(f"/ws/{wid}") as second:
-            assert second.receive_json()["type"] == "REHYDRATE_STATE"
-            replayed = read_until(second, lambda m: m.get("type") == "NODE_STREAM" and m.get("replay"))
-            assert all(m.get("replay") for m in replayed)
-            assert any(is_update("orchestrator", "completed")(m) for m in replayed)
-            assert any(is_update("strategist", "running")(m) for m in replayed)
-            assert replayed[-1]["node"] == "strategist"
-            assert replayed[-1]["delta"] == "Drafting the plan... "
-
-            gated.gate.set()
-            done_second = read_until(second, run_status("completed"))
-        done_first = read_until(first, run_status("completed"))
-    assert "Notes." in merger(done_second)["artifact"]
-    assert "Notes." in merger(done_first)["artifact"]
 
 
 def test_run_survives_its_tab_closing(ws_app, gated):
@@ -484,7 +466,7 @@ def test_approving_the_instant_the_pause_is_announced_is_not_refused(ws_app):
         read_until(ws, is_update("coder", "pending"))
         ws.send_json({"action": "approve"})        # before RUN_STATUS "paused" arrives
         msgs = read_until(ws, run_status("completed"))
-    assert not any("already in progress" in (m.get("log") or "") for m in msgs)
+    assert not any(run_status("busy")(m) for m in msgs)
     assert "### app.py" in merger(msgs)["artifact"]
 
 
@@ -505,3 +487,275 @@ def test_only_the_gated_agent_asks_for_approval_in_a_parallel_step(ws_app):
         ws.send_json({"action": "approve"})        # one approval releases the whole step
         msgs = read_until(ws, run_status("completed"))
     assert sorted(merger(msgs)["specialist_name"]) == ["coder", "qa_reviewer", "web_researcher"]
+
+
+# --- decisions in a parallel step, stopping a paused run ----------------------------------
+
+def test_deny_skips_only_the_agents_that_asked(ws_app):
+    client, wid = ws_app([["web_researcher", "strategist", "coder"], "qa_reviewer"], hitl=True)
+    with client.websocket_connect(f"/ws/{wid}") as ws:
+        ws.receive_json()
+        run_prompt(ws)
+        ws.send_json({"action": "deny"})
+        msgs = read_until(ws, run_finished)
+    assert msgs[-1]["status"] == "completed"
+    said = {}
+    for m in updates(msgs):
+        said.setdefault(m["node"], []).append(m["status"])
+    assert said["coder"] == ["skipped"]
+    assert said["strategist"] == said["web_researcher"] == said["qa_reviewer"] == ["running", "completed"]
+    saved = client.get(f"/workspace/{wid}/state").json()["timeline"]
+    assert {n["id"]: n["status"] for n in saved}["coder"] == "skipped"
+
+
+def test_denying_an_agent_does_not_deny_its_next_step(ws_app):
+    client, wid = ws_app(["coder", "strategist", "coder"], hitl=True)
+    with client.websocket_connect(f"/ws/{wid}") as ws:
+        ws.receive_json()
+        run_prompt(ws)
+        ws.send_json({"action": "deny"})
+        msgs = read_until(ws, run_finished)
+        assert msgs[-1]["status"] == "paused"               # the second step asks again
+        assert is_update("coder", "pending")(updates(msgs)[-1]) and updates(msgs)[-1]["depth"] == 3
+        ws.send_json({"action": "approve"})
+        done = read_until(ws, run_finished)
+    assert is_update("coder", "completed")(next(m for m in updates(done) if m.get("artifact")))
+    saved = client.get(f"/workspace/{wid}/state").json()["timeline"]
+    assert [(n["id"], n["status"], n["depth"]) for n in saved if n["kind"] == "specialist"] == [
+        ("coder", "skipped", 1), ("strategist", "completed", 2), ("coder__1", "completed", 3)]
+
+
+def test_stop_takes_back_a_permission_request(ws_app):
+    client, wid = ws_app(["strategist", "coder"], hitl=True)
+    with client.websocket_connect(f"/ws/{wid}") as ws:
+        ws.receive_json()
+        run_prompt(ws)
+        ws.send_json({"action": "cancel"})
+        msgs = read_until(ws, run_finished)
+        assert msgs[-1]["status"] == "cancelled"
+        assert [(m["node"], m["status"]) for m in updates(msgs)] == [("coder", "cancelled")]
+        saved = client.get(f"/workspace/{wid}/state").json()
+        assert saved["status"] == "cancelled" and saved["pending_approval_nodes"] == []
+        assert [n["id"] for n in saved["timeline"]] == ["orchestrator", "strategist"]
+        again = run_prompt(ws, "Something else")            # not held up by the old question
+    assert again[-1]["status"] == "paused"
+
+
+def test_the_question_says_what_the_agent_is_about_to_do(ws_app, fake_llm):
+    client, wid = ws_app(["coder"], hitl=True)
+    plan = {"execution_queue": ["coder"], "agent_tasks": {"coder": "Write the signup form"}, "reasoning": "plan"}
+    fake_llm(lambda system, user: json.dumps(plan) if "Orchestrator" in system else CODE)
+    with client.websocket_connect(f"/ws/{wid}") as ws:
+        ws.receive_json()
+        msgs = run_prompt(ws)
+    planned = next(m for m in updates(msgs) if m["node"] == "orchestrator" and m["status"] == "completed")
+    assert planned["agent_tasks"] == {"coder": "Write the signup form"}
+    saved = client.get(f"/workspace/{wid}/state").json()
+    assert saved["status"] == "paused" and saved["values"]["agent_tasks"] == planned["agent_tasks"]
+
+
+# --- failures ---------------------------------------------------------------------------
+
+class Outage:
+    """Makes the named agents fail until it is over."""
+
+    def __init__(self, fake_providers, monkeypatch, *agents):
+        monkeypatch.setenv("LLM_MAX_RETRIES", "0")
+        self.on = True
+        self.calls = []
+        for provider in fake_providers.values():
+            provider.script = self._wrap(provider.script, agents)
+
+    def _wrap(self, script, agents):
+        def scripted(model_id, req):
+            system = req.messages[0]["content"]
+            self.calls.append(system)
+            if self.on and any(name in system for name in agents):
+                return LLMError("provider unavailable", kind="unavailable", status=503)
+            return script(model_id, req)
+        return scripted
+
+
+@pytest.mark.parametrize("queue,hitl,failed", [
+    (["strategist", "communications"], False, "communications"),
+    (["strategist", "coder"], True, "coder"),               # approved, then failed
+])
+def test_a_failed_run_reopens_as_failed_and_continues_from_that_step(
+        ws_app, fake_providers, monkeypatch, queue, hitl, failed):
+    client, wid = ws_app(queue, hitl=hitl)
+    outage = Outage(fake_providers, monkeypatch, "Coder specialist", "Communications specialist")
+    with client.websocket_connect(f"/ws/{wid}") as ws:
+        ws.receive_json()
+        msgs = run_prompt(ws)
+        if hitl:
+            ws.send_json({"action": "approve"})
+            msgs = read_until(ws, run_finished)
+        assert msgs[-1]["status"] == "error" and msgs[-1]["node"] == failed
+
+    with client.websocket_connect(f"/ws/{wid}") as ws:
+        state = ws.receive_json()
+        assert state["status"] == "error" and state["failed_node"] == failed
+        assert "unavailable" in state["message"]
+        assert state["pending_approval_nodes"] == []        # it broke, it is not asking
+        assert [(n["id"], n["status"]) for n in state["timeline"]] == [
+            ("orchestrator", "completed"), ("strategist", "completed"), (failed, "error")]
+
+        outage.on = False
+        outage.calls.clear()
+        ws.send_json({"action": "retry"})
+        msgs = read_until(ws, run_finished)
+    assert msgs[-1]["status"] == "completed"
+    assert not any("Orchestrator" in c or "Strategist" in c for c in outage.calls)
+    assert merger(msgs)["specialist_name"] == queue
+    assert client.get(f"/workspace/{wid}/state").json()["status"] == "completed"
+
+
+def test_a_failed_parallel_step_blames_the_agent_that_failed(ws_app, fake_providers, monkeypatch):
+    """The agents beside it are cancelled, and saved with an error of their own."""
+    client, wid = ws_app([["strategist", "communications"]])
+    Outage(fake_providers, monkeypatch, "Communications specialist")
+    for provider in fake_providers.values():
+        answer = provider.script
+
+        async def slowly(model_id, req, answer=answer):
+            if "Strategist" in req.messages[0]["content"]:
+                await asyncio.sleep(30)
+            return answer(model_id, req)
+        provider.script = slowly
+    with client.websocket_connect(f"/ws/{wid}") as ws:
+        ws.receive_json()
+        assert run_prompt(ws)[-1]["node"] == "communications"
+    state = client.get(f"/workspace/{wid}/state").json()
+    assert state["failed_node"] == "communications" and "unavailable" in state["message"]
+    assert {n["id"]: n["status"] for n in state["timeline"]} == {
+        "orchestrator": "completed", "strategist": "cancelled", "communications": "error"}
+
+
+def test_a_step_that_needs_permission_is_not_reported_as_working_first(ws_app):
+    client, wid = ws_app([["strategist", "coder"]], hitl=True)
+    with client.websocket_connect(f"/ws/{wid}") as ws:
+        ws.receive_json()
+        msgs = run_prompt(ws)
+    assert msgs[-1]["status"] == "paused"
+    steps = [(m["node"], m["status"]) for m in msgs if m["type"] == "NODE_UPDATE" and m["node"] != "orchestrator"]
+    assert sorted(steps) == [("coder", "pending"), ("strategist", "pending")]
+
+
+def test_retry_after_a_parallel_step_keeps_the_agent_that_finished(ws_app, fake_providers, monkeypatch):
+    client, wid = ws_app([["strategist", "communications"]])
+    outage = Outage(fake_providers, monkeypatch, "Communications specialist")
+    with client.websocket_connect(f"/ws/{wid}") as ws:
+        ws.receive_json()
+        assert run_prompt(ws)[-1]["status"] == "error"
+        outage.on = False
+        ws.send_json({"action": "retry"})
+        msgs = read_until(ws, run_finished)
+    assert msgs[-1]["status"] == "completed"
+    assert sorted(merger(msgs)["specialist_name"]) == ["communications", "strategist"]
+    # Each agent reports once per time it was started.
+    for node in ("communications", "strategist"):
+        said = [m["status"] for m in updates(msgs) if m["node"] == node]
+        assert said in ([], ["running", "completed"])
+
+
+def test_planning_that_fails_can_be_tried_again(ws_app, fake_providers, monkeypatch):
+    client, wid = ws_app(["strategist"])
+    outage = Outage(fake_providers, monkeypatch, "Orchestrator")
+    with client.websocket_connect(f"/ws/{wid}") as ws:
+        ws.receive_json()
+        assert run_prompt(ws)[-1]["status"] == "error"
+        saved = client.get(f"/workspace/{wid}/state").json()
+        assert saved["status"] == "error" and saved["failed_node"] == "orchestrator"
+        outage.on = False
+        ws.send_json({"action": "retry"})
+        assert read_until(ws, run_finished)[-1]["status"] == "completed"
+
+
+def test_retry_with_nothing_failed_says_so(ws_app):
+    client, wid = ws_app(["strategist"])
+    with client.websocket_connect(f"/ws/{wid}") as ws:
+        ws.receive_json()
+        run_prompt(ws)
+        ws.send_json({"action": "retry"})
+        msg = ws.receive_json()
+    assert msg["status"] == "idle" and "no failed step" in msg["message"]
+
+
+def test_long_plans_do_not_hit_the_step_limit(ws_app):
+    plan = ["strategist", "communications"] * 6
+    client, wid = ws_app(plan)
+    with client.websocket_connect(f"/ws/{wid}") as ws:
+        ws.receive_json()
+        msgs = run_prompt(ws)
+    assert msgs[-1]["status"] == "completed"
+    saved = client.get(f"/workspace/{wid}/state").json()["timeline"]
+    assert len({n["id"] for n in saved}) == len(plan) + 2
+    assert [n["depth"] for n in saved] == list(range(len(plan) + 2))
+
+
+# --- joining a run in flight ---------------------------------------------------------------
+
+def test_a_tab_that_joins_mid_run_gets_one_message_with_everything_so_far(ws_app, gated):
+    client, wid = ws_app(["strategist"])
+    with client.websocket_connect(f"/ws/{wid}") as first:
+        first.receive_json()
+        gated.gate.set()
+        run_prompt(first, "The run before")
+        gated.gate.clear()
+        gated.waiting.clear()
+        first.send_json({"prompt": "Plan"})
+        wait_for(gated.waiting)
+        time.sleep(0.15)   # past the stream batching interval
+        over_http = client.get(f"/workspace/{wid}/state").json()
+        with client.websocket_connect(f"/ws/{wid}") as second:
+            state = second.receive_json()
+            for seen in (state, over_http):
+                assert seen["status"] == "running"
+                assert seen["pending_approval_nodes"] == []     # working, not asking
+                assert seen["timeline"] == [] and seen["values"] == {}   # nothing of the run before
+            events = state["events"]
+            assert all(e["replay"] for e in events)
+            assert any(is_update("orchestrator", "completed")(e) for e in events)
+            assert any(is_update("strategist", "running")(e) for e in events)
+            assert events[-1]["delta"] == "Drafting the plan... "
+            gated.gate.set()
+            rest = read_until(second, run_finished)
+    assert not any(m.get("replay") for m in rest)
+    assert [m["status"] for m in updates(rest) if m["node"] == "strategist"] == ["completed"]
+
+
+def test_a_paused_run_picked_up_after_a_restart_can_be_joined(ws_app, gated):
+    from core.runs import runs
+
+    client, wid = ws_app(["coder", "strategist"], hitl=True)
+    with client.websocket_connect(f"/ws/{wid}") as ws:
+        ws.receive_json()
+        run_prompt(ws)
+    assert runs.get(wid) is None                            # what a restart leaves behind
+    with client.websocket_connect(f"/ws/{wid}") as ws:
+        assert ws.receive_json()["pending_approval_nodes"] == ["coder"]
+        ws.send_json({"action": "approve"})
+        wait_for(gated.waiting)
+        with client.websocket_connect(f"/ws/{wid}") as second:
+            state = second.receive_json()
+            assert state["status"] == "running" and state["pending_approval_nodes"] == []
+            assert [n["id"] for n in state["timeline"]] == ["orchestrator", "coder"]
+            assert is_update("coder", "running")(next(e for e in state["events"] if e.get("node") == "coder"))
+            gated.gate.set()
+            assert read_until(second, run_finished)[-1]["status"] == "completed"
+
+
+def test_a_run_that_failed_to_plan_keeps_the_result_before_it(ws_app, fake_providers, monkeypatch):
+    client, wid = ws_app(["strategist"])
+    outage = Outage(fake_providers, monkeypatch, "Orchestrator")
+    outage.on = False
+    with client.websocket_connect(f"/ws/{wid}") as ws:
+        ws.receive_json()
+        run_prompt(ws)
+        outage.on = True
+        assert run_prompt(ws, "Another plan")[-1]["status"] == "error"
+        saved = client.get(f"/workspace/{wid}/state").json()
+        assert saved["status"] == "completed" and "Notes." in saved["values"]["final_artifact"]
+        outage.on = False
+        ws.send_json({"action": "retry"})                   # still possible from this tab
+        assert read_until(ws, run_finished)[-1]["status"] == "completed"

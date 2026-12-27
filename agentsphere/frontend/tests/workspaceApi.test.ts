@@ -66,7 +66,7 @@ describe("mergeRecent", () => {
   });
 
   it("lists new workspaces first, then the saved ones", () => {
-    const merged = mergeRecent([{ id: "new", name: "Draft", createdAt: 1 }], [saved("a", "Alpha"), saved("b")], "new");
+    const merged = mergeRecent([{ id: "new", name: "Draft", usedAt: 1 }], [saved("a", "Alpha"), saved("b")], "new");
     expect(merged.map((ws) => [ws.id, ws.name])).toEqual([["new", "Draft"], ["a", "Alpha"], ["b", UNTITLED]]);
   });
 

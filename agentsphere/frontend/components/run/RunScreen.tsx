@@ -18,6 +18,10 @@ interface RunScreenProps {
   beats: Beat[];
   steps: StoryStep[][];
   prompt: string;
+  /** Just started from the form, which had the focus. */
+  fresh: boolean;
+  /** What the plan asks of each agent. */
+  tasks: Record<string, string>;
   live: LiveRun;
   results: SpecialistResult[];
   artifact: string;
@@ -30,8 +34,12 @@ interface RunScreenProps {
   onExport?: () => void;
   onNext: () => void;
   onRetry: () => void;
+  onEdit: () => void;
+  /** The details are open beside the run. */
+  detailsOpen: boolean;
   /** Opens the details, at one agent's output or at the result. */
   onRead: (id?: string) => void;
+  onCloseDetails: () => void;
   /** Opens the finished result, large. */
   onOpen: () => void;
 }
@@ -50,6 +58,8 @@ export default function RunScreen({
   beats,
   steps,
   prompt,
+  fresh,
+  tasks,
   live,
   results,
   artifact,
@@ -61,7 +71,10 @@ export default function RunScreen({
   onExport,
   onNext,
   onRetry,
+  onEdit,
+  detailsOpen,
   onRead,
+  onCloseDetails,
   onOpen,
 }: RunScreenProps) {
   const at = useStageView((view) => view.beat);
@@ -90,13 +103,21 @@ export default function RunScreen({
     };
   }, []);
 
+  // The form, and later a button that was pressed, is gone with the step it
+  // belonged to. Whoever used it carries on from here, not from the page's top.
+  const screen = useRef<HTMLElement>(null);
+  const inside = useRef(fresh);
+  useEffect(() => {
+    if (inside.current && document.activeElement === document.body) screen.current?.focus({ preventScroll: true });
+  }, [beat?.key]);
+
   const asking = beat?.kind === "ask";
   const panel = !beat ? null : beat.kind === "plan" ? (
-    <PlanPanel prompt={prompt} steps={now || at > 0 || beats.length > 1 ? steps : []} live={live} />
+    <PlanPanel prompt={prompt} steps={now || at > 0 || beats.length > 1 ? steps : []} tasks={tasks} live={live} />
   ) : beat.kind === "step" ? (
     <StepPanel beat={beat} steps={steps} live={live} results={outputs} now={now} onRead={onRead} />
   ) : beat.kind === "ask" ? (
-    <AskPanel beat={beat} now={now && !beat.decision} onDeny={() => onAnswer("deny")} />
+    <AskPanel beat={beat} tasks={tasks} now={now && !beat.decision} onDeny={() => onAnswer("deny")} />
   ) : beat.kind === "merge" ? (
     <MergePanel steps={steps} live={live} />
   ) : (
@@ -110,12 +131,21 @@ export default function RunScreen({
       onExport={onExport}
       onNext={onNext}
       onRetry={onRetry}
+      onEdit={onEdit}
       onDetails={() => onRead()}
     />
   );
 
   return (
-    <main className="run-screen scene on-field">
+    <main
+      ref={screen}
+      tabIndex={-1}
+      onFocus={() => void (inside.current = true)}
+      onBlur={(event) => {
+        if (event.target.isConnected) inside.current = event.currentTarget.contains(event.relatedTarget);
+      }}
+      className="run-screen scene on-field"
+    >
       <div data-anchor="room" className="absolute left-[var(--gut)] right-[var(--gut)] top-0 h-0" />
       <svg className="orbit-path" aria-hidden>
         <path ref={orbit} />
@@ -129,7 +159,7 @@ export default function RunScreen({
         ))}
       </div>
 
-      <ResultSheet finished={newest?.outcome === "completed"} artifact={artifact} files={files} sources={sources} />
+      <ResultSheet finished={newest?.outcome === "completed"} covered={detailsOpen} artifact={artifact} files={files} sources={sources} />
 
       <div data-anchor="hub" className="run-hub">
         {asking && (
@@ -150,9 +180,15 @@ export default function RunScreen({
       {beat && (
         <>
           <Timeline beats={beats} ahead={upcomingWords(beats, steps)} live={live} tokens={tokens} isRunning={isRunning} onStop={onStop} />
-          <button type="button" onClick={() => onRead()} className="head-item run-details" title="Every output, the live text, the graph and the log">
+          <button
+            type="button"
+            onClick={() => (detailsOpen ? onCloseDetails() : onRead())}
+            aria-expanded={detailsOpen}
+            className="head-item run-details"
+            title="Every output, the live text, the graph and the log"
+          >
             <PanelRight size={18} strokeWidth={2.2} aria-hidden />
-            Details
+            {detailsOpen ? "Hide details" : "Details"}
           </button>
         </>
       )}

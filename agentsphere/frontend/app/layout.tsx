@@ -4,6 +4,7 @@ import AppShell from "@/components/AppShell";
 import { HEAD_SCRIPT } from "@/lib/headScript";
 // Before the utilities, so a class on an element can still override it.
 import "./stage.css";
+import "./workspace.css";
 import "./globals.css";
 
 // One variable file: every weight, and the width axis the giant words run on.
@@ -31,7 +32,10 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   // The browser's own bars match the start screen.
-  themeColor: "#7a44f5",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#faf9ff" },
+    { media: "(prefers-color-scheme: dark)", color: "#100c20" },
+  ],
 };
 
 export default function RootLayout({

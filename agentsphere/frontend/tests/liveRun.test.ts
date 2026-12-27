@@ -5,6 +5,7 @@ import {
   formatDuration,
   initialLiveRun,
   linkCitations,
+  sourcesIn,
   liveReducer,
   prettyActivity,
   providerOf,
@@ -21,10 +22,10 @@ describe("liveReducer: runs", () => {
     const state = play([
       { type: "NODE_UPDATE", node: "old", status: "completed", ts: 1 },
       { type: "NODE_UPDATE", node: "orchestrator", status: "running", ts: 10 },
-      { type: "RUN_STATUS", status: "running", started_at: 9, ts: 11 },
+      { type: "RUN_STATUS", status: "running", elapsed_ms: 0, ts: 11 },
     ]);
     expect(state.phase).toBe("running");
-    expect(state.startedAt).toBe(9);
+    expect(state.startedAt).toBe(11);
     expect(Object.keys(state.nodes)).toEqual(["orchestrator"]);
     expect(state.nodes.orchestrator.startedAt).toBe(10);
   });
@@ -33,9 +34,10 @@ describe("liveReducer: runs", () => {
     const state = play([
       { type: "NODE_UPDATE", node: "strategist", status: "completed", model: "groq:x", ts: 5 },
       { type: "RUN_STATUS", status: "paused", elapsed_ms: 400 },
-      { type: "RUN_STATUS", status: "running", resume: true, ts: 20 },
+      { type: "RUN_STATUS", status: "running", resume: true, elapsed_ms: 400, ts: 2000 },
     ]);
     expect(state.phase).toBe("running");
+    expect(state.startedAt).toBe(1600);          // the time it waited does not count
     expect(state.nodes.strategist.model).toBe("groq:x");
   });
 
@@ -53,6 +55,11 @@ describe("liveReducer: runs", () => {
     expect(liveReducer(initialLiveRun, { type: "RUN_STATUS", status: "idle" })).toBe(initialLiveRun);
     const running = liveReducer(initialLiveRun, { type: "RUN_STATUS", status: "running" });
     expect(liveReducer(running, { type: "RUN_STATUS", status: "idle" }).phase).toBe("idle");
+  });
+
+  it("being told that something else is running changes nothing", () => {
+    const paused = play([{ type: "RUN_STATUS", status: "paused", elapsed_ms: 5 }]);
+    expect(liveReducer(paused, { type: "RUN_STATUS", status: "busy", message: "Answer first." })).toBe(paused);
   });
 
   it("ignores messages it does not know", () => {
@@ -173,6 +180,21 @@ describe("helpers", () => {
       "Fast [[1]](https://docs.dev/a \"The 'Docs'\"). Unknown [7]. Link [1](https://x). Code `a[1]` and\n```\nb[1]\n```"
     );
     expect(linkCitations("x [1]", [])).toBe("x [1]");
+  });
+
+  it("reads the sources a finished text ends with, so links survive a reload", () => {
+    const text =
+      "Fast [2].\n\n## Sources\n\n1. [Docs [v2]](https://docs.dev/a_(b)) (docs.dev)\n2. [Groq](https://groq.com/speed)\n\n## Next\n\n3. [Not one](https://x.dev)";
+    expect(sourcesIn(text)).toEqual([
+      { id: 1, title: "Docs [v2]", url: "https://docs.dev/a_(b)", domain: "docs.dev" },
+      { id: 2, title: "Groq", url: "https://groq.com/speed", domain: "groq.com" },
+    ]);
+    expect(sourcesIn("No list, only a word: Sources")).toEqual([]);
+    // Its own list wins over what another researcher found.
+    const other = [{ id: 2, title: "Other", url: "https://other.dev", domain: "other.dev" }];
+    for (const found of [[], other]) {
+      expect(linkCitations(text, found)).toContain('Fast [[2]](https://groq.com/speed "Groq").');
+    }
   });
 
   it("counts run progress across parallel steps", () => {

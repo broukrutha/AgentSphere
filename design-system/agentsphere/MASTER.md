@@ -8,6 +8,7 @@ gives general guidance; where the two differ, this file wins.
 |---|---|
 | `agentsphere/frontend/app/globals.css` | Colour tokens per theme, shared controls |
 | `agentsphere/frontend/app/stage.css` | The stage, screens, layouts for each screen shape |
+| `agentsphere/frontend/app/workspace.css` | Start screen, orbital artwork, shared workspace colours and navigation |
 | `agentsphere/frontend/tailwind.config.ts` | Class names for the tokens |
 | `agentsphere/frontend/lib/stage/` | Particles, giant words, the GSAP timeline |
 
@@ -17,11 +18,14 @@ One stage sits behind every page and never unloads. It has three materials, and
 each one tells you something:
 
 1. **Colour fields** say what kind of moment this is.
-2. **One giant word** says where you are, fitted to the full width.
+2. **One title** says where you are. Run steps use large animated words. The
+   start screen puts the question below the sphere and list pages keep space
+   beside the title for data.
 3. **Particles** are the work itself. They are never swapped, only rearranged:
    prompt → sphere → agents → ring → your result.
 
-The page's own text and controls sit in front, small and plain.
+Text and controls stay clear of the particles. The prompt, its toolbar and the
+example prompts form one column with a maximum width of 780px.
 
 ## Principles
 
@@ -40,11 +44,13 @@ Three colours carry the stage. They are the same in both themes.
 
 | Colour | Means | Where |
 |---|---|---|
-| Violet `#7a44f5` | Start and finish | Start screen, Done, giant words on neutral ground |
+| Violet `#7a44f5` | Start and finish | Start screen accents, Done, giant words on neutral ground |
 | Night `#120726` | Agents at work | Agents page, text on violet and coral |
 | Coral `#ff5f3d` | Needs you, or went wrong | Permission, failed runs, unsaved settings |
 
-The neutral ground of a run and of the list pages follows the theme.
+The neutral ground of a run follows the theme. The start screen and list pages
+use the same theme-aware wash and panel colours in `workspace.css`. The sky
+starts at `#faf9ff` in light mode and `#100c20` in dark mode.
 
 | Class | Use | Light | Dark |
 |---|---|---|---|
@@ -70,13 +76,18 @@ before the first paint.
 ## Type
 
 - **Archivo**, a variable font with a width axis, for everything. The giant words
-  use that axis: `fitWord()` widens "Done" and narrows "Research + Strategy" until
-  both fill the line. **JetBrains Mono** for code, ids and file names.
+  use that axis. `fitWord()` widens "Done" and narrows "Research + Strategy"
+  while leaving space for the approval ring and result sheet. **JetBrains Mono** for code, ids and file names.
 - `.headline` for the one title in a panel, 24px for dialog titles, 17px body text
   on the stage, 15px controls, 13px in Details. Fields are 16px on phones, or iOS
   zooms in on focus.
 - Sentence case and plain words. Buttons say what they do: "Deny and skip it",
-  "Watch it again".
+  "Watch it again". Errors say what went wrong and what to do next; model names and
+  status codes go to the server log.
+- Times are relative in lists ("5 min ago"), with the full date as the title.
+  Never show an id where there is a name.
+- Text that is still being written reads as text: `lib/plain.ts` holds back half a
+  table row and any loose Markdown.
 
 ## Screens
 
@@ -86,7 +97,12 @@ before the first paint.
 | Agents | A carousel with one agent per screen; settings open beside it |
 | Workspaces, Tools, Logs, not found | `StagePage`: word, particles that show real data, one line, one action, the list |
 
-On `StagePage` the particles are the page's numbers. Workspaces shows a planet for
+`HomeOrbit` draws the light, waves and rings. The stage measures the same
+element to place the animated globe. Keep the examples in a single row on
+wide screens and stack them when the form is narrow. Keep the connection
+status below the prompt even on short screens. Reconnect keeps the draft.
+
+On `StagePage` the particles illustrate the data when available. Workspaces shows a planet for
 each recent workspace, sized by its tokens. Logs shows a column for each run, tall
 if it took long and coral if it failed.
 
@@ -112,6 +128,10 @@ each beat its part of one GSAP timeline.
 | Done | Done | The core opens into the sheet your result is on | Violet |
 | Stopped, failed | Stopped, Failed | They drop to the floor | Neutral |
 
+While agents work in parallel, the panel stays with one until it is done
+(`useFollowed`); the chips switch. While it searches, the panel lists the searches.
+A failed run offers **Try again** first, and a stopped one **Start again**.
+
 To add a beat: extend `buildStory`, then `append` and `leave` in the stage. Use
 `tween()` there rather than `gsap.to`, so that it also plays backwards.
 
@@ -127,18 +147,34 @@ React lays out the page and marks spots with `data-anchor` (`hub`, `ring`, `shee
 `icon`, `room`). The stage measures those and aims the points at them, so never
 position particles by hand. A panel beside the page calls `stage.room()`.
 
+- Giant words start at the left edge, in line with the text below them.
+- **Details** beside the run shows the result, so the result sheet steps back while
+  it is open, and agent names on the orbit go when there is no room for them.
+- Text that grows has a height in whole lines (`lh`), so no line is cut in half.
+  Where space is short, drop a level (the tasks in the plan, the step names on the
+  timeline) before making text smaller.
+
 ## Motion rules
 
 - Motion explains something. Only the particles drift on their own, and the command
   palette can hold them still.
 - Animate transform, opacity, clip-path and shader uniforms only.
-- The first paint never waits for a script: the start screen's word and question are
-  in the server's HTML, at the size the script works out.
+- The server renders the orbit and question before the stage starts. On screens
+  up to 480px high, the prompt takes the space of the illustration.
 - **Reduced motion**: no drift, no flights. Words and colours fade, and points are
-  simply in their next place.
+  simply in their next place. A frame is only drawn when it differs from the last
+  one, so anything new that a frame depends on belongs in `signature`.
+- The launch letters are violet on a light page and white on a dark one.
 - **No WebGL** (`html.no-gl`): words, colours and text still tell the run. The ring
   is drawn in CSS and agents show their icon.
 - A slow GPU gets fewer pixels first, then every other frame.
+
+## Focus
+
+- A sheet or dialog opens with focus on its `[data-autofocus]` element, and gives it
+  back when it closes.
+- When a step ends, its buttons go with it. `RunScreen` then takes the focus, so the
+  next Tab reaches the next step's button and not the top of the page.
 
 ## Before merging a UI change
 

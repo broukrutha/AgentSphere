@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from core.common import AgentResult
-from core.state import WorkspaceState
+from core.state import WorkspaceState, is_skipped
 
 # Agents whose output is real files. Everything else is saved as <agent>.md.
 CODE_AGENTS = {"coder", "designer_architect"}
@@ -161,7 +161,7 @@ def _render(name: str, lang: str, content: str) -> str:
 def _deliverables(agent: str, output: str):
     """Returns ([(raw_name|None, lang, content)], truncated)."""
     text = (output or "").strip()
-    if not text or text.startswith("[Skipped"):
+    if not text or is_skipped(text):
         return [], False
 
     blocks = _parse_blocks(text)

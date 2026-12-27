@@ -252,7 +252,7 @@ def test_failure_on_every_model_becomes_agent_execution_error(monkeypatch, fake_
     monkeypatch.setenv("LLM_MAX_RETRIES", "0")
     for provider in fake_providers.values():
         provider.script = lambda model_id, req: LLMError("503 upstream", kind="unavailable", status=503)
-    with pytest.raises(common.AgentExecutionError, match="Every model failed"):
+    with pytest.raises(common.AgentExecutionError, match="The models are unavailable right now"):
         run_tools([])
 
 

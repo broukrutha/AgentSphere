@@ -12,7 +12,7 @@ except ImportError:  # older LangGraph versions
     from langgraph.errors import GraphInterrupt as GraphBubbleUp
 
 from core import events
-from core.state import WorkspaceState, RESET
+from core.state import WorkspaceState, RESET, SKIPPED_BY_REVIEWER
 from core.common import AgentExecutionError
 from core.orchestrator import (
     run_orchestrator,
@@ -154,6 +154,7 @@ def router_node(state: WorkspaceState):
         return {
             "next_agent": "merger",
             "execution_queue": queue,
+            "denied": [],
             "event_logs": ["Router: queue empty, routing to merger."],
         }
 
@@ -169,6 +170,7 @@ def router_node(state: WorkspaceState):
     return {
         "next_agent": next_step,
         "execution_queue": queue,
+        "denied": [],
         "event_logs": [log_msg],
     }
 
@@ -177,6 +179,13 @@ def _make_specialist_node(agent_name: str, run_fn):
     """Wrap a registered specialist and normalize failures."""
 
     async def _node(state: WorkspaceState):
+        # Denied before it started: the step goes on without it.
+        if agent_name in (state.get("denied") or []):
+            return {
+                "specialist_output": [SKIPPED_BY_REVIEWER],
+                "specialist_name": [agent_name],
+                "event_logs": [f"Specialist '{agent_name}' was skipped: denied by reviewer."],
+            }
         config_token = None
         model_name = None
         temperature = None

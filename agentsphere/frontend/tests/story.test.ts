@@ -11,7 +11,7 @@ const node = (id: string, status: NodeStatus, extra: Partial<AgentTimelineNode> 
 });
 const waiting = (id: string, extra: Partial<AgentTimelineNode> = {}) => node(id, "pending", { owner: "Reviewer", gated: true, ...extra });
 const PLAN: ExecutionPlan = [["web_researcher", "strategist"], "coder", "qa_reviewer"];
-const running = { asks: [] as Ask[], merging: false, phase: "running" as const, finished: false };
+const running = { asks: [] as Ask[], merging: false, phase: "running" as const };
 const keys = (beats: { key: string }[]) => beats.map(({ key }) => key);
 
 describe("stepsOf", () => {
@@ -95,9 +95,24 @@ describe("buildStory", () => {
     expect(keys(buildStory({ ...running, steps: second, asks }))).toEqual(["plan", "ask-0-0", "ask-0-1"]);
   });
 
+  it("leaves an agent you denied out of its step's word", () => {
+    const steps = stepsOf([node("coder", "skipped"), node("strategist", "running")], [["coder", "strategist"]]);
+    const asks: Ask[] = [{ step: 0, ids: ["coder"], during: false, decision: "deny", cleared: true, asked: 1 }];
+    const last = buildStory({ ...running, steps, asks }).pop();
+    expect(last).toMatchObject({ kind: "step", ids: ["strategist"], word: "Strategy" });
+  });
+
+  it("goes straight from an open question to the end when the run is stopped", () => {
+    const asking = stepsOf([node("coder", "pending", { owner: "Reviewer", gated: true, asked: 1 })], ["coder"]);
+    const stopped = stepsOf([node("coder", "cancelled")], ["coder"]);
+    const asks = trackAsks(trackAsks([], asking, []), stopped, asking);
+    expect(asks[0]).toMatchObject({ cleared: true, decision: undefined });
+    expect(keys(buildStory({ ...running, steps: stopped, asks, phase: "cancelled" }))).toEqual(["plan", "ask-0-0", "end"]);
+  });
+
   it("tells a saved run whole", () => {
     const steps = stepsOf([node("coder", "completed")], ["coder"]);
-    expect(keys(buildStory({ steps, asks: [], merging: false, phase: "idle", finished: true }))).toEqual(["plan", "step-0-0", "merge", "end"]);
+    expect(keys(buildStory({ steps, asks: [], merging: true, phase: "completed" }))).toEqual(["plan", "step-0-0", "merge", "end"]);
   });
 
   it("ends a stopped or failed run where it was", () => {

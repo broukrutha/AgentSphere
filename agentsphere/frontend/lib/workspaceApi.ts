@@ -6,8 +6,18 @@ export interface SavedWorkspace {
   thread_id: string;
   name?: string | null;
   created_at: string | null;
+  /** When it last ran or was renamed. */
+  updated_at?: string | null;
   tokens: number;
   completed: boolean;
+  status?: "new" | "running" | "in_progress" | "completed";
+}
+
+/** A workspace's state in words, and the colour of its label. */
+export function workspaceStatus({ status, completed }: SavedWorkspace): { label: string; tone: "idle" | "running" | "success" } {
+  if (status === "running") return { label: "Working now", tone: "running" };
+  if (completed) return { label: "Completed", tone: "success" };
+  return { label: status === "new" ? "Not started" : "Not finished", tone: "idle" };
 }
 
 export const UNTITLED = "Untitled Workspace";
@@ -39,11 +49,11 @@ export function mergeRecent(known: Workspace[], saved: SavedWorkspace[], activeI
     ...saved.map((ws) => ({
       id: ws.thread_id,
       name: ws.name || names.get(ws.thread_id) || UNTITLED,
-      createdAt: ws.created_at ? Date.parse(ws.created_at) : 0,
+      usedAt: ws.status === "new" ? 0 : Date.parse(ws.updated_at ?? ws.created_at ?? "") || 0,
     })),
   ];
   const active = all.find((ws) => ws.id === activeId);
-  if (!active) return [{ id: activeId, name: UNTITLED, createdAt: 0 }, ...all].slice(0, MAX_RECENT);
+  if (!active) return [{ id: activeId, name: UNTITLED, usedAt: 0 }, ...all].slice(0, MAX_RECENT);
   const recent = all.slice(0, MAX_RECENT);
   return recent.includes(active) ? recent : [...recent.slice(0, -1), active];
 }

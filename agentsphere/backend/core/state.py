@@ -17,6 +17,14 @@ from typing import TypedDict, Annotated, List, Union
 
 RESET = "__RESET__"
 
+# What a step you denied leaves behind instead of an output.
+SKIPPED_PREFIX = "[Skipped"
+SKIPPED_BY_REVIEWER = f"{SKIPPED_PREFIX} — denied by reviewer before execution]"
+
+
+def is_skipped(output) -> bool:
+    return str(output or "").startswith(SKIPPED_PREFIX)
+
 
 def reset_or_append(existing: List, new: List) -> List:
     """List reducer. If `new` starts with the RESET sentinel, replace the
@@ -48,6 +56,9 @@ class WorkspaceState(TypedDict):
 
     # Set by router_node. Can be a single agent string or a list of parallel agents.
     next_agent: Union[str, List[str]]
+
+    # Agents of the current step the reviewer denied; the router clears it.
+    denied: List[str]
 
     orchestrator_reasoning: str
 

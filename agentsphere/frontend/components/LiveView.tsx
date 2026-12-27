@@ -7,14 +7,16 @@ import type { AgentTimelineNode, NodeStatus } from "@/lib/types";
 import type { LlmHealth } from "@/lib/health";
 import { agentLabel, baseAgentId } from "@/lib/agents";
 import {
+  activityOf,
   formatDuration,
   linkCitations,
-  prettyActivity,
   type LiveNode,
   type LiveRun,
   type SourceRef,
 } from "@/lib/liveRun";
+import { useFollowed } from "@/hooks/useFollowed";
 import { useNow } from "@/hooks/useTicker";
+import { withoutHalfTable } from "@/lib/plain";
 import { EASE, MOTION_OK, gsap, useGSAP } from "@/lib/motion";
 import { onTabKeys } from "@/lib/tabs";
 import AgentIcon from "./AgentIcon";
@@ -202,12 +204,8 @@ export default function LiveView({ live, timeline, results, health }: LiveViewPr
   const steps = timeline.filter((n) => n.status !== "idle");
   const running = steps.filter((n) => n.status === "running");
 
-  // Follow the step writing right now unless the user picked one.
-  const followed =
-    (live.focus &&
-      steps.find((n) => baseAgentId(n.id) === baseAgentId(live.focus!) && n.status === "running")?.id) ??
-    running[0]?.id ??
-    steps[steps.length - 1]?.id;
+  // Follow a step that is working unless the user picked one.
+  const followed = useFollowed(running.map((n) => n.id), live.focus) ?? steps[steps.length - 1]?.id;
   const selected = pinned && steps.some((n) => n.id === pinned) ? pinned : followed;
   const node = selected ? liveOf(live, selected) : undefined;
   const step = steps.find((n) => n.id === selected);
@@ -217,7 +215,10 @@ export default function LiveView({ live, timeline, results, health }: LiveViewPr
   // A finished step's live text is cleared; show its final output instead.
   const rawText = node?.text || (selected ? results[selected] ?? results[baseAgentId(selected)] ?? "" : "");
   const text = useDeferredValue(rawText);
-  const shown = useMemo(() => linkCitations(text, node?.sources ?? []), [text, node?.sources]);
+  const shown = useMemo(
+    () => linkCitations(isLive ? withoutHalfTable(text) : text, node?.sources ?? []),
+    [text, isLive, node?.sources]
+  );
 
   const now = useNow(isLive);
   const elapsed = !node?.startedAt
@@ -245,7 +246,7 @@ export default function LiveView({ live, timeline, results, health }: LiveViewPr
   if (steps.length === 0) return <EmptyLive health={health} />;
 
   const doing = isLive
-    ? prettyActivity(node?.activity) ?? "Thinking"
+    ? activityOf(node)
     : status === "completed"
       ? "Done"
       : status === "pending"

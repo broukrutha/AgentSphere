@@ -7,6 +7,7 @@
 
 const ENDED_EARLY: Record<string, string | undefined> = { cancelled: "Stopped", error: "Failed", skipped: "Skipped" };
 
+/** "busy" is only ever an answer to something you sent, never a phase. */
 export type RunPhase = "idle" | "running" | "paused" | "completed" | "cancelled" | "error";
 
 export interface SourceRef {
@@ -102,25 +103,27 @@ export function liveReducer(state: LiveRun, msg: Msg): LiveRun {
 
   switch (msg.type) {
     case "RUN_STATUS": {
-      const status = str(msg.status) as RunPhase | undefined;
+      const status = str(msg.status) as RunPhase | "busy" | undefined;
       if (!status) return state;
       if (status === "running") {
         // A fresh run starts clean; a resumed one keeps what it has.
         // The orchestrator is announced just before this message, so nodes
         // already running are kept.
-        const fresh = msg.resume !== true && !msg.replay;
+        const fresh = msg.resume !== true;
         const running = Object.fromEntries(
           Object.entries(state.nodes).filter(([, n]) => n.startedAt && !n.endedAt)
         );
         return {
           ...(fresh ? { ...initialLiveRun, nodes: running } : state),
           phase: "running",
-          startedAt: num(msg.started_at) ?? (fresh ? ts : state.startedAt ?? ts),
+          // A run that waited for you goes on counting where it left off.
+          startedAt: ts - (num(msg.elapsed_ms) ?? 0),
           elapsedMs: undefined,
           message: undefined,
           failedNode: undefined,
         };
       }
+      if (status === "busy") return state;
       if (status === "idle") {
         return state.phase === "running" ? { ...state, phase: "idle" } : state;
       }
@@ -258,13 +261,30 @@ export function shortModel(model: string | undefined): string {
   return id.split("/").pop() ?? id;
 }
 
+/** The numbered list that research ends with: `1. [Title](https://…) (site)`. */
+export function sourcesIn(markdown: string): SourceRef[] {
+  const heading = [...markdown.matchAll(/^#{1,3}[ \t]*Sources[ \t]*$/gim)].pop();
+  if (!heading) return [];
+  const list = markdown.slice(heading.index + heading[0].length).split(/^#{1,3}[ \t]/m)[0];
+  return [...list.matchAll(/^(\d{1,3})\.[ \t]+\[(.*)\]\((https?:\/\/\S+)\)/gm)].map(([, id, title, url]) => ({
+    id: Number(id),
+    title,
+    url,
+    domain: url.split("/")[2],
+  }));
+}
+
 /**
- * Make [n] citation markers clickable by pointing them at their source.
+ * Make [n] citation markers clickable by pointing them at their source. A
+ * finished text brings its own list of sources, which is the right one for its
+ * numbers and is still there after a reload; until then `found` stands in.
  * Markers inside code (fenced or inline) are left alone, as are numbers
  * with no matching source and existing markdown links like [1](url).
  */
-export function linkCitations(markdown: string, sources: SourceRef[]): string {
-  if (!markdown || sources.length === 0) return markdown;
+export function linkCitations(markdown: string, found: SourceRef[]): string {
+  const own = sourcesIn(markdown);
+  const sources = own.length > 0 ? own : found;
+  if (sources.length === 0) return markdown;
   const byId = new Map(sources.map((s) => [s.id, s]));
   return markdown
     .split(/(```[\s\S]*?```|`[^`\n]*`)/g)
@@ -316,4 +336,14 @@ export function activeStep(
 export function prettyActivity(text: string | undefined): string | undefined {
   if (!text) return text;
   return text.replace(/\b(?:groq|gemini):(\S+)/gi, (_, id: string) => id.split("/").pop() ?? id);
+}
+
+/** What an agent is doing, in a word or a line. */
+export function activityOf(node: LiveNode | undefined): string {
+  if (!node) return "Starting";
+  // Which model answers is in the badge beside it, the searches are listed below.
+  if (node.text) return "Writing";
+  if (node.searches.some(({ status }) => status === "running")) return "Searching the web";
+  if (node.phase === "model") return "Thinking";
+  return prettyActivity(node.activity) ?? "Thinking";
 }

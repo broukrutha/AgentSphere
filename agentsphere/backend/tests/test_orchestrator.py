@@ -137,5 +137,5 @@ def test_run_orchestrator_failure_is_an_agent_error(fake_providers, monkeypatch)
     monkeypatch.setenv("LLM_MAX_RETRIES", "0")
     for provider in fake_providers.values():
         provider.script = lambda model_id, req: LLMError("bad key", kind="auth", status=401)
-    with pytest.raises(AgentExecutionError, match="Every model failed"):
+    with pytest.raises(AgentExecutionError, match="No model accepted its API key"):
         asyncio.run(run_orchestrator("hi", "", None, None))

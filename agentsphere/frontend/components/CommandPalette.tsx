@@ -22,7 +22,8 @@ import { agentLabel, agentRole } from "@/lib/agents";
 import { filterCommands, type Command } from "@/lib/commands";
 import { isCalm, onCalm, setCalm } from "@/lib/stage/store";
 import { setTheme, useTheme } from "@/lib/theme";
-import { UNTITLED, listWorkspaces, type SavedWorkspace } from "@/lib/workspaceApi";
+import { timeAgo } from "@/lib/time";
+import { UNTITLED, listWorkspaces, workspaceStatus, type SavedWorkspace } from "@/lib/workspaceApi";
 
 interface PaletteCommand extends Command {
   icon: ReactNode;
@@ -94,7 +95,7 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
         id: `w-${ws.thread_id}`,
         group: "Workspaces",
         title: ws.name || UNTITLED,
-        hint: ws.completed ? "Completed" : "In progress",
+        hint: [workspaceStatus(ws).label, timeAgo(ws.updated_at ?? ws.created_at ?? "")].filter(Boolean).join(" · "),
         keywords: ws.thread_id,
         icon: <LayoutGrid size={15} />,
         run: go(`/workspace/${encodeURIComponent(ws.thread_id)}`),
@@ -159,7 +160,7 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
             setIndex(0);
           }}
           onKeyDown={onKeyDown}
-          placeholder="Search pages, workspaces, agents, actions…"
+          placeholder="Search or jump to…"
           className="h-[52px] min-w-0 flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-ink-muted focus-visible:outline-none"
         />
         <span className="kbd" aria-hidden>
@@ -167,7 +168,7 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
         </span>
       </div>
 
-      <div ref={listRef} id={listId} role="listbox" aria-label="Results" className="max-h-[min(420px,55dvh)] overflow-y-auto p-2">
+      <div ref={listRef} id={listId} role="listbox" aria-label="Results" className="fade-end max-h-[min(460px,58dvh)] scroll-py-8 overflow-y-auto p-2 pb-6">
         {results.map((command, i) => {
           const selected = command.id === active?.id;
           const startsGroup = command.group !== results[i - 1]?.group;

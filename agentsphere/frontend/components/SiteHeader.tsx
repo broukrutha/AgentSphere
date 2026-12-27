@@ -35,13 +35,13 @@ export default function SiteHeader() {
   const pathname = usePathname();
   return (
     <header className="site-head">
-      <Link href="/" aria-label="AgentSphere, to the current run" className="head-item">
-        <Logo />
+      <Link href="/" aria-label="AgentSphere, to the current run" className="head-item head-brand">
+        <Logo size={32} />
         <span className="max-md:hidden">AgentSphere</span>
       </Link>
       <div id={SLOT} className="flex min-w-0 flex-1 items-center gap-1" />
 
-      <nav aria-label="Main" className="flex items-center gap-1 max-[1000px]:hidden">
+      <nav aria-label="Main" className="head-nav flex items-center gap-1 max-[1000px]:hidden">
         {LINKS.map(({ href, label }) => (
           <Link key={href} href={href} aria-current={isCurrent(href, pathname) ? "page" : undefined} className="head-item head-link">
             {label}
@@ -53,11 +53,12 @@ export default function SiteHeader() {
         onClick={openPalette}
         aria-haspopup="dialog"
         aria-keyshortcuts="Meta+K Control+K"
-        aria-label="Search or jump to"
         title="Search or jump to (Ctrl K)"
-        className="head-item"
+        className="head-item head-search"
       >
-        <Search size={19} strokeWidth={2.2} aria-hidden />
+        <Search size={18} aria-hidden />
+        <span className="sr-only">Search or jump to</span>
+        <kbd className="max-xl:hidden">Ctrl K</kbd>
       </button>
       <ThemeToggle className="head-item max-sm:hidden" />
       <MobileMenu pathname={pathname} />

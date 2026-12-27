@@ -150,7 +150,7 @@ def test_workspace_lifecycle(client, fake_llm):
     assert client.put(f"/workspace/{wid}/name", json={"name": "Lifecycle"}).status_code == 200
     assert client.get(f"/workspace/{wid}/name").json()["name"] == "Lifecycle"
     listed = {w["thread_id"]: w for w in client.get("/workspaces").json()["workspaces"]}
-    assert listed[wid]["status"] == "in_progress"
+    assert listed[wid]["status"] == "new" and listed[wid]["updated_at"]
 
     # A named workspace can be duplicated before its first run.
     copy = client.post(f"/workspace/{wid}/duplicate").json()["workspace_id"]
@@ -165,6 +165,7 @@ def test_workspace_lifecycle(client, fake_llm):
 
     listed = {w["thread_id"]: w for w in client.get("/workspaces").json()["workspaces"]}
     assert listed[wid]["status"] == "completed" and listed[wid]["tokens"] == 12 * 7
+    assert next(iter(listed)) == wid        # the one that ran last comes first
 
     state = client.get(f"/workspace/{wid}/state").json()
     assert "### app.py" in state["values"]["final_artifact"]
@@ -174,6 +175,9 @@ def test_workspace_lifecycle(client, fake_llm):
     agents_logged = {item["agent_name"] for item in logs["items"]}
     assert {"orchestrator", "web_researcher", "coder", "qa_reviewer", "merger"} <= agents_logged
     assert all(item["success"] for item in logs["items"])
+    assert {item["workspace_name"] for item in logs["items"]} == {"Lifecycle"}
+    found = client.get("/logs", params={"search": "web researcher", "page_size": 100}).json()["items"]
+    assert any(item["workspace_id"] == wid for item in found)      # names as the page shows them
 
     for workspace in (wid, copy):
         assert client.delete(f"/workspace/{workspace}").json()["status"] == "deleted"
