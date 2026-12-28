@@ -101,3 +101,11 @@ describe("stripCodeFence", () => {
     expect(stripCodeFence("intro\n```ts\nx\n```")).toBe("intro\n```ts\nx\n```");
   });
 });
+
+it("keeps inner fences and empty files intact in saved results", () => {
+  const doc = ["# Setup", F + "sh", "npm ci", F, "Next steps"].join("\n");
+  const outer = F + "`";
+  const result = ["### README.md", outer + "markdown", doc, outer, "", "### empty.py", F + "python", "", F].join("\n");
+  expect(parseFinalArtifact(result).map((file) => file.content)).toEqual([doc, ""]);
+  expect(artifactProse(result)).toBe("");
+});

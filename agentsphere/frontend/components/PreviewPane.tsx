@@ -19,7 +19,7 @@ export default function PreviewPane({ files }: { files: PreviewFile[] }) {
   const kind: Kind = current ? kindOf(current) : "none";
 
   const htmlDoc = useMemo(
-    () => (kind === "html" && current ? inlineAssets(current.content, files) : ""),
+    () => (kind === "html" && current ? inlineAssets(current.content, files, current.path) : ""),
     [kind, current, files]
   );
 
@@ -76,10 +76,11 @@ export default function PreviewPane({ files }: { files: PreviewFile[] }) {
         {kind === "csv" && (
           <div className="h-full overflow-auto rounded-[10px] border border-line" tabIndex={0} role="region" aria-label={current.path}>
             {(() => {
-              const rows = parseCsv(current.content, ext(current.path) === "tsv" ? "\t" : ",").slice(0, 500);
-              const [head, ...body] = rows;
+              const rows = parseCsv(current.content, ext(current.path) === "tsv" ? "\t" : ",", 501);
+              const [head, ...body] = rows.slice(0, 500);
               return (
                 <table className="w-full text-left text-xs">
+                  {rows.length > 500 && <caption className="p-2 text-left text-ink-muted">Preview limited to the first 500 rows. Export for the full file.</caption>}
                   <thead className="sticky top-0 bg-surface-sunken text-ink-soft">
                     <tr>
                       {(head ?? []).map((cell, i) => (

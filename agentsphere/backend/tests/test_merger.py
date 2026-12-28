@@ -61,13 +61,19 @@ def test_modifier_mode_keeps_untouched_files_and_replaces_revised_ones():
     assert "keep me" in artifact
 
 
-def test_markdown_inner_fences_are_softened():
+def test_markdown_inner_fences_survive_a_refinement():
     prose = f"Use this:\n\n{FENCE}bash\nnpm run dev\n{FENCE}\n"
     artifact = merge({"specialist_name": ["communications"], "specialist_output": [prose]})
-    body = artifact.split(f"{FENCE}markdown\n", 1)[1]
-    assert "~~~bash" in body
-    # Only the closing fence of the outer block remains as backticks.
-    assert body.count(FENCE) == 1
+    assert f"{FENCE}`markdown" in artifact
+    assert prose.strip() in artifact
+    assert merge({"mode": "modifier", "base_artifact": artifact}) == artifact
+
+
+def test_project_files_keep_empty_files_and_extensionless_build_files():
+    code = f"### Dockerfile\n{FENCE}dockerfile\nFROM scratch\n{FENCE}\n### src/__init__.py\n{FENCE}python\n{FENCE}"
+    result = merge({"specialist_name": ["coder"], "specialist_output": [code]})
+    assert "### Dockerfile" in result and "### src/__init__.py" in result
+    assert merge({"mode": "modifier", "base_artifact": result}) == result
 
 
 def test_unclosed_code_block_is_flagged_truncated():

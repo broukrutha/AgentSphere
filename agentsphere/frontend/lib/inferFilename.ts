@@ -50,15 +50,15 @@ export interface ArtifactFile {
   language: string;
 }
 
-const FILE_BLOCK = /^### ([^\r\n]+)\r?\n```([^\r\n]*)\r?\n([\s\S]*?)\r?\n```\s*$/gm;
+const FILE_BLOCK = /^### ([^\r\n]+)\r?\n(`{3,})([^`\r\n]*)\r?\n([\s\S]*?)\r?\n\2[ \t]*\r?$/gm;
 
 /** Parse the strict ### filename + fenced block format emitted by the merger. */
 export function parseFinalArtifact(artifact: string): ArtifactFile[] {
   const files: ArtifactFile[] = [];
   for (const match of artifact.matchAll(FILE_BLOCK)) {
     const path = match[1].trim().replace(/\\/g, "/");
-    if (!path || path.startsWith("/") || path.split("/").some((part) => part === "..")) continue;
-    files.push({ path, content: match[3], language: match[2].trim() || "text" });
+    if (!path || /^[a-z]:/i.test(path) || path.includes("\0") || path.split("/").some((part) => !part || part === ".." || part === ".")) continue;
+    files.push({ path, content: match[4], language: match[3].trim() || "text" });
   }
   return files;
 }

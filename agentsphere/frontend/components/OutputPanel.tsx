@@ -72,7 +72,7 @@ interface Tab {
 const LIVE = "live";
 const GRAPH = "graph";
 const FINAL = "final";
-const VISUAL = new Set(["html", "svg", "csv"]);
+const VISUAL = new Set(["html", "svg", "csv", "json"]);
 
 export default function OutputPanel({
   specialistResults,

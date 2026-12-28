@@ -63,3 +63,18 @@ describe("parseCsv", () => {
     expect(parseCsv("", ",")).toEqual([]);
   });
 });
+
+it("resolves nested page assets without mixing unrelated directories", () => {
+  const files = [file("admin/style.css", "admin"), file("shop/style.css", "shop"), file("app.js", "root")];
+  const html = '<link href="./style.css?v=1"><script src="../app.js"></script>';
+  const rendered = inlineAssets(html, files, "shop/index.html");
+  expect(rendered).toContain("shop");
+  expect(rendered).toContain("root");
+  expect(rendered).not.toContain("admin");
+  expect(resolve(files, "style.css")).toBeUndefined();
+  expect(resolve(files, "../../app.js", "shop/index.html")).toBeUndefined();
+});
+
+it("stops parsing a CSV preview at the requested number of complete rows", () => {
+  expect(parseCsv('a,b\n1,"two\nlines"\n2,rest', ",", 2)).toEqual([["a", "b"], ["1", "two\nlines"]]);
+});
