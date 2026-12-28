@@ -46,6 +46,9 @@ interface ComposerProps {
   onReconnect: () => void;
   health: LlmHealth | null;
   fileCount: number;
+  selectedCount: number;
+  overLimit: boolean;
+  attaching: boolean;
   onAttach: (files: File[]) => void;
   onShowFiles: () => void;
   /** Goes back to the run this workspace already has. */
@@ -54,7 +57,7 @@ interface ComposerProps {
 
 /** The start screen: one question, one field. */
 const Composer = forwardRef<HTMLElement, ComposerProps>(function Composer(
-  { waiting, onRun, refineTargets, draft, connection, onReconnect, health, fileCount, onAttach, onShowFiles, onBack },
+  { waiting, onRun, refineTargets, draft, connection, onReconnect, health, fileCount, selectedCount, overLimit, attaching, onAttach, onShowFiles, onBack },
   ref
 ) {
   const [value, setValue] = useState(draft?.text ?? "");
@@ -84,7 +87,7 @@ const Composer = forwardRef<HTMLElement, ComposerProps>(function Composer(
 
   const ready = health?.providers.filter((provider) => provider.configured).map((provider) => provider.name) ?? [];
   const missing = health?.ready === false;
-  const canRun = !waiting && value.trim() !== "" && connection === "connected" && !missing;
+  const canRun = !attaching && !overLimit && !waiting && value.trim() !== "" && connection === "connected" && !missing;
   const submit = () => {
     if (canRun) onRun(value.trim(), target || undefined);
   };
@@ -168,8 +171,8 @@ const Composer = forwardRef<HTMLElement, ComposerProps>(function Composer(
             </label>
             {fileCount > 0 && (
               <button type="button" className="prompt-tool file-count" onClick={onShowFiles} aria-haspopup="dialog">
-                <span className="sr-only">Agents will read </span>
-                {fileCount} {fileCount === 1 ? "file" : "files"}
+                <span className="sr-only">Manage files. Agents will read </span>
+                {selectedCount === fileCount ? fileCount : `${selectedCount}/${fileCount}`} {fileCount === 1 ? "file" : "files"}
               </button>
             )}
             <span id="prompt-hint" className="prompt-hint">
@@ -180,6 +183,15 @@ const Composer = forwardRef<HTMLElement, ComposerProps>(function Composer(
             </button>
           </div>
         </div>
+
+        {attaching ? (
+          <p className="mt-3 text-sm text-ink-muted" role="status">Reading attachments…</p>
+        ) : overLimit && (
+          <p className="mt-3 text-sm font-medium text-status-error-fg" role="alert">
+            The selected files exceed the 300,000 character limit.{" "}
+            <button type="button" onClick={onShowFiles} className="underline underline-offset-2">Choose fewer files</button>
+          </p>
+        )}
 
         {refineTargets.length > 0 ? (
           <div className="chips" role="group" aria-label="Which agents run">

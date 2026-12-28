@@ -58,4 +58,7 @@ export interface WorkspaceEntry {
   kind: "file" | "folder";
   size?: number;
   content?: string;
+  excluded?: boolean;
+  unavailable?: string;
+  generated?: boolean;
 }

@@ -31,7 +31,7 @@ import {
   nameFromPrompt,
   saveWorkspaceName,
 } from "@/lib/workspaceApi";
-import { addEntries, addGenerated, fileContextOf, readFiles } from "@/lib/workspaceFiles";
+import { addEntries, addGenerated, fileContextOf, fileSelection, readFiles } from "@/lib/workspaceFiles";
 
 // An empty workspace needs none of these.
 const RunScreen = dynamic(() => import("@/components/run/RunScreen"), { ssr: false });
@@ -66,6 +66,7 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
   const [activeId, setActiveId] = useState(initialWorkspaceId ?? "");
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [entries, setEntries] = useState<Record<string, WorkspaceEntry[]>>({});
+  const [imports, setImports] = useState<Record<string, number>>({});
   const [openedFile, setOpenedFile] = useState<WorkspaceEntry | null>(null);
 
   const [creating, setCreating] = useState(false);
@@ -111,6 +112,8 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
   const health = useLlmHealth(connectionStatus === "connected");
 
   const files = entries[activeId] ?? NO_ENTRIES;
+  const selection = useMemo(() => fileSelection(files), [files]);
+  const attaching = (imports[activeId] ?? 0) > 0;
   const artifactFiles = useMemo(() => parseFinalArtifact(artifact), [artifact]);
   const active = workspaces.find((ws) => ws.id === activeId);
   const workspaceName = active?.name ?? UNTITLED;
@@ -151,9 +154,9 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
 
   // Files a finished run wrote join the workspace's files.
   useEffect(() => {
-    if (!activeId || !isFinalReady || artifactFiles.length === 0) return;
+    if (!stateLoaded || !isFinalReady || artifactFiles.length === 0) return;
     setEntries((all) => ({ ...all, [activeId]: addGenerated(all[activeId] ?? [], artifactFiles) }));
-  }, [activeId, artifactFiles, isFinalReady]);
+  }, [activeId, stateLoaded, artifactFiles, isFinalReady]);
 
   const { beats, steps, answer } = useStory(run.key, session);
   const hasRun = timeline.length > 0 || isRunning;
@@ -251,6 +254,7 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
   };
 
   const start = (prompt: string, target?: string) => {
+    if (attaching || selection.overLimit || !stateLoaded) return;
     if (!sendPrompt(prompt, fileContextOf(files), target ? "modifier" : "creator", target ?? "")) return;
     const stage = getStage();
     if (stage && composer.current) {
@@ -285,12 +289,23 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
   };
 
   const importFiles = async (picked: File[]) => {
-    const added = await readFiles(picked);
-    setEntries((all) => ({ ...all, [activeId]: addEntries(all[activeId] ?? [], added) }));
-    const unread = added.filter((entry) => entry.content === undefined).length;
-    if (unread > 0) {
-      toast(`${unread} of ${added.length} files ${unread === 1 ? "is" : "are"} not text, so agents cannot read ${unread === 1 ? "it" : "them"}.`);
+    setImports((all) => ({ ...all, [activeId]: (all[activeId] ?? 0) + 1 }));
+    let added: WorkspaceEntry[];
+    try {
+      added = await readFiles(picked);
+    } catch {
+      toast("Could not attach the files. Try again.", "error");
+      return;
+    } finally {
+      setImports((all) => ({ ...all, [activeId]: all[activeId] - 1 }));
     }
+    setEntries((all) => ({ ...all, [activeId]: addEntries(all[activeId] ?? [], added) }));
+    const skipped = added.filter((entry) => !entry.content || entry.excluded).length;
+    if (skipped) toast("Some files were left out. Review the selection in Files.");
+  };
+
+  const changeFiles = (update: (now: WorkspaceEntry[]) => WorkspaceEntry[]) => {
+    setEntries((all) => ({ ...all, [activeId]: update(all[activeId] ?? []) }));
   };
 
   const swapSide = () => {
@@ -338,6 +353,7 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
         />
       ) : (
         <Composer
+          key={activeId}
           ref={composer}
           waiting={screen === "waiting"}
           onRun={start}
@@ -346,7 +362,10 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
           connection={connectionStatus}
           onReconnect={reconnect}
           health={health}
-          fileCount={files.filter((file) => file.content).length}
+          fileCount={files.length}
+          selectedCount={selection.count}
+          overLimit={selection.overLimit}
+          attaching={attaching}
           onAttach={(picked) => void importFiles(picked)}
           onShowFiles={() => setFilesOpen(true)}
           onBack={composing && hasRun ? () => setComposing(false) : undefined}
@@ -370,9 +389,17 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
             setConfirmOpen(true);
           }}
           entries={files}
+          selection={selection}
+          onToggleFile={(id) => changeFiles((now) => now.map((file) =>
+            file.id === id ? { ...file, excluded: !file.excluded } : file))}
+          onRemoveFile={(id) => {
+            changeFiles((now) => now.filter((file) => file.id !== id));
+            if (openedFile?.id === id) setOpenedFile(null);
+          }}
           onImportFiles={(picked) => void importFiles(picked)}
           onOpenFile={(entry) => {
             // A new object, so opening the same file twice shows it twice.
+            setRequest(null);
             setOpenedFile({ ...entry });
             setFilesOpen(false);
             setReading(false);

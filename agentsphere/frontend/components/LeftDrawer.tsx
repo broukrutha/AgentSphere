@@ -3,7 +3,6 @@
 import { useRef, type ChangeEvent } from "react";
 import {
   BookOpen,
-  FileText,
   FileUp,
   LifeBuoy,
   PackageOpen,
@@ -12,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { useStaggerIn } from "@/hooks/useMotion";
+import { MAX_FILE_CONTEXT_CHARS, type fileSelection } from "@/lib/workspaceFiles";
 import { timeAgo } from "@/lib/time";
 import type { Workspace, WorkspaceEntry } from "@/lib/types";
 
@@ -22,6 +22,9 @@ interface LeftDrawerProps {
   onNewWorkspace: () => void;
   onDeleteWorkspace: (workspace: Workspace) => void;
   entries: WorkspaceEntry[];
+  selection: ReturnType<typeof fileSelection>;
+  onToggleFile: (id: string) => void;
+  onRemoveFile: (id: string) => void;
   onImportFiles: (files: File[]) => void;
   onOpenFile: (entry: WorkspaceEntry) => void;
   /** Undefined until a run has produced files. */
@@ -40,6 +43,9 @@ export default function LeftDrawer({
   onNewWorkspace,
   onDeleteWorkspace,
   entries,
+  selection,
+  onToggleFile,
+  onRemoveFile,
   onImportFiles,
   onOpenFile,
   onExport,
@@ -129,21 +135,44 @@ export default function LeftDrawer({
               Agents read the text files you add. Files they write show up here too.
             </p>
           ) : (
-            <ul>
-              {entries.map((entry) => (
-                <li key={entry.id}>
-                  <button
-                    type="button"
-                    title={entry.path}
-                    onClick={() => onOpenFile(entry)}
-                    className="flex h-11 w-full items-center gap-2.5 rounded-xl px-2.5 text-left font-mono text-[14px] text-ink-soft transition-colors hover:bg-surface-sunken hover:text-ink"
-                  >
-                    <FileText size={15} className="shrink-0 text-ink-muted" aria-hidden />
-                    <span className="truncate">{entry.path}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <>
+              <div className="my-3 rounded-xl bg-surface-raised p-3 text-[13px] text-ink-muted">
+                <div className="flex items-center justify-between gap-1 font-semibold">
+                  <span>{selection.count} selected</span>
+                  <span className={selection.overLimit ? "text-status-error-fg" : ""}>
+                    {selection.chars.toLocaleString()} / {MAX_FILE_CONTEXT_CHARS.toLocaleString()}
+                  </span>
+                </div>
+                <div className="my-2 h-1.5 overflow-hidden rounded-full bg-surface-sunken">
+                  <div className={`h-full rounded-full ${selection.overLimit ? "bg-status-error" : "bg-accent"}`}
+                    style={{ width: `${Math.min(100, selection.chars / MAX_FILE_CONTEXT_CHARS * 100)}%` }} />
+                </div>
+                <p role="status">{selection.overLimit ? "Uncheck files to fit the character limit." : "Only checked files go with the next prompt."}</p>
+              </div>
+              <ul className="divide-y divide-line">
+                {entries.map((entry) => (
+                  <li key={entry.id} className="flex items-center">
+                    <label className="grid h-11 w-10 shrink-0 cursor-pointer place-items-center">
+                      <input type="checkbox" className="h-4 w-4 accent-accent" aria-label={`Include ${entry.path}`}
+                        checked={!!entry.content && !entry.excluded} disabled={!entry.content} onChange={() => onToggleFile(entry.id)} />
+                    </label>
+                    <button type="button" title={entry.path} disabled={!!entry.unavailable} onClick={() => onOpenFile(entry)}
+                      className="min-w-0 flex-1 rounded-lg px-1 py-2 text-left hover:enabled:bg-surface-sunken">
+                      <span className="block truncate font-mono text-[13px] text-ink">{entry.path}</span>
+                      <span className="block text-xs text-ink-muted">
+                        {entry.unavailable ?? `${entry.generated ? "Result" : "Attachment"} · ${(entry.content?.length ?? 0).toLocaleString()} characters`}
+                      </span>
+                    </button>
+                    {!entry.generated && (
+                      <button type="button" aria-label={`Remove ${entry.path}`} title="Remove attachment"
+                        className="icon-btn icon-btn--danger" onClick={() => onRemoveFile(entry.id)}>
+                        <X size={15} aria-hidden />
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
           {onExport && (
             <button type="button" onClick={onExport} className="btn btn-ghost mt-2 w-full">

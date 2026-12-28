@@ -66,7 +66,9 @@ async def orchestrator_node(state: WorkspaceState):
         previous_artifact = state.get("final_artifact") or state.get("base_artifact") or ""
         file_context = state.get("file_context", "")
 
-        if previous_artifact and previous_artifact.strip() not in file_context:
+        # The UI already sends the selected files, including any generated
+        # files the user left checked. Only legacy clients need auto-attachment.
+        if not state.get("explicit_context") and previous_artifact and previous_artifact.strip() not in file_context:
             marker = "--- Previous final artifact (this is what you are editing) ---"
             file_context = (
                 f"{file_context}\n\n{marker}\n{previous_artifact}"

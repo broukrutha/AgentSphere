@@ -1208,6 +1208,7 @@ async def workspace_socket(websocket: WebSocket, workspace_id: str):
                 "workspace_id": workspace_id,
                 "user_prompt": user_prompt,
                 "file_context": data.get("file_context", "") or "",
+                "explicit_context": data.get("explicit_context") is True,
                 "mode": mode,
                 "rerun_target": rerun_target,
                 "agent_tasks": {},

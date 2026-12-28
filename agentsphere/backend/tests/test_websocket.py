@@ -759,3 +759,24 @@ def test_a_run_that_failed_to_plan_keeps_the_result_before_it(ws_app, fake_provi
         outage.on = False
         ws.send_json({"action": "retry"})                   # still possible from this tab
         assert read_until(ws, run_finished)[-1]["status"] == "completed"
+
+
+def test_refinement_respects_file_selection_and_keeps_the_rest_in_the_result(ws_app, fake_llm):
+    client, wid = ws_app(["coder"])
+    with client.websocket_connect(f"/ws/{wid}") as ws:
+        ws.receive_json()
+        run_prompt(ws)
+        requests = []
+
+        def respond(system, user):
+            requests.append(user)
+            return "Change made."
+
+        fake_llm(respond)
+        msgs = run_prompt(ws, "Edit", mode="modifier", rerun_target="strategist",
+                          file_context="--- chosen.txt ---\nselected", explicit_context=True)
+        assert "selected" in requests[-1] and "print('ws')" not in requests[-1]
+        assert "print('ws')" in merger(msgs)["artifact"]
+        # Clients without a selection still receive the previous artifact.
+        run_prompt(ws, "More", mode="modifier", rerun_target="strategist")
+        assert "print('ws')" in requests[-1]
