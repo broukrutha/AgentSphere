@@ -101,12 +101,13 @@ export async function fetchWorkspaceName(id: string): Promise<string | null> {
 export async function exportFiles(
   workspaceId: string,
   destination: string,
-  files: { path: string; content: string; language: string }[]
+  files: { path: string; content: string; language: string }[],
+  delivery: "download" | "s3" = "download"
 ): Promise<string> {
   const response = await fetch(`${API}/deploy/export`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ workspace_id: workspaceId, destination, files }),
+    body: JSON.stringify({ workspace_id: workspaceId, destination, files, delivery }),
   });
   if (!response.ok) throw new Error(await errorText(response, "Export failed"));
   if (response.headers.get("content-type")?.includes("application/json")) {

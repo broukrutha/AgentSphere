@@ -9,6 +9,7 @@ describe("parseHealth", () => {
         gemini: { configured: false, key_env: "GEMINI_API_KEY" },
       },
       llm_ready: true,
+      s3_enabled: true,
       search: ["groq"],
     });
     expect(health).toEqual({
@@ -17,6 +18,7 @@ describe("parseHealth", () => {
         { id: "gemini", name: "Gemini", configured: false, keyEnv: "GEMINI_API_KEY", fast: undefined, strong: undefined },
       ],
       ready: true,
+      s3Enabled: true,
       search: ["groq"],
     });
   });
@@ -25,6 +27,7 @@ describe("parseHealth", () => {
     expect(parseHealth({ providers: { gemini: { configured: false } } })).toEqual({
       providers: [{ id: "gemini", name: "Gemini", configured: false, keyEnv: "GEMINI_API_KEY", fast: undefined, strong: undefined }],
       ready: false,
+      s3Enabled: false,
       search: [],
     });
   });

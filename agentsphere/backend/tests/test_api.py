@@ -152,3 +152,23 @@ def test_deploy_export_rejects_bad_destination(client):
         json={"workspace_id": "w", "destination": "../prod", "files": [{"path": "a", "content": ""}]},
     )
     assert response.status_code == 400
+
+
+def test_download_never_uploads_even_when_s3_is_configured(client, monkeypatch):
+    import boto3
+    from types import SimpleNamespace
+
+    sent = []
+    monkeypatch.setenv("AWS_S3_BUCKET", "example")
+    monkeypatch.setattr(boto3, "client", lambda service: SimpleNamespace(put_object=lambda **kw: sent.append(kw)))
+    request = {"workspace_id": "ws_123", "destination": "staging",
+               "files": [{"path": "test.txt", "content": "notes"}]}
+    response = client.post("/deploy/export", json={**request, "delivery": "download"})
+    assert response.headers["content-type"] == "application/zip"
+    assert not sent
+    assert client.get("/health").json()["s3_enabled"]
+    response = client.post("/deploy/export", json={**request, "delivery": "s3"})
+    assert response.json()["mode"] == "s3"
+    assert len(sent) == 1 and sent[0]["Bucket"] == "example"
+    monkeypatch.delenv("AWS_S3_BUCKET")
+    assert client.post("/deploy/export", json={**request, "delivery": "s3"}).status_code == 503

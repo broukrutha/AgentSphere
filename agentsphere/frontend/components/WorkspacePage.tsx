@@ -499,7 +499,7 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
         onClose={() => setConfirmOpen(false)}
         onConfirm={removeWorkspace}
       />
-      <ExportDialog open={!!exporting} onClose={() => setExporting(null)} workspaceId={activeId} files={exporting ?? []} />
+      <ExportDialog s3Enabled={health?.s3Enabled} open={!!exporting} onClose={() => setExporting(null)} workspaceId={activeId} files={exporting ?? []} />
 
       {/* Last, because Next.js focuses whatever a page renders first when it opens. */}
       <HeaderSlot>

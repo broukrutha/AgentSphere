@@ -270,6 +270,7 @@ async def health():
         "version": APP_VERSION,
         "status": "ok" if pool is not None and graph is not None else "starting",
         "database": pool is not None,
+        "s3_enabled": bool(os.getenv("AWS_S3_BUCKET")),
         "graph": graph is not None,
         "agents": sorted(AGENT_REGISTRY),
         "mcp_servers": dict(get_mcp().status),
@@ -500,6 +501,7 @@ class DeploymentFile(BaseModel):
 
 
 class DeploymentRequest(BaseModel):
+    delivery: Literal["download", "s3", "auto"] = "auto"
     workspace_id: str = Field(min_length=1, max_length=200)
     destination: str = Field(min_length=1, max_length=80)
     files: list[DeploymentFile] = Field(min_length=1, max_length=500)
@@ -553,20 +555,26 @@ async def deploy_export(payload: DeploymentRequest):
     """
     if not re.fullmatch(r"[A-Za-z0-9_-]+", payload.destination):
         raise HTTPException(status_code=400, detail="Destination must contain only letters, numbers, '_' or '-'.")
-    zip_bytes, paths = _build_deployment_zip(payload.files)
-    bucket = os.getenv("AWS_S3_BUCKET")
+    bucket = os.getenv("AWS_S3_BUCKET") if payload.delivery != "download" else None
+    if payload.delivery == "s3" and not bucket:
+        raise HTTPException(status_code=503, detail="S3 is not configured. Choose Download ZIP.")
+    if bucket and not re.fullmatch(r"[A-Za-z0-9_-]+", payload.workspace_id):
+        raise HTTPException(status_code=400, detail="Invalid workspace for S3 export.")
+    zip_bytes, paths = await asyncio.to_thread(_build_deployment_zip, payload.files)
     key_prefix = os.getenv("AWS_S3_PREFIX", "agentsphere/exports").strip("/")
     object_key = f"{key_prefix}/{payload.workspace_id}/{payload.destination}.zip"
 
     if bucket:
         try:
             import boto3
-            boto3.client("s3").put_object(
-                Bucket=bucket,
-                Key=object_key,
-                Body=zip_bytes,
-                ContentType="application/zip",
-                Metadata={"destination": payload.destination, "file-count": str(len(paths))},
+            await asyncio.to_thread(
+                lambda: boto3.client("s3").put_object(
+                    Bucket=bucket,
+                    Key=object_key,
+                    Body=zip_bytes,
+                    ContentType="application/zip",
+                    Metadata={"destination": payload.destination, "file-count": str(len(paths))},
+                )
             )
         except ImportError as exc:
             raise HTTPException(
@@ -576,7 +584,7 @@ async def deploy_export(payload: DeploymentRequest):
         except Exception as exc:
             raise HTTPException(
                 status_code=502,
-                detail=f"S3 upload failed for {bucket}/{object_key}: {exc}",
+                detail="S3 upload failed. Check the bucket configuration or download a ZIP.",
             ) from exc
         return {"mode": "s3", "bucket": bucket, "key": object_key, "files": paths}
 
