@@ -454,7 +454,10 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
           isRunning={isRunning}
           agentTimeline={timeline}
           executionPlan={session.plan}
-          onAction={respond}
+          onReview={() => {
+            setDetailsOpen(false);
+            getStage()?.toLive();
+          }}
           health={health}
           side={cover ? undefined : side}
           onExport={() => setExporting(artifactFiles)}

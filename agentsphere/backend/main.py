@@ -26,7 +26,7 @@ from core.runs import Relay, runs
 from core.mcp_client import get_mcp
 from core.graph import compile_graph
 from core.run_state import (
-    gates, has_pending_approval, outcome, pending_updates, saved_state, step_of, title, tool_interrupts,
+    approval_id, gates, has_pending_approval, outcome, pending_updates, saved_state, step_of, title, tool_interrupts,
 )
 from core.agents import AGENT_DEFAULTS, AGENT_REGISTRY
 from core.registry import configure_registry
@@ -808,14 +808,15 @@ async def delete_workspace(workspace_id: str):
 def _build_tool_resume(snapshot, approved: bool):
     """Resume value for tool approvals. When several parallel agents are asking
     at once, answer each interrupt by id (if this LangGraph version exposes ids)."""
-    ids = [
-        getattr(it, "id", None)
+    requests = [
+        (getattr(it, "id", None), {"approved": approved, "request": it.value})
         for task in (getattr(snapshot, "tasks", None) or [])
         for it in (getattr(task, "interrupts", None) or [])
     ]
-    if len(ids) > 1 and all(ids):
-        return Command(resume={i: {"approved": approved} for i in ids})
-    return Command(resume={"approved": approved})
+    if len(requests) > 1 and all(key for key, _ in requests):
+        return Command(resume=dict(requests))
+    # Without interrupt IDs, one decision cannot safely approve unlike calls.
+    return Command(resume=requests[0][1] if len(requests) == 1 else {"approved": False})
 
 
 async def _workspace_state(graph, workspace_id: str) -> dict:
@@ -992,8 +993,10 @@ async def _run_graph(ch, graph, run_config, stream_input, *, resume: bool) -> No
                 yield item
 
     async def finish(status: str) -> None:
-        tokens = ((await graph.aget_state(run_config)).values or {}).get("total_tokens", 0)
-        await publish({"type": "RUN_STATUS", "status": status, "elapsed_ms": ch.stop_clock(), "tokens": tokens})
+        saved = await graph.aget_state(run_config)
+        tokens = (saved.values or {}).get("total_tokens", 0)
+        await publish({"type": "RUN_STATUS", "status": status, "elapsed_ms": ch.stop_clock(), "tokens": tokens,
+                       "approval_id": approval_id(saved) if status == "paused" else None})
 
     run_state["pausing"] = run_state["finished"] = False
     ch.start_clock()
@@ -1167,6 +1170,9 @@ async def workspace_socket(websocket: WebSocket, workspace_id: str):
                 if status != "paused":
                     await notify({"type": "RUN_STATUS", "status": "idle",
                                   "message": "Nothing is currently awaiting approval."})
+                    continue
+                if "approval_id" in data and data["approval_id"] != approval_id(snapshot):
+                    await refuse("The approval request changed. Review the current one.")
                     continue
                 approved = action == "approve"
                 resume_input = None  # None resumes a plain node-level pause

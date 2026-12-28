@@ -204,11 +204,11 @@ export function useAgentSocket(workspaceId: string) {
 
   const sendAction = useCallback(
     (action: "approve" | "deny" | "retry"): boolean => {
-      if (!send({ action }, action === "retry" ? "the step was not started again" : "your answer was not sent")) return false;
+      if (!send({ action, approval_id: action === "retry" ? undefined : session.approvalId }, action === "retry" ? "the step was not started again" : "your answer was not sent")) return false;
       addLog({ approve: "Approval sent. Resuming workflow…", deny: "Denial sent. Skipping the pending agent…", retry: "Trying the failed step again…" }[action]);
       return true;
     },
-    [send, addLog]
+    [send, addLog, session.approvalId]
   );
 
   const sendCancel = useCallback(() => {

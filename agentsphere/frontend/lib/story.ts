@@ -27,6 +27,7 @@ export interface Beat {
   /** What you answered ("ask" beats). */
   decision?: Decision;
   tool?: ToolRequest;
+  tools?: { agent: string; request: ToolRequest }[];
 }
 
 export interface Ask {
@@ -35,6 +36,7 @@ export interface Ask {
   /** The step was already working when it asked (a tool, not the step itself). */
   during: boolean;
   tool?: ToolRequest;
+  tools?: { agent: string; request: ToolRequest }[];
   decision?: Decision;
   /** The question left the screen; a new one can follow. Without a decision, the run was stopped. */
   cleared?: boolean;
@@ -96,7 +98,12 @@ export function trackAsks(asks: Ask[], steps: StoryStep[][], before: StoryStep[]
   if (last && !last.cleared) {
     // Answered, and asking again: about the next tool, without working in between.
     const again = last.decision !== undefined && asked > last.asked;
-    if (waiting.length > 0 && !again) return asks;
+    if (waiting.length > 0 && !again) {
+      // Parallel approvals arrive one message at a time, before RUN_STATUS
+      // marks the batch paused. Keep the entire batch in a single question.
+      if (last.decision || waiting.length <= last.ids.length) return asks;
+      return trackAsks(asks.slice(0, -1), steps, last.during ? before : []);
+    }
     const became = (status: NodeStatus) => steps[last.step]?.some((one) => last.ids.includes(one.id) && one.status === status);
     const decision = last.decision ?? (became("skipped") ? "deny" : became("cancelled") ? undefined : "approve");
     known = [...asks.slice(0, -1), { ...last, decision, cleared: true }];
@@ -110,6 +117,7 @@ export function trackAsks(asks: Ask[], steps: StoryStep[][], before: StoryStep[]
       ids: waiting.map(({ id }) => id),
       during: Boolean(before[index]?.some(({ status }) => WORKED.includes(status))),
       tool: waiting.find(({ node }) => node?.tool)?.node?.tool,
+      tools: waiting.flatMap(({ id, node }) => node?.tool ? [{ agent: id, request: node.tool }] : []),
     },
   ];
 }
@@ -158,7 +166,7 @@ export function buildStory({ steps, asks, merging, phase }: StoryInput): Beat[] 
     let part = 0;
     own.forEach((ask, n) => {
       if (ask.during) beats.push(work(part++));
-      beats.push({ key: `ask-${index}-${n}`, kind: "ask", ids: ask.ids, team, word: "Allow?", decision: ask.decision, tool: ask.tool });
+      beats.push({ key: `ask-${index}-${n}`, kind: "ask", ids: ask.ids, team, word: "Allow?", decision: ask.decision, tool: ask.tool, tools: ask.tools });
     });
     const last = own[own.length - 1];
     if (working && (!last || (last.cleared && last.decision))) beats.push(work(part));

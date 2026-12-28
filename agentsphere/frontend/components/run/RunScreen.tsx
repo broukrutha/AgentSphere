@@ -112,12 +112,13 @@ export default function RunScreen({
   }, [beat?.key]);
 
   const asking = beat?.kind === "ask";
+  const canAnswer = now && live.phase === "paused" && !beat?.decision;
   const panel = !beat ? null : beat.kind === "plan" ? (
     <PlanPanel prompt={prompt} steps={now || at > 0 || beats.length > 1 ? steps : []} tasks={tasks} live={live} />
   ) : beat.kind === "step" ? (
     <StepPanel beat={beat} steps={steps} live={live} results={outputs} now={now} onRead={onRead} />
   ) : beat.kind === "ask" ? (
-    <AskPanel beat={beat} tasks={tasks} now={now && !beat.decision} onDeny={() => onAnswer("deny")} />
+    <AskPanel beat={beat} tasks={tasks} now={canAnswer} onDeny={() => onAnswer("deny")} />
   ) : beat.kind === "merge" ? (
     <MergePanel steps={steps} live={live} />
   ) : (
@@ -164,8 +165,9 @@ export default function RunScreen({
       <div data-anchor="hub" className="run-hub">
         {asking && (
           <HoldToAllow
-            label={`${namesOf(beat.ids)}${beat.tool?.tool ? ` to use ${beat.tool.tool}` : " to start"}`}
-            answered={!now || Boolean(beat.decision)}
+            key={beat.key}
+            label={beat.tools && beat.tools.length > 1 ? `all ${beat.tools.length} tool requests` : `${namesOf(beat.ids)}${beat.tool?.tool ? ` to use ${beat.tool.tool}` : " to start"}`}
+            answered={!canAnswer}
             onAllow={() => onAnswer("approve")}
           />
         )}

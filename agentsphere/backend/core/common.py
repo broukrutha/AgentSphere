@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from dotenv import load_dotenv
+from langgraph.func import task
 from langgraph.types import interrupt
 
 from core import events
@@ -115,6 +116,27 @@ def _approx_tokens(*texts: str) -> int:
     return sum(len((t or "").split()) for t in texts)
 
 
+@task
+async def _approved_write(name: str, args: dict) -> str:
+    """Keep a completed write across later interrupts in the same agent."""
+    try:
+        return await get_mcp().call(name, args)
+    except asyncio.TimeoutError:
+        return "ERROR: tool call timed out."
+    except Exception as exc:
+        return f"ERROR: {exc}"
+
+
+def _approved(request: dict) -> bool:
+    # Resuming a node starts its Python function again. The model can propose
+    # a different operation this time. Bind consent to the reviewed JSON,
+    # including value types (Python otherwise treats True and 1 as equal).
+    decision = interrupt(request)
+    if not isinstance(decision, dict) or decision.get("approved") is not True:
+        return False
+    return json.dumps(decision.get("request"), sort_keys=True) == json.dumps(request, sort_keys=True)
+
+
 async def run_with_tools(*, system_prompt, user_content, model, temperature,
                          max_tokens, tool_names, stream: bool = True,
                          messages: Optional[list] = None) -> AgentResult:
@@ -191,17 +213,13 @@ async def run_with_tools(*, system_prompt, user_content, model, temperature,
                 text, status = "ERROR: tool not available to this agent.", "error"
             else:
                 total_calls += 1
-                approved = True
-                if not tool.read_only:
-                    # Pauses the graph; main.py resumes it with Command(resume=...)
-                    decision = interrupt({"type": "tool_approval", "tool": name, "arguments": args})
-                    approved = isinstance(decision, dict) and decision.get("approved") is True
+                approved = tool.read_only or _approved({"type": "tool_approval", "tool": name, "arguments": args})
                 if not approved:
                     text, status = "DENIED by human reviewer. Do not retry.", "denied"
                 else:
                     events.activity(f"Calling {name}", phase="tool", tool=name)
                     try:
-                        text = await mcp.call(name, args)
+                        text = await mcp.call(name, args) if tool.read_only else await _approved_write(name, args)
                     except asyncio.TimeoutError:
                         text, status = "ERROR: tool call timed out.", "error"
                     except Exception as exc:

@@ -780,3 +780,52 @@ def test_refinement_respects_file_selection_and_keeps_the_rest_in_the_result(ws_
         # Clients without a selection still receive the previous artifact.
         run_prompt(ws, "More", mode="modifier", rerun_target="strategist")
         assert "print('ws')" in requests[-1]
+
+
+def test_approval_is_bound_to_the_current_question_after_reload(ws_app):
+    client, wid = ws_app(["coder", "data_analyst"], hitl=True)
+    with client.websocket_connect(f"/ws/{wid}") as ws:
+        ws.receive_json()
+        first = run_prompt(ws)[-1]["approval_id"]
+        ws.send_json({"action": "approve", "approval_id": first})
+        second = read_until(ws, run_finished)[-1]["approval_id"]
+        assert second and second != first
+    with client.websocket_connect(f"/ws/{wid}") as ws:
+        assert ws.receive_json()["approval_id"] == second
+        ws.send_json({"action": "deny", "approval_id": first})
+        assert ws.receive_json()["status"] == "busy"
+        assert ws.receive_json()["approval_id"] == second
+        ws.send_json({"action": "approve", "approval_id": second})
+        assert read_until(ws, run_finished)[-1]["status"] == "completed"
+
+
+def test_second_approval_does_not_repeat_the_first_write(ws_app, monkeypatch, fake_providers):
+    from core import graph, common
+    from test_common import FakeMcp, tool_round, answer
+
+    client, wid = ws_app(["strategist"])
+    mcp = FakeMcp({"notes__save": False})
+    monkeypatch.setattr(common, "get_mcp", lambda: mcp)
+
+    async def config(name):
+        return {"tools": ["notes__save"]}
+
+    def respond(model, req):
+        if req.messages[-1]["role"] == "tool":
+            return answer("Saved both")
+        return tool_round(("notes__save", {"page": 1}), ("notes__save", {"page": 2}))
+
+    monkeypatch.setattr(graph, "load_agent_config", config)
+    fake_providers["groq"].script = respond
+    with client.websocket_connect(f"/ws/{wid}") as ws:
+        ws.receive_json()
+        first = run_prompt(ws, "Save", mode="modifier", rerun_target="strategist")
+        assert first[-1]["status"] == "paused"
+        assert mcp.called == []
+        ws.send_json({"action": "approve", "approval_id": first[-1]["approval_id"]})
+        second = read_until(ws, run_finished)
+        assert second[-1]["status"] == "paused"
+        assert mcp.called == [("notes__save", {"page": 1})]
+        ws.send_json({"action": "approve", "approval_id": second[-1]["approval_id"]})
+        assert read_until(ws, run_finished)[-1]["status"] == "completed"
+        assert mcp.called == [("notes__save", {"page": 1}), ("notes__save", {"page": 2})]

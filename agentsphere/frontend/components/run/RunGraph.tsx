@@ -187,12 +187,12 @@ interface RunGraphProps {
   agentTimeline: AgentTimelineNode[];
   executionPlan: ExecutionPlan;
   isRunning: boolean;
-  onAction: (action: "approve" | "deny") => void;
+  onReview: () => void;
   live: LiveRun;
 }
 
 /** Every step of the run and how they hang together, as cards you can move. */
-export default function RunGraph({ agentTimeline, executionPlan, isRunning, onAction, live }: RunGraphProps) {
+export default function RunGraph({ agentTimeline, executionPlan, isRunning, onReview, live }: RunGraphProps) {
   const computed = useMemo<AgentNode[]>(
     () =>
       layoutSteps(agentTimeline, executionPlan).map(({ agent, depth, x, y, isFirst, isLast }) => ({
@@ -208,12 +208,12 @@ export default function RunGraph({ agentTimeline, executionPlan, isRunning, onAc
           isLast,
           needsApproval: agent.status === "pending" && Boolean(agent.owner) && agent.gated !== false,
           gated: agent.gated,
-          onAction,
+          onReview,
           // Repeat calls ("coder__1") stream under the agent's own name.
           ...liveFields(live.nodes[agent.id] ?? live.nodes[baseAgentId(agent.id)]),
         },
       })),
-    [agentTimeline, executionPlan, onAction, live.nodes]
+    [agentTimeline, executionPlan, onReview, live.nodes]
   );
 
   const [nodes, setNodes] = useState<AgentNode[]>([]);
