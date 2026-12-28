@@ -18,6 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.types import Command
 
+from core import history
 from core.common import normalize_model
 from core.llm import is_legacy_openai_model, parse_model, provider_status
 from core.research import search_backends
@@ -415,6 +416,28 @@ async def list_workspaces():
     return {"workspaces": [
         {**row, "status": "running"} if runs.is_running(row["thread_id"]) else dict(row) for row in rows
     ]}
+
+
+@app.get("/workspace/{workspace_id}/results")
+async def workspace_results(
+    workspace_id: str,
+    before: str | None = Query(None, min_length=1, max_length=128),
+    limit: int = Query(20, ge=1, le=50),
+):
+    async with _database_pool().connection() as conn:
+        return await history.list_results(conn, workspace_id, before, limit)
+
+
+@app.get("/workspace/{workspace_id}/results/{result_id}")
+async def workspace_result(workspace_id: str, result_id: str):
+    async with _database_pool().connection() as conn:
+        return await history.get_result(conn, workspace_id, result_id)
+
+
+@app.post("/workspace/{workspace_id}/results/{result_id}/copy", status_code=201)
+async def copy_workspace_result(workspace_id: str, result_id: str):
+    async with _database_pool().connection() as conn:
+        return await history.copy_result(conn, workspace_id, result_id, f"ws_{uuid4()}")
 
 
 @app.post("/workspace/{workspace_id}/duplicate")
