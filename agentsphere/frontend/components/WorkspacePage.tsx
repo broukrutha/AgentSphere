@@ -353,7 +353,7 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
         />
       ) : (
         <Composer
-          key={activeId}
+          key={`prompt:${activeId}`}
           ref={composer}
           waiting={screen === "waiting"}
           onRun={start}
@@ -466,7 +466,7 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
         />
       </SideSheet>
 
-      <SideSheet key={activeId} open={historyOpen} onClose={() => setHistoryOpen(false)} side="right" label="Result history" width={580}>
+      <SideSheet key={`history:${activeId}`} open={historyOpen} onClose={() => setHistoryOpen(false)} side="right" label="Result history" width={580}>
         <ResultHistory
           workspaceId={activeId}
           workspaceName={workspaceName}
