@@ -26,29 +26,40 @@ export function kindOf(file: PreviewFile): Kind {
   return "none";
 }
 
-// Find a sibling file referenced by a relative path in the HTML.
-export function resolve(files: PreviewFile[], ref: string) {
-  const clean = ref.split(/[?#]/)[0].replace(/^\.?\//, "");
-  const base = clean.split("/").pop();
-  return files.find(
-    (f) => f.path === clean || f.path.endsWith("/" + clean) || f.path.split("/").pop() === base
-  );
+// Resolve against the HTML document first. A bare filename is only a
+// usable fallback for older, flattened results if it is unambiguous.
+export function resolve(files: PreviewFile[], ref: string, documentPath = "") {
+  const clean = ref.trim().split(/[?#]/)[0];
+  if (!clean || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(clean)) return;
+  const parts = clean.startsWith("/") ? [] : documentPath.split("/").slice(0, -1);
+  for (const part of clean.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (!parts.length) return;
+      parts.pop();
+    } else parts.push(part);
+  }
+  const path = parts.join("/");
+  const exact = files.find((file) => file.path === path);
+  if (exact || clean.startsWith("/") || documentPath) return exact;
+  const matches = files.filter((file) => file.path.endsWith("/" + path));
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 // Multi-file sites: inline local CSS/JS so the sandboxed iframe can render
 // them (it has no way to fetch sibling files).
-export function inlineAssets(html: string, files: PreviewFile[]): string {
+export function inlineAssets(html: string, files: PreviewFile[], documentPath = ""): string {
   return html
     .replace(/<link\b[^>]*href=["']([^"']+\.css[^"']*)["'][^>]*>/gi, (tag, href: string) => {
       if (/^(https?:)?\/\//i.test(href)) return tag;
-      const file = resolve(files, href);
+      const file = resolve(files, href, documentPath);
       return file ? `<style>\n${file.content}\n</style>` : tag;
     })
     .replace(
       /<script\b[^>]*src=["']([^"']+)["'][^>]*>\s*<\/script>/gi,
       (tag, src: string) => {
         if (/^(https?:)?\/\//i.test(src)) return tag;
-        const file = resolve(files, src);
+        const file = resolve(files, src, documentPath);
         return file
           ? `<script>\n${file.content.replace(/<\/script>/gi, "<\\/script>")}\n</script>`
           : tag;
@@ -56,7 +67,7 @@ export function inlineAssets(html: string, files: PreviewFile[]): string {
     );
 }
 
-export function parseCsv(text: string, delimiter: string): string[][] {
+export function parseCsv(text: string, delimiter: string, maxRows = Infinity): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = "";
@@ -78,6 +89,7 @@ export function parseCsv(text: string, delimiter: string): string[][] {
       row.push(cell);
       cell = "";
       rows.push(row);
+      if (rows.length >= maxRows) return rows;
       row = [];
     } else cell += c;
   }

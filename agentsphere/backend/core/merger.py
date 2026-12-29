@@ -23,7 +23,7 @@ CONTEXT_ONLY_AGENTS = {"memory_archivist"}
 
 _FENCE_RE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})([^`\n]*)$")
 _HEADING_RE = re.compile(
-    r"^[ \t]{0,3}#{1,6}[ \t]+`?([^\s`#]+\.[A-Za-z][A-Za-z0-9]*)`?[ \t]*:?[ \t]*$"
+    r"^[ \t]{0,3}#{1,6}[ \t]+`?((?:[^\s`#]*/)?(?:[^/\s`#]*\.[A-Za-z][A-Za-z0-9]*|Dockerfile|Makefile|LICENSE|Procfile))`?[ \t]*:?[ \t]*$"
 )
 
 _EXT_LANG = {
@@ -114,7 +114,10 @@ def _parse_blocks(text: str) -> list:
 def _clean_name(name: Optional[str]) -> Optional[str]:
     if not name:
         return None
-    parts = [p for p in name.replace("\\", "/").strip().split("/") if p not in ("", ".")]
+    normalized = name.replace("\\", "/").strip()
+    if normalized.startswith("/") or re.match(r"^[A-Za-z]:", normalized) or "\x00" in normalized:
+        return None
+    parts = [p for p in normalized.split("/") if p not in ("", ".")]
     if not parts or any(p == ".." for p in parts):
         return None
     return "/".join(parts)
@@ -139,23 +142,13 @@ def _unique_name(name: str, taken: set) -> str:
         n += 1
 
 
-def _soften_fences(text: str) -> str:
-    """Inside a markdown file, turn ``` fences into ~~~ so they cannot
-    terminate the outer fenced block the frontend parses."""
-    out = []
-    for line in text.split("\n"):
-        m = _FENCE_RE.match(line)
-        if m and m.group(1)[0] == "`":
-            line = line.replace(m.group(1), "~" * len(m.group(1)), 1)
-        out.append(line)
-    return "\n".join(out)
-
-
 def _render(name: str, lang: str, content: str) -> str:
-    body = content.replace("\r\n", "\n").rstrip("\n")
-    if lang == "markdown":
-        body = _soften_fences(body)
-    return f"### {name}\n```{lang}\n{body}\n```"
+    # A longer outer fence preserves literal code examples, in Markdown
+    # and in source files. It survives both browser parsing and refinement.
+    body = content.replace("\r\n", "\n")
+    longest = max((len(m[0]) for m in re.finditer(r"`{3,}", body)), default=2)
+    marker = "`" * (longest + 1)
+    return f"### {name}\n{marker}{lang}\n{body}\n{marker}"
 
 
 def _deliverables(agent: str, output: str):
@@ -168,7 +161,7 @@ def _deliverables(agent: str, output: str):
     headed = [b for b in blocks if b.name]
 
     if headed or (agent in CODE_AGENTS and blocks):
-        items = [(b.name, b.lang, b.content) for b in blocks if b.content.strip()]
+        items = [(b.name, b.lang, b.content) for b in blocks if b.content.strip() or (b.name and b.closed)]
         truncated = any(not b.closed for b in blocks)
         return items, truncated
 

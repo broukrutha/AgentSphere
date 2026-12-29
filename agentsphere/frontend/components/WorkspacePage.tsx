@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { ChevronDown, FolderOpen } from "lucide-react";
+import { ChevronDown, FolderOpen, History } from "lucide-react";
 import LeftDrawer from "@/components/LeftDrawer";
 import SideSheet from "@/components/SideSheet";
 import { HeaderSlot } from "@/components/SiteHeader";
@@ -14,7 +14,7 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useStory } from "@/hooks/useStory";
 import { baseAgentId } from "@/lib/agents";
 import { ACTIVE_KEY } from "@/lib/headScript";
-import { parseFinalArtifact } from "@/lib/inferFilename";
+import { parseFinalArtifact, type ArtifactFile } from "@/lib/inferFilename";
 import { omit } from "@/lib/omit";
 import { waitingFor } from "@/lib/session";
 import { getStage, withStage } from "@/lib/stage/store";
@@ -31,11 +31,12 @@ import {
   nameFromPrompt,
   saveWorkspaceName,
 } from "@/lib/workspaceApi";
-import { addEntries, addGenerated, fileContextOf, readFiles } from "@/lib/workspaceFiles";
+import { addEntries, addGenerated, fileContextOf, fileSelection, readFiles } from "@/lib/workspaceFiles";
 
 // An empty workspace needs none of these.
 const RunScreen = dynamic(() => import("@/components/run/RunScreen"), { ssr: false });
 const OutputPanel = dynamic(() => import("@/components/OutputPanel"), { ssr: false });
+const ResultHistory = dynamic(() => import("@/components/ResultHistory"), { ssr: false });
 const ConfirmDialog = dynamic(() => import("@/components/ConfirmDialog"), { ssr: false });
 const ExportDialog = dynamic(() => import("@/components/ExportDialog"), { ssr: false });
 const NewWorkspaceModal = dynamic(() => import("@/components/NewWorkspaceModal"), { ssr: false });
@@ -65,12 +66,14 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
   const [activeId, setActiveId] = useState(initialWorkspaceId ?? "");
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [entries, setEntries] = useState<Record<string, WorkspaceEntry[]>>({});
+  const [imports, setImports] = useState<Record<string, number>>({});
   const [openedFile, setOpenedFile] = useState<WorkspaceEntry | null>(null);
 
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<Workspace | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [exporting, setExporting] = useState(false);
+  const [exporting, setExporting] = useState<ArtifactFile[] | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   // On a phone the details cover the run; anywhere wider they sit beside it.
   const compact = useMediaQuery("(max-width: 900px)");
@@ -109,6 +112,8 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
   const health = useLlmHealth(connectionStatus === "connected");
 
   const files = entries[activeId] ?? NO_ENTRIES;
+  const selection = useMemo(() => fileSelection(files), [files]);
+  const attaching = (imports[activeId] ?? 0) > 0;
   const artifactFiles = useMemo(() => parseFinalArtifact(artifact), [artifact]);
   const active = workspaces.find((ws) => ws.id === activeId);
   const workspaceName = active?.name ?? UNTITLED;
@@ -149,9 +154,9 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
 
   // Files a finished run wrote join the workspace's files.
   useEffect(() => {
-    if (!activeId || !isFinalReady || artifactFiles.length === 0) return;
+    if (!stateLoaded || !isFinalReady || artifactFiles.length === 0) return;
     setEntries((all) => ({ ...all, [activeId]: addGenerated(all[activeId] ?? [], artifactFiles) }));
-  }, [activeId, artifactFiles, isFinalReady]);
+  }, [activeId, stateLoaded, artifactFiles, isFinalReady]);
 
   const { beats, steps, answer } = useStory(run.key, session);
   const hasRun = timeline.length > 0 || isRunning;
@@ -220,6 +225,8 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
     if (id === activeId) return;
     setActiveId(id);
     setRun(reopened(id));
+    setHistoryOpen(false);
+    setExporting(null);
     setComposing(false);
     setDraft(undefined);
     setOpenedFile(null);
@@ -247,6 +254,7 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
   };
 
   const start = (prompt: string, target?: string) => {
+    if (attaching || selection.overLimit || !stateLoaded) return;
     if (!sendPrompt(prompt, fileContextOf(files), target ? "modifier" : "creator", target ?? "")) return;
     const stage = getStage();
     if (stage && composer.current) {
@@ -281,12 +289,23 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
   };
 
   const importFiles = async (picked: File[]) => {
-    const added = await readFiles(picked);
-    setEntries((all) => ({ ...all, [activeId]: addEntries(all[activeId] ?? [], added) }));
-    const unread = added.filter((entry) => entry.content === undefined).length;
-    if (unread > 0) {
-      toast(`${unread} of ${added.length} files ${unread === 1 ? "is" : "are"} not text, so agents cannot read ${unread === 1 ? "it" : "them"}.`);
+    setImports((all) => ({ ...all, [activeId]: (all[activeId] ?? 0) + 1 }));
+    let added: WorkspaceEntry[];
+    try {
+      added = await readFiles(picked);
+    } catch {
+      toast("Could not attach the files. Try again.", "error");
+      return;
+    } finally {
+      setImports((all) => ({ ...all, [activeId]: all[activeId] - 1 }));
     }
+    setEntries((all) => ({ ...all, [activeId]: addEntries(all[activeId] ?? [], added) }));
+    const skipped = added.filter((entry) => !entry.content || entry.excluded).length;
+    if (skipped) toast("Some files were left out. Review the selection in Files.");
+  };
+
+  const changeFiles = (update: (now: WorkspaceEntry[]) => WorkspaceEntry[]) => {
+    setEntries((all) => ({ ...all, [activeId]: update(all[activeId] ?? []) }));
   };
 
   const swapSide = () => {
@@ -300,7 +319,7 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
     resize(side === "right" ? window.innerWidth - 14 - event.clientX : event.clientX - 14);
   };
 
-  const exportable = isFinalReady && artifactFiles.length > 0 ? () => setExporting(true) : undefined;
+  const exportable = isFinalReady && artifactFiles.length > 0 ? () => setExporting(artifactFiles) : undefined;
 
   return (
     <>
@@ -334,6 +353,7 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
         />
       ) : (
         <Composer
+          key={`prompt:${activeId}`}
           ref={composer}
           waiting={screen === "waiting"}
           onRun={start}
@@ -342,7 +362,10 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
           connection={connectionStatus}
           onReconnect={reconnect}
           health={health}
-          fileCount={files.filter((file) => file.content).length}
+          fileCount={files.length}
+          selectedCount={selection.count}
+          overLimit={selection.overLimit}
+          attaching={attaching}
           onAttach={(picked) => void importFiles(picked)}
           onShowFiles={() => setFilesOpen(true)}
           onBack={composing && hasRun ? () => setComposing(false) : undefined}
@@ -366,9 +389,17 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
             setConfirmOpen(true);
           }}
           entries={files}
+          selection={selection}
+          onToggleFile={(id) => changeFiles((now) => now.map((file) =>
+            file.id === id ? { ...file, excluded: !file.excluded } : file))}
+          onRemoveFile={(id) => {
+            changeFiles((now) => now.filter((file) => file.id !== id));
+            if (openedFile?.id === id) setOpenedFile(null);
+          }}
           onImportFiles={(picked) => void importFiles(picked)}
           onOpenFile={(entry) => {
             // A new object, so opening the same file twice shows it twice.
+            setRequest(null);
             setOpenedFile({ ...entry });
             setFilesOpen(false);
             setReading(false);
@@ -423,12 +454,30 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
           isRunning={isRunning}
           agentTimeline={timeline}
           executionPlan={session.plan}
-          onAction={respond}
+          onReview={() => {
+            setDetailsOpen(false);
+            getStage()?.toLive();
+          }}
           health={health}
           side={cover ? undefined : side}
-          onExport={() => setExporting(true)}
+          onExport={() => setExporting(artifactFiles)}
           onSwapSide={swapSide}
           onClose={() => setDetailsOpen(false)}
+        />
+      </SideSheet>
+
+      <SideSheet key={`history:${activeId}`} open={historyOpen} onClose={() => setHistoryOpen(false)} side="right" label="Result history" width={580}>
+        <ResultHistory
+          workspaceId={activeId}
+          workspaceName={workspaceName}
+          current={stateLoaded && isFinalReady ? artifactFiles : null}
+          onClose={() => setHistoryOpen(false)}
+          onExport={setExporting}
+          onCopy={(id, name) => {
+            setWorkspaces((known) => [{ id, name, usedAt: Date.now() }, ...known]);
+            selectWorkspace(id);
+            toast("Opened a copy in a new workspace.", "success");
+          }}
         />
       </SideSheet>
 
@@ -450,7 +499,7 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
         onClose={() => setConfirmOpen(false)}
         onConfirm={removeWorkspace}
       />
-      <ExportDialog open={exporting} onClose={() => setExporting(false)} workspaceId={activeId} files={artifactFiles} />
+      <ExportDialog s3Enabled={health?.s3Enabled} open={!!exporting} onClose={() => setExporting(null)} workspaceId={activeId} files={exporting ?? []} />
 
       {/* Last, because Next.js focuses whatever a page renders first when it opens. */}
       <HeaderSlot>
@@ -458,6 +507,11 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
           <FolderOpen size={17} className="shrink-0" aria-hidden />
           <span className="truncate">{workspaceName}</span>
           <ChevronDown size={15} className="shrink-0" aria-hidden />
+        </button>
+        <button type="button" className="head-item" aria-label="Result history" title="Result history" aria-haspopup="dialog"
+          disabled={!activeId} onClick={() => setHistoryOpen(true)}>
+          <History size={18} aria-hidden />
+          <span className="max-xl:hidden">History</span>
         </button>
         {screen === "run" && connectionStatus !== "connected" && (
           <span role="status" className="shrink-0 text-[13px] font-semibold">

@@ -24,7 +24,7 @@ export type AgentGraphNodeData = {
   needsApproval: boolean;
   /** False for a step paused only because a sibling in its step awaits approval. */
   gated?: boolean;
-  onAction?: (action: "approve" | "deny") => void;
+  onReview?: () => void;
   // Live run details (from the socket's NODE_STREAM / NODE_ACTIVITY):
   activity?: string;
   model?: string;
@@ -178,12 +178,9 @@ function AgentGraphNode({ data, id }: NodeProps<AgentNode>) {
         )}
 
         {data.needsApproval && (
-          <div className="nodrag nopan mt-3 grid grid-cols-2 gap-2 border-t border-line pt-3">
-            <button type="button" onClick={() => data.onAction?.("deny")} aria-label={`Deny ${data.label}`} className="btn btn-sm btn-danger-ghost">
-              Deny
-            </button>
-            <button type="button" onClick={() => data.onAction?.("approve")} aria-label={`Approve ${data.label}`} className="btn btn-sm btn-approve">
-              Approve
+          <div className="nodrag nopan mt-3 border-t border-line pt-3">
+            <button type="button" onClick={data.onReview} className="btn btn-sm btn-ghost w-full">
+              Review request
             </button>
           </div>
         )}

@@ -9,6 +9,7 @@ import { toast } from "@/lib/toast";
 
 interface ExportDialogProps {
   open: boolean;
+  s3Enabled?: boolean;
   onClose: () => void;
   workspaceId: string;
   files: ArtifactFile[];
@@ -19,7 +20,8 @@ function fileSize(content: string): string {
   return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
 }
 
-export default function ExportDialog({ open, onClose, workspaceId, files }: ExportDialogProps) {
+export default function ExportDialog({ open, onClose, workspaceId, files, s3Enabled }: ExportDialogProps) {
+  const [upload, setUpload] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [destination, setDestination] = useState("staging");
   const [busy, setBusy] = useState(false);
@@ -28,6 +30,7 @@ export default function ExportDialog({ open, onClose, workspaceId, files }: Expo
   // Every file is picked each time the dialog opens.
   useEffect(() => {
     if (!open) return;
+    setUpload(false);
     setSelected(files.map((file) => file.path));
     setError("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -44,7 +47,8 @@ export default function ExportDialog({ open, onClose, workspaceId, files }: Expo
       const done = await exportFiles(
         workspaceId,
         destination,
-        files.filter((file) => selected.includes(file.path))
+        files.filter((file) => selected.includes(file.path)),
+        upload && s3Enabled ? "s3" : "download"
       );
       toast(done, "success");
       onClose();
@@ -60,7 +64,7 @@ export default function ExportDialog({ open, onClose, workspaceId, files }: Expo
       open={open}
       onClose={onClose}
       title="Export files"
-      description="Downloads a zip, or uploads it to S3 when the backend has a bucket set up."
+      description={upload && s3Enabled ? "Uploading replaces any previous ZIP for this workspace and environment." : "Download the selected files together in a ZIP archive."}
       locked={busy}
     >
       <form onSubmit={(event) => void submit(event)} className="p-6">
@@ -85,14 +89,22 @@ export default function ExportDialog({ open, onClose, workspaceId, files }: Expo
             ))}
           </div>
 
-          <label className="mt-4 block text-[15px] font-medium text-ink">
-            Environment
-            <select value={destination} onChange={(event) => setDestination(event.target.value)} className="field mt-1.5">
-              <option value="development">Development</option>
-              <option value="staging">Staging</option>
-              <option value="production">Production</option>
-            </select>
-          </label>
+          {s3Enabled && (
+            <label className="mt-4 flex items-center gap-2 text-[15px] font-medium text-ink">
+              <input type="checkbox" className="h-4 w-4 accent-accent" checked={upload} onChange={(e) => setUpload(e.target.checked)} />
+              Upload to S3
+            </label>
+          )}
+          {upload && s3Enabled && (
+            <label className="mt-4 block text-[15px] font-medium text-ink">
+              Environment
+              <select value={destination} onChange={(event) => setDestination(event.target.value)} className="field mt-1.5">
+                <option value="development">Development</option>
+                <option value="staging">Staging</option>
+                <option value="production">Production</option>
+              </select>
+            </label>
+          )}
         </fieldset>
 
         {error && (
@@ -107,7 +119,7 @@ export default function ExportDialog({ open, onClose, workspaceId, files }: Expo
           </button>
           <button type="submit" disabled={busy || selected.length === 0} className="btn btn-primary">
             {busy && <Loader2 size={14} className="animate-spin" aria-hidden />}
-            Export {selected.length} {selected.length === 1 ? "file" : "files"}
+            {upload && s3Enabled ? "Upload to S3" : "Download ZIP"} ({selected.length})
           </button>
         </div>
       </form>

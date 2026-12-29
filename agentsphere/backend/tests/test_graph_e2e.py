@@ -115,3 +115,15 @@ def test_hitl_deny_skips_the_agent(fake_llm):
     final = asyncio.run(scenario())
     assert "### app.py" not in final["final_artifact"]
     assert "### strategist.md" in final["final_artifact"]
+
+
+def test_tool_pause_does_not_ask_for_a_parallel_agents_entry_gate_again():
+    from types import SimpleNamespace
+
+    from core.run_state import gated_nodes
+
+    request = SimpleNamespace(value={"tool": "notes__save", "arguments": {}})
+    snapshot = SimpleNamespace(next=["coder", "strategist"], tasks=[
+        SimpleNamespace(name="strategist", interrupts=[request]),
+    ])
+    assert gated_nodes(compile_graph(), snapshot) == {"strategist"}

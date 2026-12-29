@@ -162,8 +162,6 @@ export function PlanPanel({ prompt, steps, tasks, live }: PlanPanelProps) {
   );
 }
 
-const show = (value: unknown): string => (typeof value === "string" ? value : JSON.stringify(value) ?? "");
-
 interface AskPanelProps {
   beat: Beat;
   /** What the plan asks of each agent. */
@@ -176,24 +174,21 @@ export function AskPanel({ beat, tasks, onDeny, now }: AskPanelProps) {
   const who = namesOf(beat.ids);
   const many = beat.ids.length > 1;
   const tool = beat.tool?.tool;
-  const details = beat.tool?.arguments && typeof beat.tool.arguments === "object" ? Object.entries(beat.tool.arguments).slice(0, 4) : [];
+  const requests = beat.tools ?? [];
   return (
     <>
-      <h2 className="headline">{tool ? `${who} wants to use a tool` : `${who} ${many ? "want" : "wants"} to start`}</h2>
+      <h2 className="headline">{tool ? requests.length > 1 ? `${requests.length} tools need approval` : `${who} wants to use a tool` : `${who} ${many ? "want" : "wants"} to start`}</h2>
       {tool ? (
         <>
-          <p className="mt-2.5">
-            It is asking for <code>{tool}</code>
-            {details.length > 0 ? " with:" : "."}
-          </p>
-          <dl className="mt-3 max-h-[28vh] space-y-1.5 overflow-y-auto text-[15px]">
-            {details.map(([name, value]) => (
-              <div key={name} className="flex gap-3">
-                <dt className="shrink-0 font-semibold">{name}</dt>
-                <dd className="line-clamp-3 min-w-0 break-words font-mono text-[13.5px] leading-[1.6]">{show(value)}</dd>
+          {requests.length > 1 && <p className="mt-2">Your decision applies to all requests below.</p>}
+          <div className="mt-3 max-h-[28dvh] space-y-3 overflow-y-auto" tabIndex={0} role="region" aria-label="Tool requests">
+            {requests.map(({ agent, request }) => (
+              <div key={agent} className="rounded-xl bg-black/10 p-3">
+                <p className="break-all text-sm font-semibold">{agentLabel(agent)} · <code>{request.tool}</code></p>
+                <pre className="mt-1 whitespace-pre-wrap break-all font-mono text-[13px]">{JSON.stringify(request.arguments ?? {}, null, 2)}</pre>
               </div>
             ))}
-          </dl>
+          </div>
         </>
       ) : (
         <>
@@ -210,7 +205,7 @@ export function AskPanel({ beat, tasks, onDeny, now }: AskPanelProps) {
         </>
       )}
       <button type="button" onClick={onDeny} disabled={!now} className="pill pill-ghost mt-5">
-        {beat.decision === "deny" ? "Denied" : beat.decision === "approve" ? "Allowed" : tool ? "Deny this tool" : "Deny and skip it"}
+        {beat.decision === "deny" ? "Denied" : beat.decision === "approve" ? "Allowed" : requests.length > 1 ? "Deny all tools" : tool ? "Deny this tool" : many ? "Deny and skip all" : "Deny and skip it"}
       </button>
     </>
   );

@@ -136,3 +136,26 @@ describe("words", () => {
     expect(upcomingWords(buildStory({ ...running, steps }), steps)).toEqual(["Build", "Review", "Merge", "Done"]);
   });
 });
+
+it("shows every tool in a batch when permission requests arrive separately", () => {
+  const plan = [["coder", "strategist"]];
+  const first = waiting("coder", { asked: 1, tool: { tool: "a", arguments: { page: 1 } } });
+  const second = waiting("strategist", { asked: 1, tool: { tool: "b", arguments: { page: 2 } } });
+  const partial = stepsOf([first], plan);
+  const all = stepsOf([first, second], plan);
+  const asks = trackAsks(trackAsks([], partial, []), all, partial);
+  expect(asks).toHaveLength(1);
+  const beat = buildStory({ ...running, steps: all, asks })[1];
+  expect(beat.tools).toEqual([{ agent: "coder", request: first.tool }, { agent: "strategist", request: second.tool }]);
+});
+
+it("reopens the right tool after reconnect even when the local counter restarts", () => {
+  const step = (tool: string) => stepsOf([waiting("coder", { asked: 1, tool: { tool } })], ["coder"]);
+  const first = step("notes__write");
+  const approved = answerAsk(trackAsks([], first, [], "first"), "approve");
+  const second = step("calendar__create");
+  const asks = trackAsks(approved, second, first, "second");
+  expect(asks).toHaveLength(2);
+  expect(asks[1].decision).toBeUndefined();
+  expect(asks[1].tool?.tool).toBe("calendar__create");
+});

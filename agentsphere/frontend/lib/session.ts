@@ -8,6 +8,7 @@ import { applyReport, currentCall, getAgentKind } from "@/lib/timeline";
 import type { AgentTimelineNode, ExecutionPlan, NodeStatus, SpecialistResult, ToolRequest } from "@/lib/types";
 
 export interface Session {
+  approvalId?: string;
   prompt: string;
   timeline: AgentTimelineNode[];
   /** Steps of the run before this one: refining one agent keeps them. */
@@ -109,6 +110,7 @@ function rehydrate(state: Session, message: Message): Session {
   const saved: Session = {
     ...emptySession,
     prompt: text(message.prompt),
+    approvalId: text(message.approval_id) || undefined,
     drafts: state.drafts,
     timeline,
     plan: list(values.execution_plan) as ExecutionPlan,
@@ -173,7 +175,8 @@ export function sessionReducer(state: Session, action: SessionAction): Session {
       const node = text(message.node);
       const live = liveReducer(state.live, node ? { ...message, node: currentCall(state.timeline, node) } : message);
       const isRunning = status === "running" || status === "paused" ? true : status === "busy" ? state.isRunning : false;
-      return { ...state, live, isRunning };
+      const approvalId = status === "paused" ? text(message.approval_id) || undefined : undefined;
+      return { ...state, live, isRunning, approvalId };
     }
 
     case "NODE_STREAM":

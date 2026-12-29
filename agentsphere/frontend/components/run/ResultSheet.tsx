@@ -59,7 +59,7 @@ interface ResultSheetProps {
 export default function ResultSheet({ finished, covered, artifact, files, sources }: ResultSheetProps) {
   const shown = useStageView((view) => view.revealed) && !covered;
   const page = files.find((file) => kindOf(file) === "html");
-  const html = useMemo(() => (page ? inlineAssets(page.content, files) : ""), [page, files]);
+  const html = useMemo(() => (page ? inlineAssets(page.content, files, page.path) : ""), [page, files]);
   const cite = (text: string) => linkCitations(text, sources);
 
   return (

@@ -82,7 +82,10 @@ export function useAgentSocket(workspaceId: string) {
     dispatch({ type: "CLEAR" });
     setLoadedId("");
     if (!workspaceId) return;
-    fetch(`${API_BASE_URL}/workspace/${encodeURIComponent(workspaceId)}/state`)
+    const controller = new AbortController();
+    // A stalled REST request must not prevent the socket from connecting.
+    const timeout = setTimeout(() => controller.abort(), 10_000);
+    fetch(`${API_BASE_URL}/workspace/${encodeURIComponent(workspaceId)}/state`, { signal: controller.signal, cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) {
           const detail = await response.text().catch(() => "");
@@ -101,11 +104,14 @@ export function useAgentSocket(workspaceId: string) {
         addLog(`Failed to load workspace state: ${error instanceof Error ? error.message : String(error)}`, "error");
       })
       .finally(() => {
+        clearTimeout(timeout);
         if (isMounted) setLoadedId(workspaceId);
       });
 
     return () => {
       isMounted = false;
+      clearTimeout(timeout);
+      controller.abort();
     };
   }, [workspaceId, addLog]);
 
@@ -138,7 +144,7 @@ export function useAgentSocket(workspaceId: string) {
 
     const connect = () => {
       if (!isMounted) return;
-      const ws = new WebSocket(`${WS_BASE_URL}/ws/${workspaceId}`);
+      const ws = new WebSocket(`${WS_BASE_URL}/ws/${encodeURIComponent(workspaceId)}`);
       socketRef.current = ws;
       setConnectionStatus("connecting");
 
@@ -198,11 +204,11 @@ export function useAgentSocket(workspaceId: string) {
 
   const sendAction = useCallback(
     (action: "approve" | "deny" | "retry"): boolean => {
-      if (!send({ action }, action === "retry" ? "the step was not started again" : "your answer was not sent")) return false;
+      if (!send({ action, approval_id: action === "retry" ? undefined : session.approvalId }, action === "retry" ? "the step was not started again" : "your answer was not sent")) return false;
       addLog({ approve: "Approval sent. Resuming workflow…", deny: "Denial sent. Skipping the pending agent…", retry: "Trying the failed step again…" }[action]);
       return true;
     },
-    [send, addLog]
+    [send, addLog, session.approvalId]
   );
 
   const sendCancel = useCallback(() => {
@@ -212,7 +218,7 @@ export function useAgentSocket(workspaceId: string) {
   /** False when the run could not be started. */
   const sendPrompt = useCallback(
     (prompt: string, fileContext: string = "", mode: "creator" | "modifier" = "creator", rerunTarget: string = ""): boolean => {
-      if (!send({ prompt, file_context: fileContext, mode, rerun_target: rerunTarget }, "the run was not started")) return false;
+      if (!send({ prompt, file_context: fileContext, explicit_context: true, mode, rerun_target: rerunTarget }, "the run was not started")) return false;
       dispatch({ type: "SEND", prompt, mode });
       addLog(`Initiated workflow: "${prompt.slice(0, 50)}${prompt.length > 50 ? "..." : ""}"`);
       return true;
@@ -220,5 +226,7 @@ export function useAgentSocket(workspaceId: string) {
     [send, addLog]
   );
 
-  return { connectionStatus, reconnect, session, logs, sendPrompt, sendAction, sendCancel, stateLoaded };
+  // React effects run after the first render with a new id. Never expose the
+  // previous workspace's result, even during that one render.
+  return { connectionStatus, reconnect, session: stateLoaded ? session : emptySession, logs: stateLoaded ? logs : [], sendPrompt, sendAction, sendCancel, stateLoaded };
 }

@@ -49,7 +49,7 @@ interface OutputPanelProps {
   isRunning: boolean;
   agentTimeline: AgentTimelineNode[];
   executionPlan: ExecutionPlan;
-  onAction: (action: "approve" | "deny") => void;
+  onReview: () => void;
   health: LlmHealth | null;
   /** Undefined where the panel fills the screen. */
   side?: "left" | "right";
@@ -72,7 +72,7 @@ interface Tab {
 const LIVE = "live";
 const GRAPH = "graph";
 const FINAL = "final";
-const VISUAL = new Set(["html", "svg", "csv"]);
+const VISUAL = new Set(["html", "svg", "csv", "json"]);
 
 export default function OutputPanel({
   specialistResults,
@@ -88,7 +88,7 @@ export default function OutputPanel({
   isRunning,
   agentTimeline,
   executionPlan,
-  onAction,
+  onReview,
   health,
   side,
   onExport,
@@ -312,7 +312,7 @@ export default function OutputPanel({
           }`}
         >
           {activeId === GRAPH ? (
-            <RunGraph agentTimeline={agentTimeline} executionPlan={executionPlan} isRunning={isRunning} onAction={onAction} live={live} />
+            <RunGraph agentTimeline={agentTimeline} executionPlan={executionPlan} isRunning={isRunning} onReview={onReview} live={live} />
           ) : !activeTab ? (
             <LiveView live={live} timeline={agentTimeline} results={liveResults} health={health} />
           ) : previewing ? (

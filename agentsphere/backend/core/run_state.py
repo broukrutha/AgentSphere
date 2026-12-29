@@ -7,6 +7,8 @@ here: which steps ran, how the run ended, and what it is waiting for.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import re
 
 from core.agents import AGENT_REGISTRY
@@ -30,6 +32,13 @@ def tool_interrupts(snapshot) -> dict:
         for it in getattr(task, "interrupts", None) or []:
             out[task.name] = it.value
     return out
+
+
+def approval_id(snapshot) -> str:
+    """Identify the question across tabs, reconnects and successive tool pauses."""
+    checkpoint = (getattr(snapshot, "config", None) or {}).get("configurable", {}).get("checkpoint_id")
+    question = [checkpoint, snapshot.next, tool_interrupts(snapshot)]
+    return hashlib.sha256(json.dumps(question, sort_keys=True).encode()).hexdigest()
 
 
 def task_errors(snapshot) -> dict[str, str]:
@@ -74,7 +83,9 @@ def has_pending_approval(graph, snapshot) -> bool:
 def gated_nodes(graph, snapshot) -> set[str]:
     """Nodes in a paused step that actually need a decision. A gated agent
     pauses its whole parallel step, so the others are only waiting."""
-    return set(tool_interrupts(snapshot)) | (set(snapshot.next or []) & gates(graph))
+    # Tool interrupts happen inside a step which has already passed its
+    # entry gate. Its siblings must not be presented for permission again.
+    return set(tool_interrupts(snapshot)) or (set(snapshot.next or []) & gates(graph))
 
 
 # --- How it stands --------------------------------------------------------------
@@ -184,6 +195,7 @@ def saved_state(graph, snapshot) -> dict:
         "message": (next(iter(errors.values()), "") or INTERRUPTED) if status == "error" else "",
         "timeline": timeline,
         # Only gated nodes ask for approval; their parallel siblings just wait.
+        "approval_id": approval_id(snapshot) if status == "paused" else None,
         "pending_approval_nodes": [step["id"] for step in timeline if step.get("gated")],
         "values": {
             "execution_plan": [] if planning_failed else values.get("execution_plan") or [],

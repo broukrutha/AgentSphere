@@ -172,7 +172,8 @@ def test_write_tool_asks_for_approval_and_respects_denial(monkeypatch, fake_prov
 def test_write_tool_runs_when_approved(monkeypatch, fake_providers):
     mcp = FakeMcp({"fs__write": False})
     monkeypatch.setattr(common, "get_mcp", lambda: mcp)
-    monkeypatch.setattr(common, "interrupt", lambda payload: {"approved": True})
+    monkeypatch.setattr(common, "interrupt", lambda payload: {"approved": True, "request": payload})
+    monkeypatch.setattr(common, "_approved_write", mcp.call)  # direct invocation outside the graph
     script(fake_providers, tool_round(("fs__write", {"path": "a"})), answer("done"))
     result = run_tools(["fs__write"])
     assert mcp.called == [("fs__write", {"path": "a"})]
@@ -299,3 +300,18 @@ def test_tool_round_text_is_cleared_from_the_live_view(monkeypatch, fake_provide
     after_reset = emitted[max(i for i, e in enumerate(emitted) if e["kind"] == "reset"):]
     assert "".join(e.get("text", "") for e in after_reset) == "final"
     assert any(e.get("phase") == "tool" and e.get("tool") == "web__search" for e in emitted)
+
+
+@pytest.mark.parametrize("reviewed", [
+    None,
+    {"type": "tool_approval", "tool": "other", "arguments": {"value": 1}},
+    {"type": "tool_approval", "tool": "fs__write", "arguments": {"value": True}},
+])
+def test_changed_or_unbound_tool_requests_are_denied(reviewed, monkeypatch, fake_providers):
+    mcp = FakeMcp({"fs__write": False})
+    monkeypatch.setattr(common, "get_mcp", lambda: mcp)
+    monkeypatch.setattr(common, "interrupt", lambda payload: {"approved": True, "request": reviewed})
+    script(fake_providers, tool_round(("fs__write", {"value": 1})), answer("done"))
+    result = run_tools(["fs__write"])
+    assert mcp.called == []
+    assert result.tool_calls[0]["status"] == "denied"

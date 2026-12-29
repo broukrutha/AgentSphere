@@ -169,3 +169,11 @@ describe("opening a run that is already there", () => {
     expect(play([{ type: "SOMETHING_NEW" }])).toBe(emptySession);
   });
 });
+
+it("tracks the approval id only for the current pause, including after reconnect", () => {
+  const state = play([run("paused", { approval_id: "first" })]);
+  expect(state.approvalId).toBe("first");
+  const back = play([{ type: "REHYDRATE_STATE", status: "paused", approval_id: "second" }], state);
+  expect(back.approvalId).toBe("second");
+  expect(play([run("running", { resume: true })], back).approvalId).toBeUndefined();
+});

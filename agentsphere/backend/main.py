@@ -18,6 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.types import Command
 
+from core import history
 from core.common import normalize_model
 from core.llm import is_legacy_openai_model, parse_model, provider_status
 from core.research import search_backends
@@ -25,7 +26,7 @@ from core.runs import Relay, runs
 from core.mcp_client import get_mcp
 from core.graph import compile_graph
 from core.run_state import (
-    gates, has_pending_approval, outcome, pending_updates, saved_state, step_of, title, tool_interrupts,
+    approval_id, gates, has_pending_approval, outcome, pending_updates, saved_state, step_of, title, tool_interrupts,
 )
 from core.agents import AGENT_DEFAULTS, AGENT_REGISTRY
 from core.registry import configure_registry
@@ -269,6 +270,7 @@ async def health():
         "version": APP_VERSION,
         "status": "ok" if pool is not None and graph is not None else "starting",
         "database": pool is not None,
+        "s3_enabled": bool(os.getenv("AWS_S3_BUCKET")),
         "graph": graph is not None,
         "agents": sorted(AGENT_REGISTRY),
         "mcp_servers": dict(get_mcp().status),
@@ -417,6 +419,28 @@ async def list_workspaces():
     ]}
 
 
+@app.get("/workspace/{workspace_id}/results")
+async def workspace_results(
+    workspace_id: str,
+    before: str | None = Query(None, min_length=1, max_length=128),
+    limit: int = Query(20, ge=1, le=50),
+):
+    async with _database_pool().connection() as conn:
+        return await history.list_results(conn, workspace_id, before, limit)
+
+
+@app.get("/workspace/{workspace_id}/results/{result_id}")
+async def workspace_result(workspace_id: str, result_id: str):
+    async with _database_pool().connection() as conn:
+        return await history.get_result(conn, workspace_id, result_id)
+
+
+@app.post("/workspace/{workspace_id}/results/{result_id}/copy", status_code=201)
+async def copy_workspace_result(workspace_id: str, result_id: str):
+    async with _database_pool().connection() as conn:
+        return await history.copy_result(conn, workspace_id, result_id, f"ws_{uuid4()}")
+
+
 @app.post("/workspace/{workspace_id}/duplicate")
 async def duplicate_workspace(workspace_id: str):
     """Copy all checkpoint rows for a session into a new session id."""
@@ -477,6 +501,7 @@ class DeploymentFile(BaseModel):
 
 
 class DeploymentRequest(BaseModel):
+    delivery: Literal["download", "s3", "auto"] = "auto"
     workspace_id: str = Field(min_length=1, max_length=200)
     destination: str = Field(min_length=1, max_length=80)
     files: list[DeploymentFile] = Field(min_length=1, max_length=500)
@@ -530,20 +555,26 @@ async def deploy_export(payload: DeploymentRequest):
     """
     if not re.fullmatch(r"[A-Za-z0-9_-]+", payload.destination):
         raise HTTPException(status_code=400, detail="Destination must contain only letters, numbers, '_' or '-'.")
-    zip_bytes, paths = _build_deployment_zip(payload.files)
-    bucket = os.getenv("AWS_S3_BUCKET")
+    bucket = os.getenv("AWS_S3_BUCKET") if payload.delivery != "download" else None
+    if payload.delivery == "s3" and not bucket:
+        raise HTTPException(status_code=503, detail="S3 is not configured. Choose Download ZIP.")
+    if bucket and not re.fullmatch(r"[A-Za-z0-9_-]+", payload.workspace_id):
+        raise HTTPException(status_code=400, detail="Invalid workspace for S3 export.")
+    zip_bytes, paths = await asyncio.to_thread(_build_deployment_zip, payload.files)
     key_prefix = os.getenv("AWS_S3_PREFIX", "agentsphere/exports").strip("/")
     object_key = f"{key_prefix}/{payload.workspace_id}/{payload.destination}.zip"
 
     if bucket:
         try:
             import boto3
-            boto3.client("s3").put_object(
-                Bucket=bucket,
-                Key=object_key,
-                Body=zip_bytes,
-                ContentType="application/zip",
-                Metadata={"destination": payload.destination, "file-count": str(len(paths))},
+            await asyncio.to_thread(
+                lambda: boto3.client("s3").put_object(
+                    Bucket=bucket,
+                    Key=object_key,
+                    Body=zip_bytes,
+                    ContentType="application/zip",
+                    Metadata={"destination": payload.destination, "file-count": str(len(paths))},
+                )
             )
         except ImportError as exc:
             raise HTTPException(
@@ -553,7 +584,7 @@ async def deploy_export(payload: DeploymentRequest):
         except Exception as exc:
             raise HTTPException(
                 status_code=502,
-                detail=f"S3 upload failed for {bucket}/{object_key}: {exc}",
+                detail="S3 upload failed. Check the bucket configuration or download a ZIP.",
             ) from exc
         return {"mode": "s3", "bucket": bucket, "key": object_key, "files": paths}
 
@@ -785,14 +816,15 @@ async def delete_workspace(workspace_id: str):
 def _build_tool_resume(snapshot, approved: bool):
     """Resume value for tool approvals. When several parallel agents are asking
     at once, answer each interrupt by id (if this LangGraph version exposes ids)."""
-    ids = [
-        getattr(it, "id", None)
+    requests = [
+        (getattr(it, "id", None), {"approved": approved, "request": it.value})
         for task in (getattr(snapshot, "tasks", None) or [])
         for it in (getattr(task, "interrupts", None) or [])
     ]
-    if len(ids) > 1 and all(ids):
-        return Command(resume={i: {"approved": approved} for i in ids})
-    return Command(resume={"approved": approved})
+    if len(requests) > 1 and all(key for key, _ in requests):
+        return Command(resume=dict(requests))
+    # Without interrupt IDs, one decision cannot safely approve unlike calls.
+    return Command(resume=requests[0][1] if len(requests) == 1 else {"approved": False})
 
 
 async def _workspace_state(graph, workspace_id: str) -> dict:
@@ -969,8 +1001,10 @@ async def _run_graph(ch, graph, run_config, stream_input, *, resume: bool) -> No
                 yield item
 
     async def finish(status: str) -> None:
-        tokens = ((await graph.aget_state(run_config)).values or {}).get("total_tokens", 0)
-        await publish({"type": "RUN_STATUS", "status": status, "elapsed_ms": ch.stop_clock(), "tokens": tokens})
+        saved = await graph.aget_state(run_config)
+        tokens = (saved.values or {}).get("total_tokens", 0)
+        await publish({"type": "RUN_STATUS", "status": status, "elapsed_ms": ch.stop_clock(), "tokens": tokens,
+                       "approval_id": approval_id(saved) if status == "paused" else None})
 
     run_state["pausing"] = run_state["finished"] = False
     ch.start_clock()
@@ -1145,6 +1179,9 @@ async def workspace_socket(websocket: WebSocket, workspace_id: str):
                     await notify({"type": "RUN_STATUS", "status": "idle",
                                   "message": "Nothing is currently awaiting approval."})
                     continue
+                if "approval_id" in data and data["approval_id"] != approval_id(snapshot):
+                    await refuse("The approval request changed. Review the current one.")
+                    continue
                 approved = action == "approve"
                 resume_input = None  # None resumes a plain node-level pause
                 log = "Approved, resuming..."
@@ -1185,6 +1222,7 @@ async def workspace_socket(websocket: WebSocket, workspace_id: str):
                 "workspace_id": workspace_id,
                 "user_prompt": user_prompt,
                 "file_context": data.get("file_context", "") or "",
+                "explicit_context": data.get("explicit_context") is True,
                 "mode": mode,
                 "rerun_target": rerun_target,
                 "agent_tasks": {},

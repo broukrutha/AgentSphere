@@ -46,6 +46,7 @@ def reset_or_sum(existing: int, new) -> int:
 class WorkspaceState(TypedDict):
     user_prompt: str
     file_context: str
+    explicit_context: bool
     workspace_id: str
     mode: str
     rerun_target: str

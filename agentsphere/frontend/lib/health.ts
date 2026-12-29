@@ -14,6 +14,7 @@ export interface LlmHealth {
   providers: ProviderHealth[];
   /** True once at least one provider has a key. */
   ready: boolean;
+  s3Enabled?: boolean;
   /** Web search backends available to the researcher. */
   search: string[];
 }
@@ -39,5 +40,5 @@ export function parseHealth(body: unknown): LlmHealth | null {
     });
   const ready = typeof b.llm_ready === "boolean" ? b.llm_ready : providers.some((p) => p.configured);
   const search = Array.isArray(b.search) ? b.search.filter((s): s is string => typeof s === "string") : [];
-  return { providers, ready, search };
+  return { providers, ready, search, s3Enabled: b.s3_enabled === true };
 }

@@ -258,3 +258,47 @@ def test_memory_archivist_stores_searches_and_is_deleted_with_the_workspace(clie
 
     client.delete(f"/workspace/{wid}")
     assert "No relevant historical context" in asyncio.run(archive("invoices"))
+
+
+def test_result_history_paginates_repeated_outputs_and_forks_one_version(client, fake_llm):
+    calls = fake_llm(responder(["strategist"]))
+    wid = new_id()
+    url = f"/workspace/{wid}/results"
+    assert client.get(url).json() == {"items": [], "next": None}
+    assert client.get(f"{url}?limit=0").status_code == 422
+
+    # Same output, different requests, and intermediate checkpoints that
+    # still hold the previous output.
+    run_prompt(client, wid, "First plan")
+    run_prompt(client, wid, "Second plan")
+    first = client.get(f"{url}?limit=1").json()
+    assert first["items"][0]["prompt"] == "Second plan"
+    assert "artifact" not in first["items"][0]
+    assert first["next"] == first["items"][0]["id"]
+    second = client.get(url, params={"before": first["next"], "limit": 1}).json()
+    assert second["next"] is None
+    assert [row["prompt"] for row in second["items"]] == ["First plan"]
+    result_id = second["items"][0]["id"]
+    saved = client.get(f"{url}/{result_id}").json()
+    assert set(saved) == {"prompt", "id", "artifact"}
+    assert "Notes." in saved["artifact"]
+
+    other = f"/workspace/{new_id()}/results/{result_id}"
+    assert client.get(other).status_code == 404
+    assert client.post(f"{other}/copy").status_code == 404
+    count = len(calls)
+    fork = client.post(f"{url}/{result_id}/copy")
+    assert fork.status_code == 201, fork.text
+    copied = fork.json()["workspace_id"]
+    assert copied != wid and len(calls) == count
+    assert client.get(f"/workspace/{wid}/state").json()["prompt"] == "Second plan"
+    state = client.get(f"/workspace/{copied}/state").json()
+    assert state["status"] == "completed" and state["prompt"] == "First plan"
+    assert state["values"]["final_artifact"] == saved["artifact"]
+    assert state["values"]["specialist_name"] == ["strategist"]
+    assert len(client.get(f"/workspace/{copied}/results").json()["items"]) == 1
+    client.delete(f"/workspace/{wid}")
+    assert client.get(url).json()["items"] == []
+    assert client.get(f"{url}/{result_id}").status_code == 404
+    run_prompt(client, copied, "Continue the copy")
+    assert len(client.get(f"/workspace/{copied}/results").json()["items"]) == 2
