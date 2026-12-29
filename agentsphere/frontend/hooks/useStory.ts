@@ -6,14 +6,14 @@ import type { Session } from "@/lib/session";
 import { answerAsk, buildStory, stepsOf, trackAsks, type Ask, type Decision, type StoryStep } from "@/lib/story";
 
 /** The run as beats for the stage, with the questions it asked on the way. */
-export function useStory(runKey: string, { timeline, plan, earlier, live }: Session) {
+export function useStory(runKey: string, { timeline, plan, earlier, live, approvalId }: Session) {
   const steps = useMemo(() => stepsOf(timeline, plan, earlier), [timeline, plan, earlier]);
 
   // Worked out while rendering, so no frame shows steps without their question.
-  const [track, setTrack] = useState<{ key: string; steps: StoryStep[][]; asks: Ask[] }>({ key: runKey, steps: [], asks: [] });
-  if (track.key !== runKey || track.steps !== steps) {
+  const [track, setTrack] = useState<{ key: string; steps: StoryStep[][]; asks: Ask[]; approvalId?: string }>({ key: runKey, steps: [], asks: [] });
+  if (track.key !== runKey || track.steps !== steps || track.approvalId !== approvalId) {
     const before = track.key === runKey ? track : { steps: [], asks: [] };
-    setTrack({ key: runKey, steps, asks: trackAsks(before.asks, steps, before.steps) });
+    setTrack({ key: runKey, steps, approvalId, asks: trackAsks(before.asks, steps, before.steps, approvalId) });
   }
 
   const merging = timeline.some((node) => baseAgentId(node.id) === "merger" && !earlier.has(node.id) && node.status !== "idle");

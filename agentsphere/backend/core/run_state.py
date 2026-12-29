@@ -83,7 +83,9 @@ def has_pending_approval(graph, snapshot) -> bool:
 def gated_nodes(graph, snapshot) -> set[str]:
     """Nodes in a paused step that actually need a decision. A gated agent
     pauses its whole parallel step, so the others are only waiting."""
-    return set(tool_interrupts(snapshot)) | (set(snapshot.next or []) & gates(graph))
+    # Tool interrupts happen inside a step which has already passed its
+    # entry gate. Its siblings must not be presented for permission again.
+    return set(tool_interrupts(snapshot)) or (set(snapshot.next or []) & gates(graph))
 
 
 # --- How it stands --------------------------------------------------------------

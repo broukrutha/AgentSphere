@@ -148,3 +148,14 @@ it("shows every tool in a batch when permission requests arrive separately", () 
   const beat = buildStory({ ...running, steps: all, asks })[1];
   expect(beat.tools).toEqual([{ agent: "coder", request: first.tool }, { agent: "strategist", request: second.tool }]);
 });
+
+it("reopens the right tool after reconnect even when the local counter restarts", () => {
+  const step = (tool: string) => stepsOf([waiting("coder", { asked: 1, tool: { tool } })], ["coder"]);
+  const first = step("notes__write");
+  const approved = answerAsk(trackAsks([], first, [], "first"), "approve");
+  const second = step("calendar__create");
+  const asks = trackAsks(approved, second, first, "second");
+  expect(asks).toHaveLength(2);
+  expect(asks[1].decision).toBeUndefined();
+  expect(asks[1].tool?.tool).toBe("calendar__create");
+});

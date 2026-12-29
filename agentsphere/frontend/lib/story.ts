@@ -31,6 +31,7 @@ export interface Beat {
 }
 
 export interface Ask {
+  approvalId?: string;
   step: number;
   ids: string[];
   /** The step was already working when it asked (a tool, not the step itself). */
@@ -88,38 +89,40 @@ const waitingIn = (step: StoryStep[]) =>
   step.filter(({ status, node }) => status === "pending" && node?.owner && node.gated !== false);
 
 /** Remembers each question a run asked; the socket only reports the open one. */
-export function trackAsks(asks: Ask[], steps: StoryStep[][], before: StoryStep[][]): Ask[] {
+export function trackAsks(asks: Ask[], steps: StoryStep[][], before: StoryStep[][], approvalId?: string): Ask[] {
   const last = asks[asks.length - 1];
   const index = steps.findIndex((row) => waitingIn(row).length > 0);
   const waiting = index < 0 ? [] : waitingIn(steps[index]);
   const asked = waiting.reduce((sum, { node }) => sum + (node?.asked ?? 0), 0);
 
+  // A reconnect can replace a pending request with a different one from
+  // the same agent. Its local counter starts at one again, so use the ID.
+  const question = (during: boolean): Ask => ({
+    step: index,
+    approvalId,
+    asked,
+    ids: waiting.map(({ id }) => id),
+    during,
+    tool: waiting.find(({ node }) => node?.tool)?.node?.tool,
+    tools: waiting.flatMap(({ id, node }) => node?.tool ? [{ agent: id, request: node.tool }] : []),
+  });
   let known = asks;
   if (last && !last.cleared) {
     // Answered, and asking again: about the next tool, without working in between.
-    const again = last.decision !== undefined && asked > last.asked;
+    const replaced = approvalId && last.approvalId && last.approvalId !== approvalId;
+    const again = replaced || (last.decision !== undefined && asked > last.asked);
     if (waiting.length > 0 && !again) {
       // Parallel approvals arrive one message at a time, before RUN_STATUS
       // marks the batch paused. Keep the entire batch in a single question.
-      if (last.decision || waiting.length <= last.ids.length) return asks;
-      return trackAsks(asks.slice(0, -1), steps, last.during ? before : []);
+      if (last.decision || (waiting.length <= last.ids.length && !approvalId)) return asks;
+      return [...asks.slice(0, -1), question(last.during)];
     }
     const became = (status: NodeStatus) => steps[last.step]?.some((one) => last.ids.includes(one.id) && one.status === status);
     const decision = last.decision ?? (became("skipped") ? "deny" : became("cancelled") ? undefined : "approve");
     known = [...asks.slice(0, -1), { ...last, decision, cleared: true }];
   }
   if (waiting.length === 0) return known;
-  return [
-    ...known,
-    {
-      step: index,
-      asked,
-      ids: waiting.map(({ id }) => id),
-      during: Boolean(before[index]?.some(({ status }) => WORKED.includes(status))),
-      tool: waiting.find(({ node }) => node?.tool)?.node?.tool,
-      tools: waiting.flatMap(({ id, node }) => node?.tool ? [{ agent: id, request: node.tool }] : []),
-    },
-  ];
+  return [...known, question(Boolean(before[index]?.some(({ status }) => WORKED.includes(status))))];
 }
 
 export function answerAsk(asks: Ask[], decision: Decision): Ask[] {
