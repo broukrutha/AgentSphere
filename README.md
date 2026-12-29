@@ -1,47 +1,56 @@
 # AgentSphere
 
-**An explainable multi-agent AI workspace.** Describe an objective. An
-orchestrator plans which specialist agents to run, and in what order. They
-run (in parallel where possible) on **Groq** and **Google Gemini** models, each
-able to fall back to the other. You watch every step live (what it is
-searching, which model answers, the words as they are written), approve
-sensitive steps before they run, stop a run at any point, and get the result
-back as real, previewable, downloadable files.
+**Give a team of AI agents a task, follow their work, and keep the files they produce.**
+AgentSphere runs locally with a Next.js interface, a FastAPI backend, PostgreSQL,
+and a Groq or Google Gemini key.
+
+[Quick start](#quick-start) · [Try a run](#try-a-run) · [Architecture](#architecture) · [API](#api) · [Development](#development)
 
 [![CI](https://github.com/broukrutha/AgentSphere/actions/workflows/ci.yml/badge.svg)](https://github.com/broukrutha/AgentSphere/actions/workflows/ci.yml)
 
-- **Planned, not hard-coded.** The orchestrator turns a prompt into an execution
-  plan such as `[["web_researcher", "coder"], "qa_reviewer"]`: inner lists run
-  in parallel, outer steps in sequence.
-- **Live, token by token.** Answers stream over the WebSocket as they are
-  written. The run plays out on a stage of particles: the prompt breaks into a
-  sphere, the sphere splits into the agents the plan picked, and the points land
-  as your result. Drag the timeline to go back through all of it.
-- **Grounded research with citations.** The web researcher plans focused
-  queries, runs them in parallel with Google Search grounding (Gemini, with
-  Groq Compound as a second backend), searches again to fill gaps, then writes
-  a brief whose `[n]` markers link to a numbered source list.
-- **Two providers, no single point of failure.** Every call retries with
-  backoff, watches for stalls (first token, idle, total), and falls back to the
-  same tier on the other provider. One key is enough; two give failover.
-- **Explainable.** **Details** has the live text, the graph, every agent's output
-  and the event log: who did what, with which model, for how long.
-- **Human in the loop.** `coder` and `data_analyst` pause for approval before
-  they run, and any MCP tool that is not marked read-only asks before it acts.
-  You hold the button to allow a step, so a stray tap cannot.
-- **Durable.** Runs are LangGraph checkpoints in Postgres, and a run keeps going
-  if its tab closes. Reload or open a second tab and the run so far is replayed,
-  then streams on. Come back tomorrow and the workspace rehydrates exactly where
-  it was. **Stop** cancels a run and keeps the steps that finished. If a step
-  fails, **Try again** picks the run up at that step instead of starting over.
-- **Refine instead of restart.** Re-run one agent with a change request and keep
-  every other generated file (**Next prompt** → *Only <agent>*).
-- **Real files out.** The merger emits `### path` + fenced blocks. The UI renders
-  code, previews HTML/SVG/Markdown/CSV, and exports a ZIP or uploads to S3.
-- **At home on any screen.** Light and dark themes, a command palette
-  (<kbd>Ctrl</kbd>/<kbd>⌘</kbd> <kbd>K</kbd>) that reaches every page, workspace and
-  agent, and layouts for phones, phones held sideways, tablets and desktops.
-  Reduced motion and browsers without WebGL get the same app, only calmer.
+## Try a run
+
+After [setup](#quick-start), open the workspace and try this prompt.
+
+> Build a one-page portfolio in HTML and CSS for an AI engineering student.
+> Include two project cards and ask the reviewer to check keyboard navigation.
+
+1. **Check the plan.** Follow the activity on the timeline. Open **Details**
+   for the graph, live text, model names and individual outputs.
+2. **Review requests.** Hold the approval button or press Enter to allow a
+   step. Review all listed tool arguments before you decide. One decision
+   covers the whole displayed group. You can deny or stop the run.
+3. **Preview the result.** Open the page, switch to code, or download a ZIP.
+   To make a change, choose **Next prompt** → **Only Coder** and ask for a
+   smaller heading. The merger keeps files the agent leaves untouched.
+4. **Compare versions.** Open **History** from the header and choose the
+   original prompt. Expand a changed file to read both versions. Export that
+   version or choose **Open a copy** to continue in a separate workspace.
+   Copying a result makes no model calls.
+
+### What the agents receive
+
+- Use **Attach files** to add text files. Open the file count to review the
+  selection, remove uploads, or uncheck generated files. The browser sends
+  checked files with the next prompt. Common secret filenames such as `.env`
+  start unchecked. Always review the content yourself.
+- The browser counts headers and separators toward its 300,000-character
+  limit and asks you to narrow the selection if it is too large. The planner
+  uses an excerpt of up to 12,000 characters. Individual model limits still apply.
+- File selections and local attachments last for the current page session.
+  Unchecking a file does not erase earlier runs, saved outputs or memory notes.
+  A copy made from History includes the chosen result, prompt, agent outputs
+  and run details. The original checkpoints and uploaded context stay in the
+  source workspace.
+- A run continues if you close the tab. Reconnect to follow it, use **Stop**
+  to keep completed work, or **Try again** to retry a failed step.
+
+### Research and models
+
+The web researcher plans parallel queries, runs grounded searches with Gemini
+or Groq Compound, checks for gaps and writes a brief with numbered citations.
+Model calls stream over WebSocket. The router retries transient errors, detects
+stalled responses and can switch providers when both keys are configured.
 
 ## Architecture
 
@@ -117,7 +126,7 @@ the database, the graph, each MCP server and which model providers have keys
 
 ```bash
 cd agentsphere/frontend
-npm install
+npm ci
 cp .env.example .env.local  # defaults point at localhost:8000
 npm run dev
 ```
@@ -140,7 +149,7 @@ Every backend setting is documented in
 | `LLM_FIRST_TOKEN_TIMEOUT` / `LLM_IDLE_TIMEOUT` | `45` / `60` s | Stall detection before retry or fallback |
 | `MODEL_OVERRIDE` | — | Force one model for every call |
 | `ALLOWED_ORIGINS` | `http://localhost:3000,...` | Frontend origins allowed by CORS and on the WebSocket |
-| `AWS_S3_BUCKET` | — | Upload exports to S3 instead of downloading a ZIP |
+| `AWS_S3_BUCKET` | — | Enable the optional S3 upload control. The browser defaults to ZIP download |
 
 Frontend: `NEXT_PUBLIC_API_URL` (default `http://localhost:8000`) and
 `NEXT_PUBLIC_WS_URL` (default `ws://localhost:8000`, with no `/ws` suffix).
@@ -161,6 +170,9 @@ your approval.
 | `GET` | `/health` | Liveness and readiness (database, graph, agents, MCP, model providers, search) |
 | `WS` | `/ws/{workspace_id}` | Run, stream, approve or deny (see below) |
 | `GET` | `/workspace/{id}/state` | Latest checkpoint: timeline, artifact, pending approvals |
+| `GET` | `/workspace/{id}/results?limit=20` | Completed results, newest first. Pass the returned `next` as `before` for the next page |
+| `GET` | `/workspace/{id}/results/{result_id}` | Prompt and artifact for one completed result |
+| `POST` | `/workspace/{id}/results/{result_id}/copy` | Open one result in a new independent workspace |
 | `GET` / `PUT` | `/workspace/{id}/name` | Workspace display name |
 | `POST` | `/workspace/{id}/duplicate` | Copy a workspace, including its run history |
 | `DELETE` | `/workspace/{id}` | Delete checkpoints, telemetry, name and memory notes |
@@ -169,7 +181,7 @@ your approval.
 | `GET` / `PUT` | `/agents`, `/agents/{id}` | Agent registry |
 | `GET` / `POST` / `DELETE` | `/mcp/servers[/{name}]` | MCP server config (`POST .../reconnect` too) |
 | `GET` | `/mcp/tools` | Tools from all connected MCP servers |
-| `POST` | `/deploy/export` | Validate files, then return a ZIP or upload to S3 |
+| `POST` | `/deploy/export` | Set `delivery` to `download` or `s3`. Older clients that omit it use S3 when configured |
 
 ### WebSocket protocol
 
@@ -183,10 +195,21 @@ reported so far. The client then sends:
 ```jsonc
 {"prompt": "Build a landing page", "file_context": "...", "mode": "creator"}
 {"prompt": "Make the hero copy shorter", "mode": "modifier", "rerun_target": "communications"}
-{"action": "approve"}   // or {"action": "deny"} while a node is pending
+{"action": "approve", "approval_id": "..."}   // or "deny" with the same id
 {"action": "cancel"}    // stop the run; finished steps are kept
 {"action": "retry"}     // run a failed step again; finished steps are kept
 ```
+
+Send `explicit_context: true` to use exactly the selected file context on a
+refinement. Older clients that omit this flag receive the previous artifact
+as extra model context. The merger retains the previous result either way.
+
+Echo the `approval_id` from the paused status or rehydrated state. If another
+tab has moved on, the server rejects the stale ID and returns the current
+state. A changed write request cannot reuse approval for different arguments.
+Completed writes use LangGraph tasks so a later question in the same step
+can replay their results. A remote tool can still need its own idempotency
+handling if it succeeds just before a process crash.
 
 The server streams (every message carries `ts`; ones replayed to a late tab
 also carry `replay: true`):
@@ -237,21 +260,32 @@ TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/agentsphere_test
 cd agentsphere/frontend && npm run typecheck && npm run lint && npm test && npm run build
 ```
 
-| Metric | Value |
-|---|---|
-| Backend tests | 276 (267 without Postgres), ~7 s |
-| Backend coverage (`core` + `main`) | 94% with the Postgres suite (CI fails under 90%) |
-| Frontend tests (vitest) | 158, under 2 s |
-| Lint | ruff and ESLint (Next.js + React Hooks rules): clean |
-| `npm audit` | 0 vulnerabilities |
-| Accessibility (axe, WCAG 2.2 A/AA) | 0 violations on every page in both themes, on desktop and phone, and during a live run (streaming, asking, finished, details, dialogs) |
-| Lighthouse, desktop | 99 performance; 100 accessibility, best practices, SEO |
-| Lighthouse, mobile | 82–86 performance on a machine without a GPU, where the CPU draws the particles; 97–99 with WebGL off. Largest paint 0.9 s; 100 accessibility, best practices, SEO |
-| First-load JS | 146–169 kB per route (the stage, language grammars, previews and dialogs load on demand) |
+CI runs Ruff, pytest with PostgreSQL, TypeScript, ESLint, Vitest, an npm
+audit and a production build. Backend coverage must stay above 90%. Tests use
+scripted Groq and Gemini responses.
 
-Groq and Gemini are scripted in tests (streaming, retries, fallback, grounded
-search, stalls), so nothing is ever sent to either. CI runs both suites on
-every push and pull request, with a real Postgres service.
+### Optional browser test
+
+Build and start the frontend with its default localhost URLs in one terminal.
+
+```bash
+cd agentsphere/frontend
+npm ci
+npm run build
+npm start
+```
+
+In a second terminal, activate the backend virtual environment and use a fresh
+test database. The test starts its own backend on port 8000, so leave that port
+free. It exercises file selection, refinements, reload, comparison, ZIP contents,
+copying a result, workspace isolation, keyboard approval and HTML preview.
+
+```bash
+cd agentsphere/backend
+pip install -r requirements-dev.txt "playwright>=1.53,<2"
+python -m playwright install chromium
+TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/agentsphere_test pytest -q tests/browser_workspace.py
+```
 
 ### Changing the UI
 
@@ -274,6 +308,7 @@ agentsphere/
 │   │   ├── research.py       Deep research: query plan, parallel grounded search, sources, citations
 │   │   ├── events.py         Live stream / activity events bound to the running node
 │   │   ├── runs.py           One background run per workspace: fan-out, replay, cancel
+│   │   ├── history.py        Saved results, cursor pagination and independent copies
 │   │   ├── run_state.py      What a saved run looks like to the UI: outcome, timeline, approvals
 │   │   ├── graph.py          LangGraph StateGraph (orchestrator → router → specialists → merger)
 │   │   ├── orchestrator.py   Planning, validation and dependency ordering

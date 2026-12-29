@@ -102,6 +102,15 @@ element to place the animated globe. Keep the examples in a single row on
 wide screens and stack them when the form is narrow. Keep the connection
 status below the prompt even on short screens. Reconnect keeps the draft.
 
+The header opens **History** in a side sheet. Compare files by their full paths.
+Use words for each change and show saved and current text together. Keep copy
+and export actions reachable at phone widths. A copy opens in its own workspace.
+
+The file drawer shows the selected character count. An oversized selection
+blocks Run and links back to the drawer. Unchecked files stay available to read.
+Graph cards send people back to the live approval screen. Show the full set of
+tool arguments there, including requests arriving from parallel agents.
+
 On `StagePage` the particles illustrate the data when available. Workspaces shows a planet for
 each recent workspace, sized by its tokens. Logs shows a column for each run, tall
 if it took long and coral if it failed.
