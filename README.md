@@ -30,9 +30,24 @@ or change its settings, open **Agents** and search by name or skill.
    To make a change, choose **Next prompt** → **Only Coder** and ask for a
    smaller heading. The merger keeps files the agent leaves untouched.
 4. **Compare versions.** Open **History** in the run toolbar and choose the
-   original prompt. Expand a changed file to read both versions. Export that
-   version or choose **Open a copy** to continue in a separate workspace.
-   Copying a result makes no model calls.
+   original prompt. Expand a changed file to see lines added or removed since
+   that result. Use **Show both files** to read the full versions. Large edits
+   open in full automatically. If some files are unchanged, **Changes only**
+   hides them. Export the saved version or choose **Open a copy** to continue
+   in a separate workspace. Comparing and copying make no model calls.
+
+### Resume an unfinished prompt
+
+Each workspace keeps its unsent text and specialist choice in the current
+tab's session storage. Open **Workspaces** and look for **Draft** to pick up
+where you left off, even before the first run. If you're viewing a result,
+choose **Resume draft**. You can also discard the restored text.
+
+The browser clears a submitted draft when the server confirms acceptance.
+If the connection drops first, check the workspace for an active or completed
+run before sending again. Drafts never run automatically. Uploads and file
+paths stay out of draft storage. If a reload could change which files are
+sent, review the selection and reattach any missing uploads before running.
 
 ### What the agents receive
 
@@ -206,6 +221,11 @@ reported so far. The client then sends:
 {"action": "retry"}     // run a failed step again; finished steps are kept
 ```
 
+A prompt may include a `request_id` string of 1–64 characters. The server
+echoes it in `PROMPT_ACCEPTED` only to the sending socket when a run starts.
+The ID correlates a response with a submission. Reusing it does not prevent a
+second run. Concurrent commands for one workspace are processed in order.
+
 Send `explicit_context: true` to use exactly the selected file context on a
 refinement. Older clients that omit this flag receive the previous artifact
 as extra model context. The merger retains the previous result either way.
@@ -222,6 +242,7 @@ also carry `replay: true`):
 
 | Type | Fields | Meaning |
 |---|---|---|
+| `PROMPT_ACCEPTED` | `request_id` | Confirms acceptance to the submitting socket only. Omitted from replay. |
 | `RUN_STATUS` | `status`: `running` \| `paused` \| `completed` \| `cancelled` \| `error`, `tokens`, `elapsed_ms`, `message` | The run as a whole. Two more go only to the sender of a request that cannot be done: `busy` (a run is already going) and `idle` (there is nothing to do it to) |
 | `NODE_UPDATE` | `node`, `status`: `running` \| `pending` \| `completed` \| `error` \| `cancelled` \| `skipped`, `log`, `depth`, `model`, `latency_ms`, `sources` | A step started or finished. `pending` carries `gated`: only gated steps ask for approval. `skipped` means you denied it |
 | `NODE_STREAM` | `node`, `delta` (or `reset: true`) | Text the step is writing, batched every 50 ms |
@@ -283,9 +304,10 @@ npm start
 
 In a second terminal, activate the backend virtual environment and use a fresh
 test database. The tests start their own backend on port 8000, so leave that
-port free. They cover file selection, refinements, saved results, ZIP contents,
-workspace isolation, approvals, replay and HTML preview. The mobile test also
-checks the menu, theme, keyboard search, agent drafts and prompt examples.
+port free. They cover file selection, refinements, line comparisons, ZIP contents,
+workspace isolation, approvals, replay and HTML preview. They also verify draft
+recovery across navigation and reloads, file review and acceptance. The mobile
+test checks the menu, theme, keyboard search, agent settings and prompt examples.
 
 ```bash
 cd agentsphere/backend

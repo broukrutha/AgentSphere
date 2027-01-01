@@ -15,6 +15,8 @@ Paths are relative to `agentsphere/frontend/`.
 | `app/run.css` | Run steps, status, review controls, approvals and result previews |
 | `components/SiteHeader.tsx` and `components/Page.tsx` | Shared navigation and page headings |
 | `components/run/` | Composer, timeline, step panels and results |
+| `components/ResultHistory.tsx` and `components/ResultFile.tsx` | Saved results, file comparison and full sources |
+| `lib/promptDraft.ts` | Per-workspace drafts in tab storage |
 | `lib/story.ts` | Navigation order derived from live events and saved runs |
 
 ## Color and type
@@ -46,7 +48,9 @@ pending decisions and red for failure or destructive actions.
 - **Prompt** uses a single column up to 744 px wide. Keep the workspace picker,
   attachments and Run together. Example buttons fill the input for editing and
   disappear once someone writes their own text. Show connection problems
-  in place. Announce a healthy connection without adding a banner.
+  in place. Announce a healthy connection without adding a banner. Keep
+  restored drafts editable and require review if the file selection may have
+  changed. A restored prompt must never start a run on its own.
 - **Run** follows incoming events. Selecting a recorded step pauses following
   until the user goes back, a new approval arrives or the run ends. Replay
   takes place locally. Only the current connected, paused request can be
@@ -55,6 +59,9 @@ pending decisions and red for failure or destructive actions.
   a sandboxed frame at the available width. At workspace widths of 830 px or
   less, a native step selector replaces the rail. This also applies when a
   resizable Details panel narrows the workspace on desktop.
+- **History** compares a saved result to the current one. Pair color with
+  plus and minus signs and line counts. Show file contents on expansion and
+  keep both full versions available for copying and review.
 - **Directory and lists** share a column up to 1104 px wide. Filter agents
   by name or skill. Preserve unfinished settings while switching agents on
   the same page. Keep long names and empty searches usable at phone widths.
