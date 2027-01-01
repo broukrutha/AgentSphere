@@ -22,7 +22,7 @@ from core import history
 from core.common import normalize_model
 from core.llm import is_legacy_openai_model, parse_model, provider_status
 from core.research import search_backends
-from core.runs import Relay, runs
+from core.runs import Relay, now_ms, runs
 from core.mcp_client import get_mcp
 from core.graph import compile_graph
 from core.run_state import (
@@ -1138,115 +1138,126 @@ async def workspace_socket(websocket: WebSocket, workspace_id: str):
                 print(f"Workspace {workspace_id}: ignored non-object message {str(data)[:120]!r}")
                 continue
 
-            action = data.get("action")
+            # Reading the checkpoint yields control. Serialize the check and
+            # decision per workspace so another tab cannot act on a stale read.
+            async with ch.commands:
+                action = data.get("action")
 
-            # ------------------------------------------------------------
-            # Stop the run in flight.
-            # ------------------------------------------------------------
-            if action in ("cancel", "stop"):
-                if await runs.cancel(workspace_id):
+                # ------------------------------------------------------------
+                # Stop the run in flight.
+                # ------------------------------------------------------------
+                if action in ("cancel", "stop"):
+                    if await runs.cancel(workspace_id):
+                        continue
+                    snapshot = await graph.aget_state(run_config)
+                    if ch.running or not has_pending_approval(graph, snapshot):
+                        await notify({"type": "RUN_STATUS", "status": "idle", "message": "Nothing is running."})
+                        continue
+                    # Paused for permission: there is no task to stop, only a
+                    # question to take back.
+                    ch.open_nodes.update(snapshot.next or [])
+                    await _close_stopped_run(ch, graph, run_config)
                     continue
-                snapshot = await graph.aget_state(run_config)
-                if ch.running or not has_pending_approval(graph, snapshot):
-                    await notify({"type": "RUN_STATUS", "status": "idle", "message": "Nothing is running."})
-                    continue
-                # Paused for permission: there is no task to stop, only a
-                # question to take back.
-                ch.open_nodes.update(snapshot.next or [])
-                await _close_stopped_run(ch, graph, run_config)
-                continue
 
-            # ------------------------------------------------------------
-            # Continue the run in the checkpoint: a decision on a paused
-            # step, or another try at a failed one.
-            # ------------------------------------------------------------
-            if action in ("approve", "deny", "retry"):
-                if ch.running and ch.state.get("pausing"):
-                    # "Awaiting approval" is announced just before the paused
-                    # run's task ends; give it a moment to settle.
-                    await asyncio.wait({ch.task}, timeout=1.5)
+                # ------------------------------------------------------------
+                # Continue the run in the checkpoint: a decision on a paused
+                # step, or another try at a failed one.
+                # ------------------------------------------------------------
+                if action in ("approve", "deny", "retry"):
+                    if ch.running and ch.state.get("pausing"):
+                        # "Awaiting approval" is announced just before the paused
+                        # run's task ends; give it a moment to settle.
+                        await asyncio.wait({ch.task}, timeout=1.5)
+                    if ch.running:
+                        await refuse(ALREADY_RUNNING)
+                        continue
+                    snapshot = await graph.aget_state(run_config)
+                    status = outcome(graph, snapshot)
+
+                    if action == "retry":
+                        if not snapshot.next or status == "paused":
+                            await notify({"type": "RUN_STATUS", "status": "idle", "message": "There is no failed step to try again."})
+                            continue
+                        # Finished steps are kept: only the failed step runs again.
+                        await _resume_run(ch, graph, run_config, snapshot, None, "Trying again...")
+                        continue
+
+                    if status != "paused":
+                        await notify({"type": "RUN_STATUS", "status": "idle",
+                                      "message": "Nothing is currently awaiting approval."})
+                        continue
+                    if "approval_id" in data and data["approval_id"] != approval_id(snapshot):
+                        await refuse("The approval request changed. Review the current one.")
+                        continue
+                    approved = action == "approve"
+                    resume_input = None  # None resumes a plain node-level pause
+                    log = "Approved, resuming..."
+                    if tool_interrupts(snapshot):
+                        resume_input = _build_tool_resume(snapshot, approved)
+                        log = "Tool approved, resuming..." if approved else "Tool denied, continuing without it..."
+                    elif not approved:
+                        # Only the agents that asked are denied. The step is handed
+                        # out again and the others in it do their work.
+                        gated = [u["node"] for u in pending_updates(graph, snapshot) if u["gated"]]
+                        await graph.aupdate_state(run_config, {"denied": gated}, as_node="router")
+                        snapshot = await graph.aget_state(run_config)
+                        log = "Working..."
+                    await _resume_run(ch, graph, run_config, snapshot, resume_input, log)
+                    continue
+
+                # ------------------------------------------------------------
+                # New creator/modifier run.
+                # ------------------------------------------------------------
+                user_prompt = data.get("prompt")
+                if not user_prompt or not isinstance(user_prompt, str):
+                    continue
+                mode = data.get("mode", "creator")
+                rerun_target = data.get("rerun_target", "")
+
                 if ch.running:
                     await refuse(ALREADY_RUNNING)
                     continue
+
+                # A run paused for approval must be approved/denied first; a new
+                # prompt would otherwise be merged into the paused checkpoint.
                 snapshot = await graph.aget_state(run_config)
-                status = outcome(graph, snapshot)
-
-                if action == "retry":
-                    if not snapshot.next or status == "paused":
-                        await notify({"type": "RUN_STATUS", "status": "idle", "message": "There is no failed step to try again."})
-                        continue
-                    # Finished steps are kept: only the failed step runs again.
-                    await _resume_run(ch, graph, run_config, snapshot, None, "Trying again...")
+                if snapshot is not None and has_pending_approval(graph, snapshot):
+                    await refuse("Answer the open question first, or stop that run.")
                     continue
 
-                if status != "paused":
-                    await notify({"type": "RUN_STATUS", "status": "idle",
-                                  "message": "Nothing is currently awaiting approval."})
+                inputs = {
+                    "workspace_id": workspace_id,
+                    "user_prompt": user_prompt,
+                    "file_context": data.get("file_context", "") or "",
+                    "explicit_context": data.get("explicit_context") is True,
+                    "mode": mode,
+                    "rerun_target": rerun_target,
+                    "agent_tasks": {},
+                }
+
+                async def start_run(c, inputs=inputs, mode=mode, rerun_target=rerun_target):
+                    await c.publish({
+                        "type": "NODE_UPDATE",
+                        "node": "orchestrator",
+                        "status": "running",
+                        "prompt": inputs["user_prompt"],
+                        "log": (
+                            f"Orchestrator Agent: Modifier mode — re-running '{rerun_target or '?'}' directly, no planning call."
+                            if mode == "modifier"
+                            else "Orchestrator Agent: Planning the execution sequence..."
+                        ),
+                    })
+                    await _run_graph(c, graph, run_config, inputs, resume=False)
+
+                if not runs.start(workspace_id, start_run, fresh=True):
+                    await refuse(ALREADY_RUNNING)
                     continue
-                if "approval_id" in data and data["approval_id"] != approval_id(snapshot):
-                    await refuse("The approval request changed. Review the current one.")
-                    continue
-                approved = action == "approve"
-                resume_input = None  # None resumes a plain node-level pause
-                log = "Approved, resuming..."
-                if tool_interrupts(snapshot):
-                    resume_input = _build_tool_resume(snapshot, approved)
-                    log = "Tool approved, resuming..." if approved else "Tool denied, continuing without it..."
-                elif not approved:
-                    # Only the agents that asked are denied. The step is handed
-                    # out again and the others in it do their work.
-                    gated = [u["node"] for u in pending_updates(graph, snapshot) if u["gated"]]
-                    await graph.aupdate_state(run_config, {"denied": gated}, as_node="router")
-                    snapshot = await graph.aget_state(run_config)
-                    log = "Working..."
-                await _resume_run(ch, graph, run_config, snapshot, resume_input, log)
-                continue
 
-            # ------------------------------------------------------------
-            # New creator/modifier run.
-            # ------------------------------------------------------------
-            user_prompt = data.get("prompt")
-            if not user_prompt or not isinstance(user_prompt, str):
-                continue
-            mode = data.get("mode", "creator")
-            rerun_target = data.get("rerun_target", "")
-
-            if ch.running:
-                await refuse(ALREADY_RUNNING)
-                continue
-
-            # A run paused for approval must be approved/denied first; a new
-            # prompt would otherwise be merged into the paused checkpoint.
-            snapshot = await graph.aget_state(run_config)
-            if snapshot is not None and has_pending_approval(graph, snapshot):
-                await refuse("Answer the open question first, or stop that run.")
-                continue
-
-            inputs = {
-                "workspace_id": workspace_id,
-                "user_prompt": user_prompt,
-                "file_context": data.get("file_context", "") or "",
-                "explicit_context": data.get("explicit_context") is True,
-                "mode": mode,
-                "rerun_target": rerun_target,
-                "agent_tasks": {},
-            }
-
-            async def start_run(c, inputs=inputs, mode=mode, rerun_target=rerun_target):
-                await c.publish({
-                    "type": "NODE_UPDATE",
-                    "node": "orchestrator",
-                    "status": "running",
-                    "prompt": inputs["user_prompt"],
-                    "log": (
-                        f"Orchestrator Agent: Modifier mode — re-running '{rerun_target or '?'}' directly, no planning call."
-                        if mode == "modifier"
-                        else "Orchestrator Agent: Planning the execution sequence..."
-                    ),
-                })
-                await _run_graph(c, graph, run_config, inputs, resume=False)
-
-            runs.start(workspace_id, start_run, fresh=True)
+                # A send on the client only queues bytes. Confirm acceptance to the
+                # originating tab, keeping request IDs out of broadcasts and replay.
+                request_id = data.get("request_id")
+                if isinstance(request_id, str) and 0 < len(request_id) <= 64:
+                    await notify({"type": "PROMPT_ACCEPTED", "request_id": request_id, "ts": now_ms()})
 
     finally:
         relay.close()

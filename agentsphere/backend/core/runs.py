@@ -25,6 +25,9 @@ class RunChannel:
     def __init__(self, workspace_id: str):
         self.workspace_id = workspace_id
         self.subscribers: set[Send] = set()
+        # A second tab must see the first tab's decision after a checkpoint read.
+        # Only the short command handlers take this lock, never model execution.
+        self.commands = asyncio.Lock()
         self.task: Optional[asyncio.Task] = None
         self.events: list[dict] = []
         self.live_text: dict[str, str] = {}

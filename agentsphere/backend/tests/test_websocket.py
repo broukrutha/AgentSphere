@@ -464,6 +464,54 @@ def test_prompt_while_running_is_refused(ws_app, gated):
         read_until(ws, run_status("completed"))
 
 
+def test_only_the_tab_that_starts_a_run_gets_a_receipt(ws_app, gated):
+    client, wid = ws_app(["strategist"])
+    with client.websocket_connect(f"/ws/{wid}") as first, client.websocket_connect(f"/ws/{wid}") as other:
+        first.receive_json()
+        other.receive_json()
+        first.send_json({"prompt": "My plan", "request_id": "first"})
+        wait_for(gated.waiting)
+        other.send_json({"prompt": "My plan", "request_id": "second"})
+        messages = read_until(other, run_status("busy"))
+        assert not any(m["type"] == "PROMPT_ACCEPTED" for m in messages)
+        assert other.receive_json()["type"] == "REHYDRATE_STATE"
+        gated.gate.set()
+        receipts = [m for m in read_until(first, run_finished) if m["type"] == "PROMPT_ACCEPTED"]
+        assert [m["request_id"] for m in receipts] == ["first"]
+
+
+def test_simultaneous_prompts_do_not_silently_drop_a_request(ws_app, gated, monkeypatch):
+    client, wid = ws_app(["strategist"])
+    graph = main.app.state.agentsphere_graph
+    original = graph.aget_state
+    reading = threading.Event()
+    release = threading.Event()
+
+    async def delayed_read(*args, **kwargs):
+        result = await original(*args, **kwargs)
+        if not reading.is_set():
+            reading.set()
+            assert await asyncio.to_thread(release.wait, 5)
+        return result
+
+    with client.websocket_connect(f"/ws/{wid}") as first, client.websocket_connect(f"/ws/{wid}") as other:
+        first.receive_json()
+        other.receive_json()
+        monkeypatch.setattr(graph, "aget_state", delayed_read)
+        first.send_json({"prompt": "First", "request_id": "one"})
+        try:
+            wait_for(reading)
+            other.send_json({"prompt": "Second", "request_id": "two"})
+        finally:
+            release.set()
+        wait_for(gated.waiting)
+        gated.gate.set()
+        msgs = read_until(other, lambda m: run_status("busy", "completed")(m))
+        assert msgs[-1]["status"] == "busy"
+        assert not any(m["type"] == "PROMPT_ACCEPTED" for m in msgs)
+        assert merger(read_until(first, run_finished))["artifact"]
+
+
 def test_run_survives_its_tab_closing(ws_app, gated):
     client, wid = ws_app(["strategist"])
     with client.websocket_connect(f"/ws/{wid}") as ws:
