@@ -3,14 +3,13 @@
 import dynamic from "next/dynamic";
 import { useEffect, useState, type ReactNode } from "react";
 import SiteHeader from "@/components/SiteHeader";
-import StageRoot from "@/components/stage/Stage";
 import Toaster from "@/components/Toaster";
 import { PALETTE_EVENT } from "@/lib/palette";
 
 // Downloaded the first time it opens.
 const CommandPalette = dynamic(() => import("@/components/CommandPalette"), { ssr: false });
 
-/** What exists once for the whole app: the stage, the header, the command palette and toasts. */
+/** What exists once for the whole app: the header, the command palette and toasts. */
 export default function AppShell({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -38,10 +37,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <>
-      <StageRoot>
-        <SiteHeader />
-        {children}
-      </StageRoot>
+      <SiteHeader />
+      {children}
       {loaded && <CommandPalette open={open} onClose={() => setOpen(false)} />}
       <Toaster />
     </>

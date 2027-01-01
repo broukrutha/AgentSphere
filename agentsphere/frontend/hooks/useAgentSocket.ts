@@ -60,6 +60,7 @@ export function useAgentSocket(workspaceId: string) {
   const stateLoaded = workspaceId !== "" && loadedId === workspaceId;
 
   const socketRef = useRef<WebSocket | null>(null);
+  const pending = useRef<{ id: string; accepted: () => void } | null>(null);
   // Retry an exhausted connection without reloading the workspace or losing the draft.
   const [retry, reconnect] = useReducer((attempt: number) => attempt + 1, 0);
 
@@ -136,7 +137,21 @@ export function useAgentSocket(workspaceId: string) {
       }
       // Ready once the server has said where things stand: a prompt sent
       // before that would be shown, then replaced by the saved state.
+      attempts = 0;
       setConnectionStatus("connected");
+      if (data.type === "PROMPT_ACCEPTED") {
+        const request = pending.current;
+        if (request && request.id === data.request_id) {
+          pending.current = null;
+          request.accepted();
+        }
+        return;
+      }
+      // A refusal or a run ending without a receipt (e.g. an older server)
+      // must leave the editor usable and the unconfirmed text recoverable.
+      if (data.type === "RUN_STATUS" && data.status !== "running" && data.status !== "paused") {
+        pending.current = null;
+      }
       dispatch(data);
       for (const [line, level] of logLines(data)) addLog(line, level);
       if (data.type === "RUN_STATUS" && data.status === "busy") toast(String(data.message));
@@ -150,7 +165,6 @@ export function useAgentSocket(workspaceId: string) {
 
       ws.onopen = () => {
         if (!isMounted) return;
-        attempts = 0;
         addLog("Connected to the workspace.", "info");
       };
 
@@ -164,6 +178,7 @@ export function useAgentSocket(workspaceId: string) {
 
       ws.onclose = () => {
         if (!isMounted || socketRef.current !== ws) return;
+        pending.current = null;
         dispatch({ type: "DISCONNECTED" });
         if (attempts < MAX_RECONNECT_ATTEMPTS) {
           attempts += 1;
@@ -186,7 +201,9 @@ export function useAgentSocket(workspaceId: string) {
     return () => {
       isMounted = false;
       if (reconnectTimer) clearTimeout(reconnectTimer);
+      pending.current = null;
       socketRef.current?.close();
+      socketRef.current = null;
     };
   }, [workspaceId, addLog, stateLoaded, retry]);
 
@@ -217,8 +234,12 @@ export function useAgentSocket(workspaceId: string) {
 
   /** False when the run could not be started. */
   const sendPrompt = useCallback(
-    (prompt: string, fileContext: string = "", mode: "creator" | "modifier" = "creator", rerunTarget: string = ""): boolean => {
-      if (!send({ prompt, file_context: fileContext, explicit_context: true, mode, rerun_target: rerunTarget }, "the run was not started")) return false;
+    (prompt: string, fileContext: string, rerunTarget: string | undefined, accepted: () => void): boolean => {
+      if (pending.current) return false;
+      const mode = rerunTarget ? "modifier" : "creator";
+      const id = crypto.randomUUID();
+      if (!send({ prompt, file_context: fileContext, explicit_context: true, mode, rerun_target: rerunTarget ?? "", request_id: id }, "the run was not started")) return false;
+      pending.current = { id, accepted };
       dispatch({ type: "SEND", prompt, mode });
       addLog(`Initiated workflow: "${prompt.slice(0, 50)}${prompt.length > 50 ? "..." : ""}"`);
       return true;

@@ -58,14 +58,14 @@ export default function Dialog({
         dialog.showModal();
         dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus();
         if (!still) gsap.set(backdropRef.current, { opacity: 0 });
-        if (!still) gsap.set(panelRef.current, { opacity: 0, y: 40, scale: 0.97 });
+        if (!still) gsap.set(panelRef.current, { opacity: 0, y: 10, scale: 0.99 });
       }
       gsap.to(backdropRef.current, { opacity: 1, duration: still ? 0 : 0.2, ease: "none" });
       gsap.to(panelRef.current, {
         opacity: 1,
         y: 0,
         scale: 1,
-        duration: still ? 0 : 0.6,
+        duration: still ? 0 : 0.24,
         ease: EASE.out,
         clearProps: "transform",
       });
@@ -108,7 +108,7 @@ export default function Dialog({
       <div
         ref={backdropRef}
         aria-hidden
-        className="fixed inset-0 bg-[#120726]/55"
+        className="fixed inset-0 bg-[#0a1322]/45"
         onMouseDown={() => {
           if (!locked) onClose();
         }}

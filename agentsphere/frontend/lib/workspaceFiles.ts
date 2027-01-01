@@ -61,7 +61,10 @@ export async function readFiles(files: File[]): Promise<WorkspaceEntry[]> {
 /** Adding a file again replaces the earlier copy instead of listing it twice. */
 export function addEntries(current: WorkspaceEntry[], added: WorkspaceEntry[]): WorkspaceEntry[] {
   const byPath = new Map(current.map((entry) => [entry.path, entry]));
-  for (const entry of added) byPath.set(entry.path, entry);
+  for (const entry of added) {
+    const previous = byPath.get(entry.path);
+    byPath.set(entry.path, previous?.excluded ? { ...entry, excluded: true } : entry);
+  }
   return Array.from(byPath.values());
 }
 

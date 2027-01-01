@@ -1,6 +1,13 @@
 // The run panel shows a few lines of what an agent is writing. Rendering
 // markdown for that would jump about, so its marks are taken out instead.
 
+/** Show the full objective when the orchestrator supplied its default task. */
+export function taskText(agent: string, task?: string): string {
+  if (!task) return "";
+  const prefix = `Complete the ${agent} specialist responsibility for this objective. Return only that specialist's deliverable.\n\nObjective:\n`;
+  return task.startsWith(prefix) ? task.slice(prefix.length) : task;
+}
+
 export interface Excerpt {
   text: string;
   code: boolean;

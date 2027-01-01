@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import AgentIcon from "@/components/AgentIcon";
 import LoadError from "@/components/LoadError";
-import StagePage from "@/components/stage/StagePage";
+import Page from "@/components/Page";
 import { useStaggerIn } from "@/hooks/useMotion";
 import { agentLabel } from "@/lib/agents";
 import { fetchJson, reasonOf } from "@/lib/api";
@@ -108,20 +108,13 @@ export default function LogsPage() {
 
   const first = loading && total === null;
 
-  // The page of logs as columns, oldest first, by the time each one took.
-  const bars = useMemo(() => {
-    const most = Math.max(1, ...logs.map((log) => log.latency_ms));
-    return [...logs].reverse().map((log) => ({ height: Math.round(Math.max(0.04, Math.sqrt(log.latency_ms / most)) * 100) / 100, hot: !log.success }));
-  }, [logs]);
-
   return (
-    <StagePage
-      word="Logs"
-      scene={bars.length > 0 ? { name: "page", show: "bars", bars } : { name: "page", show: "dust" }}
+    <Page
+      title="Logs"
       intro={
         total === null
-          ? "Every time an agent runs, with its time, tokens and errors."
-          : `${total.toLocaleString()} agent ${total === 1 ? "execution" : "executions"}${query ? ` matching “${query}”` : ""}.${bars.length > 0 ? " Each column is how long one took, newest on the right. Coral ones failed." : ""}`
+          ? "Review agent activity, timing and errors."
+          : `${total.toLocaleString()} agent ${total === 1 ? "execution" : "executions"}${query ? ` matching “${query}”` : ""}.`
       }
     >
       <label className="search mt-8">
@@ -136,9 +129,9 @@ export default function LogsPage() {
         {error ? (
           <LoadError message={error} onRetry={() => setAttempt((n) => n + 1)} />
         ) : !first && logs.length === 0 ? (
-          <div className="border-t border-line-strong py-12">
+          <div className="border-t border-line py-12">
             <p className="headline">{query ? `Nothing matches “${query}”` : "Nothing logged yet"}</p>
-            <p className="mt-2 text-[17px] text-ink-soft">{query ? "Try an agent's name or part of an error." : "Agents show up here once they run."}</p>
+            <p className="mt-2 text-[15px] text-ink-soft">{query ? "Try an agent's name or part of an error." : "Agents show up here once they run."}</p>
           </div>
         ) : (
           <div aria-busy={loading} className={`transition-opacity duration-200 ${loading && !first ? "opacity-50" : ""}`}>
@@ -175,12 +168,12 @@ export default function LogsPage() {
                       </tr>
                     ))
                   : logs.map((log) => (
-                      <tr key={log.id} data-stagger className="transition-colors hover:bg-accent-soft [&>td]:h-[57px] [&>td]:px-3 [&>td]:py-2">
+                      <tr key={log.id} data-stagger className="transition-colors hover:bg-surface-sunken [&>td]:h-[57px] [&>td]:px-3 [&>td]:py-2">
                         <td className="whitespace-nowrap text-[14px] tabular-nums text-ink-muted">
                           <When at={log.occurred_at} />
                         </td>
                         <td>
-                          <div className="flex items-center gap-2 font-bold text-ink">
+                          <div className="flex items-center gap-2 font-semibold text-ink">
                             <AgentIcon id={log.agent_name} size={18} className="shrink-0 text-ink-muted" />
                             <span className="truncate">{agentLabel(log.agent_name)}</span>
                           </div>
@@ -216,7 +209,7 @@ export default function LogsPage() {
                     <li key={log.id} data-stagger className="space-y-1.5 py-4">
                       <div className="flex items-center gap-2">
                         <AgentIcon id={log.agent_name} size={18} className="shrink-0 text-ink-muted" />
-                        <span className="min-w-0 flex-1 truncate text-[17px] font-bold text-ink">{agentLabel(log.agent_name)}</span>
+                        <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-ink">{agentLabel(log.agent_name)}</span>
                         <Result log={log} />
                       </div>
                       <WorkspaceLink log={log} />
@@ -237,16 +230,16 @@ export default function LogsPage() {
               Page {page} of {pages}
             </span>
             <div className="flex gap-2">
-              <button type="button" disabled={page <= 1} onClick={() => setPage((p) => p - 1)} aria-label="Previous page" className="disc">
+              <button type="button" disabled={page <= 1} onClick={() => setPage((p) => p - 1)} aria-label="Previous page" className="icon-btn">
                 <ChevronLeft size={20} aria-hidden />
               </button>
-              <button type="button" disabled={page >= pages} onClick={() => setPage((p) => p + 1)} aria-label="Next page" className="disc">
+              <button type="button" disabled={page >= pages} onClick={() => setPage((p) => p + 1)} aria-label="Next page" className="icon-btn">
                 <ChevronRight size={20} aria-hidden />
               </button>
             </div>
           </div>
         )}
       </section>
-    </StagePage>
+    </Page>
   );
 }

@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { openingOf, tailOf, withoutHalfTable } from "@/lib/plain";
+import { openingOf, tailOf, taskText, withoutHalfTable } from "@/lib/plain";
+
+describe("taskText", () => {
+  it("keeps the entire objective and removes only the default instructions", () => {
+    const task = "Complete the coder specialist responsibility for this objective. Return only that specialist's deliverable.\n\nObjective:\nBuild a site\nInclude a form.";
+    expect(taskText("coder", task)).toBe("Build a site\nInclude a form.");
+    expect(taskText("strategist", task)).toBe(task);
+  });
+
+  it("keeps specialist instructions unchanged and handles an absent task", () => {
+    expect(taskText("coder", "Review this objective:\nFix the form")).toBe("Review this objective:\nFix the form");
+    expect(taskText("coder")).toBe("");
+  });
+});
 
 describe("tailOf", () => {
   it("takes markdown marks out of prose", () => {

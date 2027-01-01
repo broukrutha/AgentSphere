@@ -31,6 +31,8 @@ const RunGraph = dynamic(() => import("./run/RunGraph"), { ssr: false, loading: 
 export interface OutputRequest {
   /** An agent's id, or nothing for whatever the run is at. */
   id?: string;
+  /** Keep the run visible with activity alongside it. */
+  activity?: boolean;
 }
 
 interface OutputPanelProps {
@@ -72,6 +74,7 @@ interface Tab {
 const LIVE = "live";
 const GRAPH = "graph";
 const FINAL = "final";
+const requestedTab = (request: OutputRequest) => request.activity ? LIVE : request.id ?? null;
 const VISUAL = new Set(["html", "svg", "csv", "json"]);
 
 export default function OutputPanel({
@@ -97,7 +100,7 @@ export default function OutputPanel({
 }: OutputPanelProps) {
   const [view, setView] = useState<"code" | "preview">("preview");
   // null = follow the run: Live while it works, the result once it is done.
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(() => request ? requestedTab(request) : null);
 
   const tabs = useMemo<Tab[]>(() => {
     const list: Tab[] = [];
@@ -154,7 +157,7 @@ export default function OutputPanel({
 
   // An agent that is still writing has no output yet: its text is under Live.
   useEffect(() => {
-    if (request) setPicked(request.id ?? null);
+    if (request) setPicked(requestedTab(request));
   }, [request]);
 
   // A new run takes the panel back to following along.

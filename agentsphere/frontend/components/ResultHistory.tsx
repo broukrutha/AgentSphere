@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowUpRight, ChevronRight, Clock3, Download, FileText, GitFork, History, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, ChevronRight, Clock3, Download, GitFork, History, X } from "lucide-react";
 import { fetchJson, reasonOf } from "@/lib/api";
 import { parseFinalArtifact, type ArtifactFile } from "@/lib/inferFilename";
 import { compareFiles, type ResultPage, type ResultSummary, type SavedResult } from "@/lib/resultHistory";
 import { fullDate, timeAgo } from "@/lib/time";
-import CopyButton from "./CopyButton";
+import ResultFile from "./ResultFile";
 import LoadError from "./LoadError";
 
 interface Props {
@@ -27,6 +27,7 @@ export default function ResultHistory({ workspaceId, workspaceName, current, onC
   const [result, setResult] = useState<SavedResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [changesOnly, setChangesOnly] = useState(false);
   const [busy, setBusy] = useState(false);
   const back = useRef<HTMLButtonElement>(null);
   const previous = useRef<string>("");
@@ -65,6 +66,9 @@ export default function ResultHistory({ workspaceId, workspaceName, current, onC
   const files = useMemo(() => parseFinalArtifact(result?.artifact ?? ""), [result]);
   const rows = useMemo(() => compareFiles(files, current), [files, current]);
 
+  const changed = rows.filter((row) => row.status !== "Unchanged");
+  const canFilter = changed.length > 0 && changed.length < rows.length;
+
   const openCopy = async () => {
     if (!result || busy) return;
     setBusy(true);
@@ -96,7 +100,9 @@ export default function ResultHistory({ workspaceId, workspaceName, current, onC
         )}
         <div className="min-w-0 flex-1">
           <h2 className="text-lg font-bold">{selected ? "Saved result" : "Result history"}</h2>
-          <p className="truncate text-sm text-ink-muted">{workspaceName}</p>
+          <p className="truncate text-sm text-ink-muted">
+            {selected ? <time dateTime={selected.created_at}>{fullDate(selected.created_at)}</time> : workspaceName}
+          </p>
         </div>
         <button type="button" onClick={onClose} className="icon-btn" aria-label="Close history"><X size={20} aria-hidden /></button>
       </div>
@@ -110,6 +116,7 @@ export default function ResultHistory({ workspaceId, workspaceName, current, onC
                   onClick={(event) => {
                     previous.current = event.currentTarget.id;
                     setLoading(true);
+                    setChangesOnly(false);
                     setSelected(item);
                   }}>
                   <span className="min-w-0 flex-1">
@@ -143,26 +150,21 @@ export default function ResultHistory({ workspaceId, workspaceName, current, onC
         {error && !result && <LoadError message={error} onRetry={() => setPage({ ...page })} />}
         {selected && result && (
           <>
-            <p className="text-sm text-ink-muted">{fullDate(selected.created_at)}</p>
-            <h3 className="mt-2 whitespace-pre-wrap break-words text-lg font-semibold">{result.prompt || "Saved result"}</h3>
+            <h3 className="whitespace-pre-wrap break-words text-lg font-semibold">{result.prompt || "Saved result"}</h3>
             <div className="mb-3 mt-6 flex flex-wrap items-center justify-between gap-2">
               <h4 className="font-semibold">{files.length} saved {files.length === 1 ? "file" : "files"}</h4>
-              {current && <span className="text-sm text-ink-muted">Compared with current result</span>}
+              {canFilter ? (
+                <label className="flex min-h-9 cursor-pointer items-center gap-2 text-sm font-medium">
+                  <input type="checkbox" checked={changesOnly} className="h-4 w-4 accent-accent"
+                    onChange={(event) => setChangesOnly(event.target.checked)} />
+                  Changes only ({changed.length})
+                </label>
+              ) : current && rows.length > 0 ? (
+                <span className="text-sm text-ink-muted">{changed.length ? "Compared with current result" : "Matches current result"}</span>
+              ) : null}
             </div>
             <div className="space-y-2">
-              {rows.map(({ file, latest, path, status }) => (
-                <details key={path} className="rounded-xl border border-line open:bg-surface-raised">
-                  <summary className="cursor-pointer px-3 py-3 text-sm">
-                    <span className="inline-flex w-[90%] items-center gap-2 align-middle">
-                      <FileText size={15} aria-hidden className="shrink-0 text-ink-muted" />
-                      <span className="min-w-0 flex-1 break-all font-mono text-[13px]">{path}</span>
-                      <span className={status === "Changed" ? "font-semibold text-accent-fg" : "text-ink-muted"}>{status}</span>
-                    </span>
-                  </summary>
-                  {file && <Source label="Saved" file={file} />}
-                  {latest && status !== "Unchanged" && <Source label="Current" file={latest} />}
-                </details>
-              ))}
+              {(canFilter && changesOnly ? changed : rows).map((row) => <ResultFile key={row.path} row={row} />)}
               {!files.length && <pre className="whitespace-pre-wrap break-words text-sm">{result.artifact}</pre>}
             </div>
           </>
@@ -182,17 +184,6 @@ export default function ResultHistory({ workspaceId, workspaceName, current, onC
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-function Source({ label, file }: { label: string; file: ArtifactFile }) {
-  return (
-    <div className="border-t border-line px-3 pb-3">
-      <div className="flex items-center justify-between text-xs font-semibold text-ink-muted">
-        {label}<CopyButton label={`${label} ${file.path}`} text={file.content} />
-      </div>
-      <pre tabIndex={0} className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-surface-sunken p-3 font-mono text-xs leading-relaxed">{file.content}</pre>
     </div>
   );
 }

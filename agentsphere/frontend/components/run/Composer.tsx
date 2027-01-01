@@ -1,40 +1,40 @@
 "use client";
 
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ArrowLeft, ArrowUp, ArrowUpRight, Paperclip, WifiOff } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { ArrowLeft, ArrowUp, Paperclip, WifiOff } from "lucide-react";
+import Logo from "@/components/Logo";
 import AgentIcon from "@/components/AgentIcon";
 import { agentLabel } from "@/lib/agents";
 import type { LlmHealth } from "@/lib/health";
-import { getStage } from "@/lib/stage/store";
 import type { ConnectionStatus } from "@/lib/types";
-
-/** Text to put in the prompt box; a new object each time it is chosen. */
-export interface PromptDraft {
-  text: string;
-}
+import type { PromptDraft } from "@/lib/promptDraft";
 
 const EXAMPLES = [
   {
     agent: "web_researcher",
-    title: "Research a market",
-    prompt:
-      "Research the current market for AI note-taking apps. Compare the top five on price, features and positioning, cite sources, and recommend where a new product could stand out.",
+    title: "Research",
+    prompt: "Compare five AI note-taking apps on pricing and features. Cite each source and identify a gap a new product could fill.",
+  },
+  {
+    agent: "designer_architect",
+    title: "Design",
+    prompt: "Design a mobile booking flow for a climbing gym, from choosing a session to confirming a reservation. Include empty and error states.",
   },
   {
     agent: "coder",
-    title: "Build a landing page",
-    prompt:
-      "Design and build a responsive landing page for a deploy-monitoring tool called Pulse, as a single HTML file. Then review it for accessibility and bugs.",
+    title: "Code",
+    prompt: "Build a responsive portfolio in a single HTML file. Include a project gallery, a contact section and a dark theme. Check keyboard navigation.",
   },
   {
     agent: "data_analyst",
-    title: "Analyze data",
-    prompt:
-      "Analyze the attached data. Find the three most important trends, explain what is driving each one, and draft a short summary email for the team.",
+    title: "Analyze",
+    prompt: "Find the three most important trends in the attached data. Show the calculations and summarize what the team should investigate next.",
   },
 ];
 
 interface ComposerProps {
+  workspacePicker: ReactNode;
+  history: ReactNode;
   /** Set while the workspace's saved state has not arrived. */
   waiting: boolean;
   /** `target` set: re-run only that agent and keep the other files. */
@@ -42,6 +42,8 @@ interface ComposerProps {
   /** Agents of the finished run that can be changed on their own. */
   refineTargets: string[];
   draft?: PromptDraft;
+  restored: boolean;
+  onDraft: (next: PromptDraft) => void;
   connection: ConnectionStatus;
   onReconnect: () => void;
   health: LlmHealth | null;
@@ -55,26 +57,24 @@ interface ComposerProps {
   onBack?: () => void;
 }
 
-/** The start screen: one question, one field. */
-const Composer = forwardRef<HTMLElement, ComposerProps>(function Composer(
-  { waiting, onRun, refineTargets, draft, connection, onReconnect, health, fileCount, selectedCount, overLimit, attaching, onAttach, onShowFiles, onBack },
-  ref
-) {
-  const [value, setValue] = useState(draft?.text ?? "");
-  const [target, setTarget] = useState("");
-  const form = useRef<HTMLFormElement>(null);
+export default function Composer({
+  workspacePicker, history, waiting, onRun, refineTargets, draft, restored, onDraft, connection, onReconnect,
+  health, fileCount, selectedCount, overLimit, attaching, onAttach, onShowFiles, onBack,
+}: ComposerProps) {
+  const { text: value = "", target = "", reviewFiles = false } = draft ?? {};
+  const missingTarget = !!target && !waiting && !refineTargets.includes(target);
   const field = useRef<HTMLTextAreaElement>(null);
-  useImperativeHandle(ref, () => form.current!);
+  const initialText = useRef(value);
+  const setValue = (text: string) => onDraft(text ? { text, target, reviewFiles } : { text: "", target });
+  const setTarget = (agent: string) => onDraft({ text: value, target: agent, reviewFiles });
 
-  // A prompt was handed over (an example, or the one that failed): it is put
-  // here to be edited, never sent unasked.
+  // Only focus on arrival. Updating a controlled draft must not move the caret.
   useEffect(() => {
-    if (!draft) return;
-    setValue(draft.text);
     const el = field.current;
-    el?.focus();
-    requestAnimationFrame(() => el?.setSelectionRange(el.value.length, el.value.length));
-  }, [draft]);
+    if (!initialText.current || !el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, []);
 
   // Grows with the text up to its max-height, then scrolls.
   useLayoutEffect(() => {
@@ -87,7 +87,7 @@ const Composer = forwardRef<HTMLElement, ComposerProps>(function Composer(
 
   const ready = health?.providers.filter((provider) => provider.configured).map((provider) => provider.name) ?? [];
   const missing = health?.ready === false;
-  const canRun = !attaching && !overLimit && !waiting && value.trim() !== "" && connection === "connected" && !missing;
+  const canRun = !missingTarget && !reviewFiles && !attaching && !overLimit && !waiting && value.trim() !== "" && connection === "connected" && !missing;
   const submit = () => {
     if (canRun) onRun(value.trim(), target || undefined);
   };
@@ -100,20 +100,12 @@ const Composer = forwardRef<HTMLElement, ComposerProps>(function Composer(
   };
   const fill = (text: string) => {
     setValue(text);
-    getStage()?.pulse(0.5);
     field.current?.focus();
   };
 
   return (
-    <main className="home-screen scene on-field" data-waiting={waiting}>
-      {onBack && (
-        <button type="button" onClick={onBack} className="back-to-run">
-          <ArrowLeft size={16} aria-hidden />
-          Last run
-        </button>
-      )}
+    <main className="home-screen" data-waiting={waiting}>
       <form
-        ref={form}
         autoComplete="off"
         className="composer"
         onSubmit={(event) => {
@@ -121,24 +113,22 @@ const Composer = forwardRef<HTMLElement, ComposerProps>(function Composer(
           submit();
         }}
       >
+        {onBack && (
+          <button type="button" onClick={onBack} className="back-to-run">
+            <ArrowLeft size={16} aria-hidden /> Back to run
+          </button>
+        )}
         <div className="home-intro">
+          {!onBack && <Logo size={68} />}
           <h1>
             <label htmlFor="prompt">
-              {target ? (
-                <>What should <span>{agentLabel(target)}</span> change?</>
-              ) : (
-                <>What should your <span>agents</span> work on?</>
-              )}
+              {target ? `What should ${agentLabel(target)} change?` : onBack ? "What’s next?" : "What should we work on?"}
             </label>
           </h1>
-          <p>
-            {target
-              ? "Only this agent will run again. Your other files will stay the same."
-              : "Describe a goal and watch the right agents work together in real time."}
-          </p>
+          {target && !missingTarget && <p>Only this agent will run again. Your other files stay the same.</p>}
         </div>
 
-        <div className="prompt-bar" data-bar>
+        <div className="prompt-bar">
           <textarea
             ref={field}
             id="prompt"
@@ -146,17 +136,16 @@ const Composer = forwardRef<HTMLElement, ComposerProps>(function Composer(
             enterKeyHint="go"
             aria-describedby="prompt-hint"
             value={value}
-            onChange={(event) => {
-              setValue(event.target.value);
-              getStage()?.pulse(0.14);
-            }}
+            onChange={(event) => setValue(event.target.value)}
             onKeyDown={onKeyDown}
-            placeholder={target ? "Describe the changes you want…" : "Describe your task or ask a question…"}
+            placeholder={target ? "Describe the changes you want…" : "Describe a task for your agents…"}
           />
           <div className="prompt-toolbar">
-            <label className="prompt-tool" title="Add files for the agents to read">
+            {workspacePicker}
+            {history}
+            <label className="prompt-tool" title="Attach files">
               <Paperclip size={17} aria-hidden />
-              <span>Attach files</span>
+              <span>Attach</span>
               <input
                 type="file"
                 multiple
@@ -170,16 +159,14 @@ const Composer = forwardRef<HTMLElement, ComposerProps>(function Composer(
               />
             </label>
             {fileCount > 0 && (
-              <button type="button" className="prompt-tool file-count" onClick={onShowFiles} aria-haspopup="dialog">
+              <button type="button" className="file-count" onClick={onShowFiles} aria-haspopup="dialog">
                 <span className="sr-only">Manage files. Agents will read </span>
                 {selectedCount === fileCount ? fileCount : `${selectedCount}/${fileCount}`} {fileCount === 1 ? "file" : "files"}
               </button>
             )}
-            <span id="prompt-hint" className="prompt-hint">
-              <span className="sr-only">Enter to run. </span>Shift + Enter for a new line
-            </span>
-            <button type="submit" disabled={!canRun} className="pill">
-              Run <ArrowUp size={18} strokeWidth={2.4} aria-hidden />
+            <span id="prompt-hint" className="sr-only">Enter to run. Shift + Enter for a new line.</span>
+            <button type="submit" disabled={!canRun} title="Run (Enter)" className="run-button">
+              Run <ArrowUp size={17} strokeWidth={2.2} aria-hidden />
             </button>
           </div>
         </div>
@@ -193,7 +180,28 @@ const Composer = forwardRef<HTMLElement, ComposerProps>(function Composer(
           </p>
         )}
 
-        {refineTargets.length > 0 ? (
+        {reviewFiles ? (
+          <p className="draft-note" role="status">
+            Check the file selection and reattach any missing uploads.{" "}
+            <button type="button" onClick={() => onDraft({ text: value, target })}>
+              {selectedCount ? "Use selected files" : "Continue without files"}
+            </button>
+          </p>
+        ) : restored && value && (
+          <p className="draft-note" role="status">
+            Draft restored in this tab.{" "}
+            <button type="button" onClick={() => { onDraft({ text: "" }); field.current?.focus(); }}>
+              Discard draft
+            </button>
+          </p>
+        )}
+        {missingTarget && (
+          <p className="draft-note" role="alert">
+            {agentLabel(target)} is unavailable for this result. Choose how to run the draft.
+          </p>
+        )}
+
+        {refineTargets.length > 0 || missingTarget ? (
           <div className="chips" role="group" aria-label="Which agents run">
             <button type="button" aria-pressed={target === ""} onClick={() => setTarget("")} className="chip">
               Full run
@@ -206,12 +214,11 @@ const Composer = forwardRef<HTMLElement, ComposerProps>(function Composer(
             ))}
           </div>
         ) : (
-          <div className="prompt-examples" role="group" aria-label="Example prompts">
+          <div className="prompt-examples" role="group" aria-label="Example prompts" data-hidden={!!value.trim() && !EXAMPLES.some(({ prompt }) => prompt === value)}>
             {EXAMPLES.map(({ title, prompt, agent }) => (
-              <button key={agent} type="button" onClick={() => fill(prompt)}>
+              <button key={agent} type="button" onClick={() => fill(prompt)} title={prompt}>
                 <AgentIcon id={agent} size={18} />
                 {title}
-                <ArrowUpRight size={15} aria-hidden />
               </button>
             ))}
           </div>
@@ -224,21 +231,18 @@ const Composer = forwardRef<HTMLElement, ComposerProps>(function Composer(
               <button type="button" onClick={onReconnect}>Reconnect</button>
             </>
           ) : connection === "connecting" || waiting ? (
-            <><span className="connection-dot" aria-hidden /> Connecting to workspace…</>
+            <span className="late-notice">Connecting to workspace…</span>
           ) : missing ? (
             <p>
               Add <code>GROQ_API_KEY</code> or <code>GEMINI_API_KEY</code> to <code>backend/.env</code> and restart the backend.
             </p>
           ) : (
-            <>
-              <span className="connection-dot connected" aria-hidden />
+            <span className="sr-only">
               {ready.length ? `${ready.join(" and ")} ${ready.length === 1 ? "is" : "are"} ready` : "Workspace connected"}
-            </>
+            </span>
           )}
         </div>
       </form>
     </main>
   );
-});
-
-export default Composer;
+}

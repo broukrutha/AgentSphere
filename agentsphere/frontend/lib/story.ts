@@ -1,26 +1,19 @@
-// A run told as a list of beats: plan, one per step, a question when a step
-// needs you, the merge and the ending. The stage plays them in order and the
-// timeline scrubs through them. Everything here is a pure function of what the
-// socket reported, so a live run and a reopened one tell the same story.
+// Turn socket reports into the same navigable steps for live and reopened runs.
+// Every run starts with a plan, including while the first report is in flight.
 import { agentLabel, agentWord, baseAgentId } from "@/lib/agents";
 import type { RunPhase } from "@/lib/liveRun";
 import type { AgentTimelineNode, ExecutionPlan, NodeStatus, ToolRequest } from "@/lib/types";
-
-/** The stage has this many places for agents around the core. */
-export const TEAM_MAX = 9;
 
 export type BeatKind = "plan" | "step" | "ask" | "merge" | "end";
 export type Decision = "approve" | "deny";
 
 export interface Beat {
-  /** Stays the same while the run goes on, so the stage knows what is new. */
+  /** Stays the same while the run goes on, so selection survives updates. */
   key: string;
   kind: BeatKind;
   /** Agents this beat is about. */
   ids: string[];
-  /** Every agent the plan picked, in order; empty until there is a plan. */
-  team: string[];
-  /** What the giant word says. */
+  /** Short label on the timeline. */
   word: string;
   /** How the run ended ("end" beats). */
   outcome?: "completed" | "cancelled" | "error";
@@ -52,7 +45,6 @@ export interface StoryStep {
 }
 
 const isAgent = (id: string) => !["orchestrator", "merger"].includes(baseAgentId(id));
-const FINISHED: NodeStatus[] = ["completed", "error", "cancelled", "skipped"];
 const WORKED: NodeStatus[] = ["running", "completed", "error", "cancelled"];
 
 /**
@@ -152,8 +144,7 @@ interface StoryInput {
 }
 
 export function buildStory({ steps, asks, merging, phase }: StoryInput): Beat[] {
-  const team = steps.flat().map(({ id }) => id).slice(0, TEAM_MAX);
-  const beats: Beat[] = [{ key: "plan", kind: "plan", ids: ["orchestrator"], team: [], word: agentWord("orchestrator") }];
+  const beats: Beat[] = [{ key: "plan", kind: "plan", ids: ["orchestrator"], word: agentWord("orchestrator") }];
 
   for (const [index, step] of steps.entries()) {
     if (step.every(({ status }) => status === "idle")) break;
@@ -162,23 +153,22 @@ export function buildStory({ steps, asks, merging, phase }: StoryInput): Beat[] 
       key: `step-${index}-${part}`,
       kind: "step",
       ids: step.filter(({ status }) => status !== "skipped").map(({ id }) => id),
-      team,
       word: stepWord(step.filter(({ status }) => status !== "skipped").map(({ id }) => id)),
     });
     const own = asks.filter((ask) => ask.step === index);
     let part = 0;
     own.forEach((ask, n) => {
       if (ask.during) beats.push(work(part++));
-      beats.push({ key: `ask-${index}-${n}`, kind: "ask", ids: ask.ids, team, word: "Allow?", decision: ask.decision, tool: ask.tool, tools: ask.tools });
+      beats.push({ key: `ask-${index}-${n}`, kind: "ask", ids: ask.ids, word: "Allow?", decision: ask.decision, tool: ask.tool, tools: ask.tools });
     });
     const last = own[own.length - 1];
     if (working && (!last || (last.cleared && last.decision))) beats.push(work(part));
   }
 
-  if (merging) beats.push({ key: "merge", kind: "merge", ids: ["merger"], team, word: agentWord("merger") });
-  if (phase === "completed") beats.push({ key: "end", kind: "end", ids: [], team, word: "Done", outcome: "completed" });
-  else if (phase === "cancelled") beats.push({ key: "end", kind: "end", ids: [], team, word: "Stopped", outcome: "cancelled" });
-  else if (phase === "error") beats.push({ key: "end", kind: "end", ids: [], team, word: "Failed", outcome: "error" });
+  if (merging) beats.push({ key: "merge", kind: "merge", ids: ["merger"], word: agentWord("merger") });
+  if (phase === "completed") beats.push({ key: "end", kind: "end", ids: [], word: "Done", outcome: "completed" });
+  else if (phase === "cancelled") beats.push({ key: "end", kind: "end", ids: [], word: "Stopped", outcome: "cancelled" });
+  else if (phase === "error") beats.push({ key: "end", kind: "end", ids: [], word: "Failed", outcome: "error" });
   return beats;
 }
 
@@ -190,5 +180,3 @@ export function upcomingWords(beats: Beat[], steps: StoryStep[][]): string[] {
   if (steps.length === 0) return [];
   return last.kind === "merge" ? ["Done"] : [...ahead, "Merge", "Done"];
 }
-
-export const isFinished = (status: NodeStatus): boolean => FINISHED.includes(status);

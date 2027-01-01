@@ -1,3 +1,4 @@
+import { forgetWorkspace } from "@/lib/promptDraft";
 import { API, errorText } from "@/lib/api";
 import type { Workspace } from "@/lib/types";
 
@@ -67,6 +68,7 @@ export async function listWorkspaces(signal?: AbortSignal): Promise<SavedWorkspa
 export async function deleteWorkspace(id: string): Promise<void> {
   const response = await fetch(`${API}/workspace/${encodeURIComponent(id)}`, { method: "DELETE" });
   if (!response.ok) throw new Error(await errorText(response, "Unable to delete the workspace"));
+  forgetWorkspace(id);
 }
 
 export async function duplicateWorkspace(id: string): Promise<string> {
