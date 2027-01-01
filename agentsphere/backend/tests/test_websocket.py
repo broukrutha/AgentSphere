@@ -15,6 +15,8 @@ import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -111,6 +113,27 @@ def test_connect_sends_rehydrate_first(ws_app):
         first = ws.receive_json()
     assert first["type"] == "REHYDRATE_STATE"
     assert first["timeline"] == []
+
+
+@pytest.mark.parametrize("cancelled", [False, True], ids=["closed-tab", "cancelled-load"])
+def test_leaving_during_initial_sync_releases_subscription(monkeypatch, cancelled):
+    wid = f"ws_{uuid.uuid4().hex}"
+    socket = SimpleNamespace(
+        headers={}, app=main.app, accept=AsyncMock(),
+        send_json=AsyncMock(side_effect=main.WebSocketDisconnect()),
+        receive_json=AsyncMock(side_effect=main.WebSocketDisconnect()),
+    )
+    monkeypatch.setattr(main.app.state, "agentsphere_graph", object(), raising=False)
+    load = AsyncMock(return_value={}, side_effect=asyncio.CancelledError if cancelled else None)
+    monkeypatch.setattr(main, "_workspace_state", load)
+    if cancelled:
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(main.workspace_socket(socket, wid))
+    else:
+        asyncio.run(main.workspace_socket(socket, wid))
+        socket.send_json.assert_awaited_once()
+    socket.receive_json.assert_not_awaited()
+    assert main.runs.get(wid) is None
 
 
 @pytest.mark.parametrize("origin", ["http://localhost:3000", "http://127.0.0.1:3000/", None])

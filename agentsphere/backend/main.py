@@ -1108,14 +1108,18 @@ async def workspace_socket(websocket: WebSocket, workspace_id: str):
     # missed; the relay lets them through once this tab has caught up.
     relay = Relay(ch, send)
     try:
-        await relay.catch_up(lambda: _workspace_state(graph, workspace_id))
-    except Exception as e:
-        print(f"Rehydration error: {e}")
-        # Not the saved state, but new runs work: the tab may go ahead.
-        await notify({"type": "RUN_STATUS", "status": "idle", "message": "The saved run could not be loaded."})
+        # Navigation can close the tab or cancel this handler during the
+        # initial read. Always release the subscription in the same finally.
+        try:
+            await relay.catch_up(lambda: _workspace_state(graph, workspace_id))
+        except WebSocketDisconnect:
+            return
+        except Exception as e:
+            print(f"Rehydration error: {e}")
+            # A failed checkpoint read still allows a connected tab to start a run.
+            await notify({"type": "RUN_STATUS", "status": "idle", "message": "The saved run could not be loaded."})
 
-    try:
-        while True:
+        while connected:
             try:
                 data = await websocket.receive_json()
             except WebSocketDisconnect:
