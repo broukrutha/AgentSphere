@@ -1,9 +1,13 @@
-/** A core with one orbit: the same picture the start screen draws in points. */
-export default function Logo({ size = 24 }: { size?: number }) {
+/** Tilted rings drawn with fewer strokes at navigation size. */
+export default function Logo({ size = 30 }: { size?: number }) {
+  const count = size > 40 ? 16 : 8;
   return (
-    <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden className="shrink-0">
-      <circle cx="12" cy="12" r="4.2" fill="currentColor" />
-      <ellipse cx="12" cy="12" rx="10.4" ry="4" fill="none" stroke="currentColor" strokeWidth="1.7" transform="rotate(-28 12 12)" />
+    <svg viewBox="-32 -32 64 64" width={size} height={size} aria-hidden="true" className="sphere-mark">
+      <g fill="none" stroke="currentColor" strokeWidth={size > 40 ? 1.42 : 3.3}>
+        {Array.from({ length: count }, (_, i) => (
+          <ellipse key={i} rx="29" ry="13" transform={`rotate(${-62 + 126 * i / (count - 1)})`} />
+        ))}
+      </g>
     </svg>
   );
 }

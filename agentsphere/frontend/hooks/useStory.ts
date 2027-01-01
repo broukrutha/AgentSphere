@@ -5,7 +5,7 @@ import { baseAgentId } from "@/lib/agents";
 import type { Session } from "@/lib/session";
 import { answerAsk, buildStory, stepsOf, trackAsks, type Ask, type Decision, type StoryStep } from "@/lib/story";
 
-/** The run as beats for the stage, with the questions it asked on the way. */
+/** The run as steps in the timeline, with the questions it asked on the way. */
 export function useStory(runKey: string, { timeline, plan, earlier, live, approvalId }: Session) {
   const steps = useMemo(() => stepsOf(timeline, plan, earlier), [timeline, plan, earlier]);
 

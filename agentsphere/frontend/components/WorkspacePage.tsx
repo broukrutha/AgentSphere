@@ -1,11 +1,10 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type PointerEvent } from "react";
 import { ChevronDown, FolderOpen, History } from "lucide-react";
 import LeftDrawer from "@/components/LeftDrawer";
 import SideSheet from "@/components/SideSheet";
-import { HeaderSlot } from "@/components/SiteHeader";
 import Composer, { type PromptDraft } from "@/components/run/Composer";
 import type { OutputRequest } from "@/components/OutputPanel";
 import { useAgentSocket } from "@/hooks/useAgentSocket";
@@ -17,7 +16,6 @@ import { ACTIVE_KEY } from "@/lib/headScript";
 import { parseFinalArtifact, type ArtifactFile } from "@/lib/inferFilename";
 import { omit } from "@/lib/omit";
 import { waitingFor } from "@/lib/session";
-import { getStage, withStage } from "@/lib/stage/store";
 import type { Decision } from "@/lib/story";
 import { toast } from "@/lib/toast";
 import type { Workspace, WorkspaceEntry } from "@/lib/types";
@@ -43,19 +41,17 @@ const NewWorkspaceModal = dynamic(() => import("@/components/NewWorkspaceModal")
 
 const SIDE_KEY = "agentsphere_output_side";
 const MIN_WIDTH = 360;
-const maxWidth = () => Math.max(MIN_WIDTH, window.innerWidth * 0.64);
+const maxWidth = () => typeof window === "undefined" ? MIN_WIDTH : Math.max(MIN_WIDTH, window.innerWidth * 0.64);
 /** Wide enough to read a result, narrow enough to keep the run beside it. */
 const readingWidth = () => Math.round(Math.min(maxWidth(), Math.max(440, window.innerWidth * 0.46)));
 
 /** The run on screen. */
 interface CurrentRun {
   key: string;
-  /** Started here (it plays from its beginning), not reopened. */
+  /** Focus the run only after submitting the form. */
   fresh: boolean;
 }
 const reopened = (id: string): CurrentRun => ({ key: `${id}:saved`, fresh: false });
-
-const useBeforePaint = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 const NO_ENTRIES: WorkspaceEntry[] = [];
 
@@ -89,7 +85,7 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
   /** The start screen is up although the workspace has a run. */
   const [composing, setComposing] = useState(false);
   const [draft, setDraft] = useState<PromptDraft | undefined>();
-  const composer = useRef<HTMLElement>(null);
+  const [review, setReview] = useState(0);
 
   useEffect(() => {
     const id = initialWorkspaceId ?? localStorage.getItem(ACTIVE_KEY) ?? makeWorkspaceId();
@@ -167,46 +163,22 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
     if (stateLoaded) window.document.documentElement.classList.remove("first-visit");
   }, [stateLoaded]);
 
-  // Puts this page on the stage. While another workspace loads, the last scene
-  // stays up: that is usually done before anything could have moved.
-  const onStage = useRef<{ screen: string; key: string } | null>(null);
-  const flying = useRef(false);
-  useBeforePaint(
-    () =>
-      withStage((stage) => {
-        const before = onStage.current;
-        const changed = before?.screen !== screen || (screen === "run" && before.key !== run.key);
-        if (screen === "waiting") {
-          const first = window.document.documentElement.classList.contains("first-visit");
-          if (!before) stage.show({ name: "home", waiting: !first });
-          onStage.current ??= { screen, key: "" };
-          return;
-        }
-        if (screen === "compose") {
-          if (changed) stage.show({ name: "home" });
-        } else {
-          // A prompt sent from here opens the run itself, letter by letter.
-          if (changed && !flying.current) stage.show({ name: "story" });
-          flying.current = false;
-          stage.tell(run.key, beats, run.fresh);
-        }
-        onStage.current = { screen, key: run.key };
-      }),
-    [screen, run, beats]
-  );
-
-  // Words, points and panels make room for the details, and take it back.
   const cover = compact || reading;
   const beside = detailsOpen && !cover;
-  useEffect(
-    () => withStage((stage) => stage.room(beside && side === "left" ? width + 14 : 0, beside && side === "right" ? width + 14 : 0)),
-    [beside, side, width]
-  );
-  useEffect(() => () => getStage()?.room(0, 0), []);
+  const room = beside ? { [side === "left" ? "marginLeft" : "marginRight"]: width + 14 } : undefined;
+
+  // The viewport can shrink while a resized details sheet is open.
+  useEffect(() => {
+    if (compact) return;
+    const clamp = () => setWidth((value) => Math.min(value, Math.floor(maxWidth())));
+    clamp();
+    window.addEventListener("resize", clamp);
+    return () => window.removeEventListener("resize", clamp);
+  }, [compact]);
 
   const read = useCallback((id?: string) => {
     setReading(false);
-    setRequest({ id });
+    setRequest({ id, activity: !id });
     setDetailsOpen(true);
   }, []);
 
@@ -256,11 +228,7 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
   const start = (prompt: string, target?: string) => {
     if (attaching || selection.overLimit || !stateLoaded) return;
     if (!sendPrompt(prompt, fileContextOf(files), target ? "modifier" : "creator", target ?? "")) return;
-    const stage = getStage();
-    if (stage && composer.current) {
-      flying.current = true;
-      stage.launch(composer.current, prompt);
-    }
+    setDetailsOpen(false);
     setRun({ key: `${activeId}:${Date.now()}`, fresh: true });
     setComposing(false);
     setDraft(undefined);
@@ -321,62 +289,89 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
 
   const exportable = isFinalReady && artifactFiles.length > 0 ? () => setExporting(artifactFiles) : undefined;
 
+  const workspacePicker = (
+    <button type="button" className="head-workspace" onClick={() => setFilesOpen(true)}
+      aria-haspopup="dialog" title={`${workspaceName} · Workspaces and files`}>
+      <FolderOpen size={17} className="shrink-0" aria-hidden />
+      <span className="truncate">
+        {workspaceName === UNTITLED ? <>Untitled<span className="workspace-suffix"> workspace</span></> : workspaceName}
+      </span>
+      <ChevronDown size={14} className="shrink-0" aria-hidden />
+    </button>
+  );
+  const history = hasRun && (
+    <button type="button" className="history-button" aria-label="Result history" title="Result history"
+      aria-haspopup="dialog" onClick={() => setHistoryOpen(true)}>
+      <History size={17} aria-hidden />
+      <span>History</span>
+    </button>
+  );
+
   return (
     <>
-      {screen === "run" ? (
-        <RunScreen
-          fresh={run.fresh}
-          beats={beats}
-          steps={steps}
-          prompt={session.prompt}
-          tasks={session.tasks}
-          live={live}
-          results={results}
-          artifact={artifact}
-          files={artifactFiles}
-          tokens={tokens}
-          isRunning={isRunning}
-          onAnswer={respond}
-          onStop={sendCancel}
-          onExport={exportable}
-          onNext={() => compose()}
-          onRetry={() => sendAction("retry")}
-          onEdit={() => compose(session.prompt)}
-          detailsOpen={beside}
-          onRead={read}
-          onCloseDetails={() => setDetailsOpen(false)}
-          onOpen={() => {
-            setReading(true);
-            setRequest({});
-            setDetailsOpen(true);
-          }}
-        />
-      ) : (
-        <Composer
-          key={`prompt:${activeId}`}
-          ref={composer}
-          waiting={screen === "waiting"}
-          onRun={start}
-          refineTargets={refineTargets}
-          draft={draft}
-          connection={connectionStatus}
-          onReconnect={reconnect}
-          health={health}
-          fileCount={files.length}
-          selectedCount={selection.count}
-          overLimit={selection.overLimit}
-          attaching={attaching}
-          onAttach={(picked) => void importFiles(picked)}
-          onShowFiles={() => setFilesOpen(true)}
-          onBack={composing && hasRun ? () => setComposing(false) : undefined}
-        />
-      )}
-      {/* Only seen when loading is slow: it fades in after a moment. */}
-      {screen === "waiting" && (
-        <p className="late-notice fixed inset-x-0 bottom-10 z-[3] text-center text-[15px] font-semibold" role="status">
-          Loading the workspace…
-        </p>
-      )}
+      <div className="workspace" style={room}>
+        {screen === "run" ? (
+          <RunScreen
+            key={run.key}
+            workspacePicker={workspacePicker}
+            history={history}
+            review={review}
+            connection={connectionStatus}
+            onReconnect={reconnect}
+            fresh={run.fresh}
+            beats={beats}
+            steps={steps}
+            prompt={session.prompt}
+            tasks={session.tasks}
+            live={live}
+            results={results}
+            artifact={artifact}
+            files={artifactFiles}
+            tokens={tokens}
+            isRunning={isRunning}
+            onAnswer={respond}
+            onStop={sendCancel}
+            onExport={exportable}
+            onNext={() => compose()}
+            onRetry={() => sendAction("retry")}
+            onEdit={() => compose(session.prompt)}
+            detailsOpen={beside}
+            onRead={read}
+            onCloseDetails={() => setDetailsOpen(false)}
+            onOpen={() => {
+              setReading(true);
+              setRequest({});
+              setDetailsOpen(true);
+            }}
+          />
+        ) : (
+          <Composer
+            key={`prompt:${activeId}`}
+            workspacePicker={workspacePicker}
+            history={history}
+            waiting={screen === "waiting"}
+            onRun={start}
+            refineTargets={refineTargets}
+            draft={draft}
+            connection={connectionStatus}
+            onReconnect={reconnect}
+            health={health}
+            fileCount={files.length}
+            selectedCount={selection.count}
+            overLimit={selection.overLimit}
+            attaching={attaching}
+            onAttach={(picked) => void importFiles(picked)}
+            onShowFiles={() => setFilesOpen(true)}
+            onBack={composing && hasRun ? () => setComposing(false) : undefined}
+          />
+        )}
+        {/* Only seen when loading is slow: it fades in after a moment. */}
+        {screen === "waiting" && (
+          <p className="late-notice fixed inset-x-0 bottom-10 z-[3] text-center text-[15px] font-semibold" role="status">
+            Loading the workspace…
+          </p>
+        )}
+      </div>
 
       <SideSheet open={filesOpen} onClose={() => setFilesOpen(false)} side="left" label="Workspaces and files" width={340}>
         <LeftDrawer
@@ -418,7 +413,7 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
             aria-label="Resize the details"
             aria-orientation="vertical"
             aria-valuemin={MIN_WIDTH}
-            aria-valuemax={1600}
+            aria-valuemax={Math.max(width, Math.floor(maxWidth()))}
             aria-valuenow={width}
             tabIndex={0}
             title="Drag to resize, double-click to reset"
@@ -456,7 +451,7 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
           executionPlan={session.plan}
           onReview={() => {
             setDetailsOpen(false);
-            getStage()?.toLive();
+            setReview((value) => value + 1);
           }}
           health={health}
           side={cover ? undefined : side}
@@ -500,25 +495,6 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
         onConfirm={removeWorkspace}
       />
       <ExportDialog s3Enabled={health?.s3Enabled} open={!!exporting} onClose={() => setExporting(null)} workspaceId={activeId} files={exporting ?? []} />
-
-      {/* Last, because Next.js focuses whatever a page renders first when it opens. */}
-      <HeaderSlot>
-        <button type="button" onClick={() => setFilesOpen(true)} aria-haspopup="dialog" title="Workspaces and files" className="head-item head-workspace min-w-0 shrink justify-start md:max-w-[270px]">
-          <FolderOpen size={17} className="shrink-0" aria-hidden />
-          <span className="truncate">{workspaceName}</span>
-          <ChevronDown size={15} className="shrink-0" aria-hidden />
-        </button>
-        <button type="button" className="head-item" aria-label="Result history" title="Result history" aria-haspopup="dialog"
-          disabled={!activeId} onClick={() => setHistoryOpen(true)}>
-          <History size={18} aria-hidden />
-          <span className="max-xl:hidden">History</span>
-        </button>
-        {screen === "run" && connectionStatus !== "connected" && (
-          <span role="status" className="shrink-0 text-[13px] font-semibold">
-            {connectionStatus === "connecting" ? "Connecting" : "Offline"}
-          </span>
-        )}
-      </HeaderSlot>
     </>
   );
 }

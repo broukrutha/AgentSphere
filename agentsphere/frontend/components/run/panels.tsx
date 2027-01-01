@@ -1,46 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Loader2, X } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
+import { ArrowUpRight, Check, Download, Loader2, Plus, X } from "lucide-react";
 import ProviderBadge from "@/components/ProviderBadge";
 import { useFollowed } from "@/hooks/useFollowed";
 import { useNow } from "@/hooks/useTicker";
 import { agentLabel, agentRole, baseAgentId } from "@/lib/agents";
 import { activityOf, formatDuration, prettyActivity, type LiveNode, type LiveRun } from "@/lib/liveRun";
-import { openingOf, tailOf, type Excerpt } from "@/lib/plain";
-import { withStage } from "@/lib/stage/store";
+import { openingOf, tailOf, taskText } from "@/lib/plain";
 import { namesOf, type Beat, type StoryStep } from "@/lib/story";
 
 const nodeOf = (live: LiveRun, id: string): LiveNode | undefined => live.nodes[id] ?? live.nodes[baseAgentId(id)];
-
-/** Types a finished text as far as the playhead is into its step. */
-function Retyped({ beatKey, excerpt }: { beatKey: string; excerpt: Excerpt }) {
-  const box = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    let stop: (() => void) | undefined;
-    let shown = -1;
-    const cancel = withStage((stage) => {
-      stop = stage.watch(({ head, segments }) => {
-        const segment = segments.find(({ beat }) => beat.key === beatKey);
-        if (!segment || !box.current) return;
-        const share = (head - segment.start - 0.45) / Math.max(0.5, segment.length - 0.9);
-        const count = Math.round(excerpt.text.length * Math.min(1, Math.max(0, share)));
-        if (count === shown) return;
-        shown = count;
-        box.current.textContent = excerpt.text.slice(0, count);
-      });
-    });
-    return () => {
-      cancel();
-      stop?.();
-    };
-  }, [beatKey, excerpt]);
-  return (
-    <pre className="run-text" data-code={excerpt.code} data-from="top">
-      <span ref={box} />
-    </pre>
-  );
-}
 
 function Writing({ node }: { node?: LiveNode }) {
   const excerpt = useMemo(() => tailOf(node?.text ?? ""), [node?.text]);
@@ -107,16 +77,16 @@ export function StepPanel({ beat, steps, live, results, now, onRead }: StepPanel
       )}
       <div className="flex flex-wrap items-baseline justify-between gap-x-4">
         <h2 className="headline">{agentLabel(id)}</h2>
-        <button type="button" onClick={() => onRead(id)} className="min-h-[32px] text-[15px] font-semibold underline underline-offset-4 max-[360px]:hidden">
-          {running ? "Read along" : "Read all of it"}
+        <button type="button" onClick={() => onRead(id)} className="min-h-[36px] text-sm font-medium text-accent-fg hover:underline">
+          {running ? "Live output" : "View output"}
         </button>
       </div>
-      <p className="mt-1 flex min-h-[26px] items-center gap-2.5 text-[var(--on-soft)]">
-        <span className="truncate">{running ? activityOf(node) : agentRole(id)}</span>
+      <p className="mt-1 flex min-h-[26px] flex-wrap items-center gap-2 text-sm text-ink-muted">
+        <span className="min-w-0">{running ? activityOf(node) : agentRole(id)}</span>
         {elapsed !== undefined && node?.startedAt && <span className="shrink-0 tabular-nums">{formatDuration(Math.max(0, elapsed - node.startedAt))}</span>}
         <ProviderBadge model={node?.model} fellBack={node?.fellBack} compact className="shrink-0" />
       </p>
-      {running || !output ? <Writing node={node} /> : <Retyped key={id} beatKey={beat.key} excerpt={excerpt} />}
+      {running || !output ? <Writing node={node} /> : <pre className="run-text" data-code={excerpt.code}>{excerpt.text}</pre>}
     </>
   );
 }
@@ -130,12 +100,12 @@ interface PlanPanelProps {
 
 export function PlanPanel({ prompt, steps, tasks, live }: PlanPanelProps) {
   const node = nodeOf(live, "orchestrator");
-  // A long plan keeps to names; a short one has room to say who does what.
+  // Keep longer plans compact.
   const roomy = steps.flat().length <= 4;
   return (
     <>
-      <h2 className="headline">{steps.length ? "This is the plan" : "Working out a plan"}</h2>
-      {steps.length === 0 && <p className="mt-1 text-[var(--on-soft)]">{node?.text ? "Picking the agents for it" : activityOf(node)}</p>}
+      <h2 className="headline">{steps.length ? "Execution plan" : "Planning your run"}</h2>
+      {steps.length === 0 && <p className="mt-1 text-ink-muted">{node?.text ? "Choosing agents…" : activityOf(node)}</p>}
       {steps.length > 0 ? (
         <ol className="plan-list">
           {steps.map((step, i) => (
@@ -144,19 +114,17 @@ export function PlanPanel({ prompt, steps, tasks, live }: PlanPanelProps) {
               <span className="min-w-0">
                 <span className="font-semibold">{namesOf(step.map(({ id }) => id))}</span>
                 {roomy &&
-                  step.map(({ id }) =>
-                    tasks[baseAgentId(id)] ? (
-                      <span key={id} className="plan-task">
-                        {tasks[baseAgentId(id)]}
-                      </span>
-                    ) : null
-                  )}
+                  step.map(({ id }) => {
+                    const agent = baseAgentId(id);
+                    const task = taskText(agent, tasks[agent]);
+                    return task ? <span key={id} className="plan-task">{task}</span> : null;
+                  })}
               </span>
             </li>
           ))}
         </ol>
       ) : (
-        prompt && <p className="mt-4 line-clamp-6 whitespace-pre-wrap text-[17px]">{prompt}</p>
+        prompt && <p className="mt-4 whitespace-pre-wrap text-[15px]">{prompt}</p>
       )}
     </>
   );
@@ -167,23 +135,26 @@ interface AskPanelProps {
   /** What the plan asks of each agent. */
   tasks: Record<string, string>;
   onDeny: () => void;
-  now: boolean;
+  allow: ReactNode;
 }
 
-export function AskPanel({ beat, tasks, onDeny, now }: AskPanelProps) {
+export function AskPanel({ beat, tasks, onDeny, allow }: AskPanelProps) {
   const who = namesOf(beat.ids);
   const many = beat.ids.length > 1;
   const tool = beat.tool?.tool;
   const requests = beat.tools ?? [];
+  const title = tool
+    ? requests.length > 1 ? `${requests.length} tool requests` : `${who} requested a tool`
+    : `${who} requested permission to start`;
   return (
     <>
-      <h2 className="headline">{tool ? requests.length > 1 ? `${requests.length} tools need approval` : `${who} wants to use a tool` : `${who} ${many ? "want" : "wants"} to start`}</h2>
+      <h2 className="headline">{title}</h2>
       {tool ? (
         <>
-          {requests.length > 1 && <p className="mt-2">Your decision applies to all requests below.</p>}
+          {allow && requests.length > 1 && <p className="mt-2">Your decision applies to all requests below.</p>}
           <div className="mt-3 max-h-[28dvh] space-y-3 overflow-y-auto" tabIndex={0} role="region" aria-label="Tool requests">
             {requests.map(({ agent, request }) => (
-              <div key={agent} className="rounded-xl bg-black/10 p-3">
+              <div key={agent} className="rounded-xl border border-line bg-surface-raised p-3">
                 <p className="break-all text-sm font-semibold">{agentLabel(agent)} · <code>{request.tool}</code></p>
                 <pre className="mt-1 whitespace-pre-wrap break-all font-mono text-[13px]">{JSON.stringify(request.arguments ?? {}, null, 2)}</pre>
               </div>
@@ -193,20 +164,27 @@ export function AskPanel({ beat, tasks, onDeny, now }: AskPanelProps) {
       ) : (
         <>
           {beat.ids.map((id) => {
-            const task = tasks[baseAgentId(id)];
+            const agent = baseAgentId(id);
+            const task = taskText(agent, tasks[agent]);
             return task ? (
-              <p key={id} className="mt-3 line-clamp-5 text-[17px] font-semibold">
+              <p key={id} className="mt-3 whitespace-pre-wrap text-[15px] text-ink-soft">
                 {many && `${agentLabel(id)}: `}
                 {task}
               </p>
             ) : null;
           })}
-          <p className="mt-2.5">{many ? "These steps need" : "This step needs"} your permission. Nothing happens until you answer.</p>
         </>
       )}
-      <button type="button" onClick={onDeny} disabled={!now} className="pill pill-ghost mt-5">
-        {beat.decision === "deny" ? "Denied" : beat.decision === "approve" ? "Allowed" : requests.length > 1 ? "Deny all tools" : tool ? "Deny this tool" : many ? "Deny and skip all" : "Deny and skip it"}
-      </button>
+      {allow ? (
+        <div className="mt-6 flex flex-wrap gap-2">
+          {allow}
+          <button type="button" onClick={onDeny} className="btn btn-ghost">
+            {requests.length > 1 ? "Deny all tools" : tool ? "Deny this tool" : many ? "Deny and skip all" : "Deny and skip"}
+          </button>
+        </div>
+      ) : (
+        <p className="mt-4 font-medium">{beat.decision === "deny" ? "Denied" : beat.decision === "approve" ? "Approved" : "No active request"}</p>
+      )}
     </>
   );
 }
@@ -215,11 +193,11 @@ export function MergePanel({ steps, live }: { steps: StoryStep[][]; live: LiveRu
   const parts = steps.flat().filter(({ status }) => status === "completed");
   return (
     <>
-      <h2 className="headline">Putting it together</h2>
-      <p className="mt-1 text-[var(--on-soft)]">
-        {prettyActivity(nodeOf(live, "merger")?.activity) ?? (parts.length === 1 ? "One part becomes the result" : `${parts.length} parts become one result`)}
+      <h2 className="headline">Combining outputs</h2>
+      <p className="mt-1 text-ink-muted">
+        {prettyActivity(nodeOf(live, "merger")?.activity) ?? (parts.length === 1 ? "Preparing your result" : `Preparing results from ${parts.length} agents`)}
       </p>
-      <ul className="mt-4 space-y-1 text-[17px] font-semibold">
+      <ul className="mt-4 space-y-1 text-[15px] font-medium">
         {parts.map(({ id }) => (
           <li key={id}>{agentLabel(id)}</li>
         ))}
@@ -232,7 +210,6 @@ interface EndPanelProps {
   beat: Beat;
   steps: StoryStep[][];
   live: LiveRun;
-  tokens: number | null;
   files: number;
   onOpen: () => void;
   onExport?: () => void;
@@ -241,10 +218,9 @@ interface EndPanelProps {
   onRetry: () => void;
   /** Back to the prompt, to change it or send it again. */
   onEdit: () => void;
-  onDetails: () => void;
 }
 
-export function EndPanel({ beat, steps, live, tokens, files, onOpen, onExport, onNext, onRetry, onEdit, onDetails }: EndPanelProps) {
+export function EndPanel({ beat, steps, live, files, onOpen, onExport, onNext, onRetry, onEdit }: EndPanelProps) {
   const agents = steps.flat();
   const worked = agents.filter(({ status }) => status === "completed").length;
   const skipped = agents.filter(({ status }) => status === "skipped").length;
@@ -256,54 +232,45 @@ export function EndPanel({ beat, steps, live, tokens, files, onOpen, onExport, o
         <h2 className="headline">
           {failed ? (live.failedNode ? `${agentLabel(live.failedNode)} could not finish` : "The run could not finish") : "The run was stopped"}
         </h2>
-        <p className="mt-2.5 line-clamp-5 max-w-[44ch] break-words text-[var(--on-soft)]">
+        <p className="mt-2.5 max-w-[64ch] break-words text-ink-muted">
           {failed && live.message ? `${live.message.replace(/[.\s]*$/, "")}. ` : ""}
           {worked === 0 ? "Nothing was finished before that." : failed ? "Finished steps are kept, so only this one runs again." : "What was finished is kept in the details."}
         </p>
         <div className="mt-5 flex flex-wrap gap-2.5">
           {failed && (
-            <button type="button" onClick={onRetry} className="pill">
+            <button type="button" onClick={onRetry} className="btn btn-primary">
               Try again
             </button>
           )}
-          <button type="button" onClick={onEdit} className={failed ? "pill pill-ghost" : "pill"}>
+          <button type="button" onClick={onEdit} className={failed ? "btn btn-ghost" : "btn btn-primary"}>
             {failed ? "Change the prompt" : "Start again"}
           </button>
-          {worked > 0 && (
-            <button type="button" onClick={onDetails} className="pill pill-ghost">
-              See details
-            </button>
-          )}
         </div>
       </>
     );
   }
-  const total = live.tokens ?? tokens;
-  const facts = [
-    `${worked} ${worked === 1 ? "agent" : "agents"} worked on it`,
-    live.elapsedMs ? `for ${formatDuration(live.elapsedMs)}` : "",
-  ].filter(Boolean);
   return (
-    <>
-      <div className="end-room" aria-hidden />
-      <h2 className="headline">{files > 1 ? `${files} files are ready` : "Your result is ready"}</h2>
-      <p className="mt-2.5 max-w-[36ch]">
-        {facts.join(" ")}
-        {total ? ` and used ${total.toLocaleString()} tokens` : ""}.{skipped > 0 && ` ${skipped === 1 ? "One step was" : `${skipped} steps were`} skipped.`}
-      </p>
-      <div className="mt-5 flex flex-wrap gap-2.5">
-        <button type="button" onClick={onOpen} className="pill">
-          Open it
-        </button>
-        <button type="button" onClick={onNext} className="pill pill-ghost">
-          Next prompt
+    <div className="result-toolbar">
+      <div>
+        <h2 className="headline">Result</h2>
+        <p className="text-sm text-ink-muted">
+          {files > 0 && `${files} ${files === 1 ? "file" : "files"} · `}
+          {worked} {worked === 1 ? "agent" : "agents"}{skipped > 0 && ` · ${skipped} skipped`}
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={onOpen} className="btn btn-ghost" title="Open full result">
+          <ArrowUpRight size={16} aria-hidden />Open
         </button>
         {onExport && (
-          <button type="button" onClick={onExport} className="pill pill-ghost">
-            Export
+          <button type="button" onClick={onExport} className="btn btn-ghost">
+            <Download size={16} aria-hidden />Export
           </button>
         )}
+        <button type="button" onClick={onNext} className="btn btn-primary">
+          <Plus size={16} aria-hidden />Next prompt
+        </button>
       </div>
-    </>
+    </div>
   );
 }

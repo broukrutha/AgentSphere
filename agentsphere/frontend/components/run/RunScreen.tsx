@@ -1,20 +1,23 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
-import { PanelRight } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { PanelRight, Square } from "lucide-react";
 import HoldToAllow from "@/components/run/HoldToAllow";
 import ResultSheet from "@/components/run/ResultSheet";
-import Swap from "@/components/run/Swap";
 import Timeline from "@/components/run/Timeline";
 import { AskPanel, EndPanel, MergePanel, PlanPanel, StepPanel } from "@/components/run/panels";
-import { agentLabel } from "@/lib/agents";
+import { useNow } from "@/hooks/useTicker";
 import type { ArtifactFile } from "@/lib/inferFilename";
-import type { LiveRun } from "@/lib/liveRun";
-import { getStage, useStageView, withStage } from "@/lib/stage/store";
+import { formatDuration, type LiveRun } from "@/lib/liveRun";
 import { namesOf, upcomingWords, type Beat, type Decision, type StoryStep } from "@/lib/story";
-import type { SpecialistResult } from "@/lib/types";
+import type { ConnectionStatus, SpecialistResult } from "@/lib/types";
 
 interface RunScreenProps {
+  workspacePicker: ReactNode;
+  history: ReactNode;
+  review: number;
+  connection: ConnectionStatus;
+  onReconnect: () => void;
   beats: Beat[];
   steps: StoryStep[][];
   prompt: string;
@@ -37,24 +40,37 @@ interface RunScreenProps {
   onEdit: () => void;
   /** The details are open beside the run. */
   detailsOpen: boolean;
-  /** Opens the details, at one agent's output or at the result. */
+  /** Opens activity or one agent’s output beside the run. */
   onRead: (id?: string) => void;
   onCloseDetails: () => void;
   /** Opens the finished result, large. */
   onOpen: () => void;
 }
 
-const STATUS: Record<string, string> = {
-  running: "working",
-  completed: "done",
-  skipped: "skipped",
-  error: "failed",
-  cancelled: "stopped",
-  pending: "waiting",
-};
+function RunSummary({ live, tokens }: Pick<RunScreenProps, "live" | "tokens">) {
+  const working = live.phase === "running";
+  const clock = useNow(working);
+  const elapsed = working && live.startedAt ? Math.max(0, clock - live.startedAt) : live.elapsedMs;
+  const total = live.tokens ?? tokens;
+  const phase = {
+    paused: "Awaiting approval", running: "Running", completed: "Completed",
+    cancelled: "Stopped", error: "Failed", idle: "Idle",
+  }[live.phase];
+  return (
+    <div className="run-summary">
+      <span data-phase={live.phase}>{phase}</span>
+      {elapsed !== undefined && <span>{formatDuration(elapsed)}</span>}
+      {!!total && <span>{total.toLocaleString()} tokens</span>}
+    </div>
+  );
+}
 
-/** A run: what the agents are doing now, or did at the playhead. */
 export default function RunScreen({
+  workspacePicker,
+  history,
+  review,
+  connection,
+  onReconnect,
   beats,
   steps,
   prompt,
@@ -77,31 +93,34 @@ export default function RunScreen({
   onCloseDetails,
   onOpen,
 }: RunScreenProps) {
-  const at = useStageView((view) => view.beat);
-  const isLive = useStageView((view) => view.live);
-  const beat = beats[at];
+  const [selected, setSelected] = useState<string | null>(null);
+  const [replaying, setReplaying] = useState(false);
   const newest = beats[beats.length - 1];
-  const now = isLive && at === beats.length - 1;
+  const index = selected === null ? -1 : beats.findIndex((item) => item.key === selected);
+  const at = index === -1 ? beats.length - 1 : index;
+  const beat = beats[at];
+  const now = at === beats.length - 1;
+  const ended = newest.kind === "end";
   const outputs = useMemo(() => Object.fromEntries(results.map((result) => [result.id, result.output])), [results]);
   const sources = useMemo(() => Object.values(live.nodes).find((node) => node.sources.length > 0)?.sources ?? [], [live.nodes]);
-  const team = useMemo(() => steps.flat().slice(0, 9), [steps]);
-  const teamKey = team.map(({ id }) => id).join();
 
-  // The stage moves the names along with the icons they belong to.
-  const names = useRef<HTMLDivElement>(null);
-  const orbit = useRef<SVGPathElement>(null);
-  useEffect(
-    () => withStage((stage) => stage.label(Array.from(names.current?.children ?? []) as HTMLElement[], orbit.current)),
-    [teamKey]
-  );
+  // Follow new events immediately. Replay is opt-in and never blocks a request.
+  const request = newest.kind === "ask" && !newest.decision ? newest.key : null;
   useEffect(() => {
-    // The stage aims at this screen, so it measures it once it is here.
-    const forget = withStage((stage) => stage.settle(false));
-    return () => {
-      forget();
-      getStage()?.label([], null);
-    };
-  }, []);
+    setReplaying(false);
+    setSelected(null);
+  }, [review, request, ended]);
+
+  const nextKey = beats[at + 1]?.key;
+  useEffect(() => {
+    if (!replaying || !ended) return;
+    if (!nextKey) {
+      setReplaying(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSelected(nextKey), 2400);
+    return () => window.clearTimeout(timer);
+  }, [replaying, ended, nextKey]);
 
   // The form, and later a button that was pressed, is gone with the step it
   // belonged to. Whoever used it carries on from here, not from the page's top.
@@ -109,16 +128,26 @@ export default function RunScreen({
   const inside = useRef(fresh);
   useEffect(() => {
     if (inside.current && document.activeElement === document.body) screen.current?.focus({ preventScroll: true });
-  }, [beat?.key]);
+  }, [beat.key]);
 
-  const asking = beat?.kind === "ask";
-  const canAnswer = now && live.phase === "paused" && !beat?.decision;
-  const panel = !beat ? null : beat.kind === "plan" ? (
-    <PlanPanel prompt={prompt} steps={now || at > 0 || beats.length > 1 ? steps : []} tasks={tasks} live={live} />
+  const canAnswer = beat.kind === "ask" && now && connection === "connected" && live.phase === "paused" && !beat.decision;
+  const panel = beat.kind === "plan" ? (
+    <PlanPanel prompt={prompt} steps={steps} tasks={tasks} live={live} />
   ) : beat.kind === "step" ? (
     <StepPanel beat={beat} steps={steps} live={live} results={outputs} now={now} onRead={onRead} />
   ) : beat.kind === "ask" ? (
-    <AskPanel beat={beat} tasks={tasks} now={canAnswer} onDeny={() => onAnswer("deny")} />
+    <AskPanel
+      beat={beat}
+      tasks={tasks}
+      onDeny={() => onAnswer("deny")}
+      allow={canAnswer && (
+        <HoldToAllow
+          key={beat.key}
+          label={beat.tools && beat.tools.length > 1 ? `all ${beat.tools.length} tool requests` : `${namesOf(beat.ids)}${beat.tool?.tool ? ` to use ${beat.tool.tool}` : " to start"}`}
+          onAllow={() => onAnswer("approve")}
+        />
+      )}
+    />
   ) : beat.kind === "merge" ? (
     <MergePanel steps={steps} live={live} />
   ) : (
@@ -126,14 +155,12 @@ export default function RunScreen({
       beat={beat}
       steps={steps}
       live={live}
-      tokens={tokens}
       files={files.length}
       onOpen={onOpen}
       onExport={onExport}
       onNext={onNext}
       onRetry={onRetry}
       onEdit={onEdit}
-      onDetails={() => onRead()}
     />
   );
 
@@ -145,55 +172,67 @@ export default function RunScreen({
       onBlur={(event) => {
         if (event.target.isConnected) inside.current = event.currentTarget.contains(event.relatedTarget);
       }}
-      className="run-screen scene on-field"
+      className="run-screen"
     >
-      <div data-anchor="room" className="absolute left-[var(--gut)] right-[var(--gut)] top-0 h-0" />
-      <svg className="orbit-path" aria-hidden>
-        <path ref={orbit} />
-      </svg>
-      <div ref={names} className="orbit-names" aria-hidden>
-        {team.map(({ id, status }) => (
-          <span key={id}>
-            {agentLabel(id)}
-            <small>{STATUS[status] ?? "next"}</small>
-          </span>
-        ))}
+      <h1 className="sr-only">Workspace run</h1>
+      <div className="run-toolbar">
+        {workspacePicker}
+        {history}
+        <button type="button" className="run-details" onClick={() => (detailsOpen ? onCloseDetails() : onRead())}
+          aria-label={detailsOpen ? "Hide details" : "Details"} aria-expanded={detailsOpen} title="Outputs, live activity, graph and logs">
+          <PanelRight size={17} aria-hidden />
+          <span>{detailsOpen ? "Hide details" : "Details"}</span>
+        </button>
       </div>
-
-      <ResultSheet finished={newest?.outcome === "completed"} covered={detailsOpen} artifact={artifact} files={files} sources={sources} />
-
-      <div data-anchor="hub" className="run-hub">
-        {asking && (
-          <HoldToAllow
-            key={beat.key}
-            label={beat.tools && beat.tools.length > 1 ? `all ${beat.tools.length} tool requests` : `${namesOf(beat.ids)}${beat.tool?.tool ? ` to use ${beat.tool.tool}` : " to start"}`}
-            answered={!canAnswer}
-            onAllow={() => onAnswer("approve")}
+      {connection !== "connected" && (
+        <p role="status" className="mb-3 text-sm text-ink-muted">
+          {connection === "connecting" ? "Reconnecting…" : (
+            <>Offline. <button type="button" onClick={onReconnect} className="font-medium text-accent-fg">Reconnect</button></>
+          )}
+        </p>
+      )}
+      <div className="run-layout">
+        <aside className="run-rail">
+          <Timeline
+            beats={beats}
+            ahead={upcomingWords(beats, steps)}
+            at={at}
+            replaying={replaying}
+            onSelect={(i) => {
+              setReplaying(false);
+              setSelected(i === beats.length - 1 ? null : beats[i].key);
+            }}
+            onReplay={() => {
+              if (now) setSelected(beats[0].key);
+              setReplaying(!replaying);
+            }}
           />
-        )}
+          <div className="rail-meta">
+            <RunSummary live={live} tokens={tokens} />
+            {isRunning && (
+              <button type="button" className="btn btn-sm btn-danger-ghost" onClick={onStop} aria-label="Stop the run">
+                <Square size={11} fill="currentColor" aria-hidden /> Stop
+              </button>
+            )}
+          </div>
+        </aside>
+        <div className="min-w-0">
+          {!now && (
+            <div className="review-banner">
+              <span>{replaying ? "Replaying" : "Viewing"} step {at + 1} of {beats.length}</span>
+              <button type="button" onClick={() => { setSelected(null); setReplaying(false); }}>
+                {ended ? newest.outcome === "completed" ? "Back to result" : "Back to summary" : "Back to live"}
+              </button>
+            </div>
+          )}
+          <section className="run-panel" key={beat.key} data-kind={beat.kind}>
+            {panel}
+            {beat.outcome === "completed" && (
+              <ResultSheet artifact={artifact} files={files} sources={sources} />
+            )}
+          </section>
+        </div>
       </div>
-
-      {panel && (
-        <Swap id={beat.key} className="run-panel">
-          {panel}
-        </Swap>
-      )}
-
-      {beat && (
-        <>
-          <Timeline beats={beats} ahead={upcomingWords(beats, steps)} live={live} tokens={tokens} isRunning={isRunning} onStop={onStop} />
-          <button
-            type="button"
-            onClick={() => (detailsOpen ? onCloseDetails() : onRead())}
-            aria-expanded={detailsOpen}
-            className="head-item run-details"
-            title="Every output, the live text, the graph and the log"
-          >
-            <PanelRight size={18} strokeWidth={2.2} aria-hidden />
-            {detailsOpen ? "Hide details" : "Details"}
-          </button>
-        </>
-      )}
 
       <p role="status" className="sr-only">
         {newest?.kind === "ask" && !newest.decision

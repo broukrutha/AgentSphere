@@ -6,11 +6,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Copy, Loader2, Plus, RefreshCcw, Search, Trash2 } from "lucide-react";
 import LoadError from "@/components/LoadError";
-import StagePage from "@/components/stage/StagePage";
+import Page from "@/components/Page";
 import { useGlide, useStaggerIn } from "@/hooks/useMotion";
 import { reasonOf } from "@/lib/api";
-import { getStage } from "@/lib/stage/store";
-import { TEAM_MAX } from "@/lib/story";
 import { fullDate, timeAgo } from "@/lib/time";
 import { toast } from "@/lib/toast";
 import {
@@ -104,21 +102,16 @@ export default function WorkspacesDashboard() {
     : all;
   const tokens = all.reduce((sum, ws) => sum + (Number(ws.tokens) || 0), 0);
 
-  // One planet for each of the first workspaces, as big as the tokens it used.
-  const planets = all.slice(0, TEAM_MAX);
-  const light = (ws: SavedWorkspace | null) => getStage()?.point(ws ? planets.findIndex((one) => one.thread_id === ws.thread_id) : null);
-
   return (
-    <StagePage
-      word="Workspaces"
-      scene={{ name: "page", show: "planets", sizes: planets.map((ws) => (Number(ws.tokens) || 0) + 1) }}
+    <Page
+      title="Workspaces"
       intro={
         workspaces && all.length > 0
           ? `${all.length} saved, ${all.filter((ws) => ws.completed).length} completed, ${tokens.toLocaleString()} tokens used.`
-          : "Every run is saved here, so you can come back to it."
+          : "Open a saved workspace or start a new one."
       }
       action={
-        <button type="button" className="pill" onClick={openNew}>
+        <button type="button" className="btn btn-primary" onClick={openNew}>
           <Plus size={19} strokeWidth={2.4} aria-hidden /> New workspace
         </button>
       }
@@ -139,7 +132,7 @@ export default function WorkspacesDashboard() {
                 setFilter(event.target.value);
               }}
               aria-label="Filter workspaces"
-              placeholder="Filter by name"
+              placeholder="Search by name or ID"
             />
           </label>
           <button type="button" aria-label="Refresh workspaces" title="Refresh" disabled={refreshing} onClick={() => void load()} className="icon-btn">
@@ -167,8 +160,6 @@ export default function WorkspacesDashboard() {
                   <li
                     key={ws.thread_id}
                     data-stagger
-                    onPointerEnter={() => light(ws)}
-                    onPointerLeave={() => light(null)}
                     className={`${ROW} list-row max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-2`}
                   >
                     <div className="min-w-0">
@@ -176,18 +167,16 @@ export default function WorkspacesDashboard() {
                       <Link
                         href={`/workspace/${encodeURIComponent(ws.thread_id)}`}
                         title={ws.thread_id}
-                        onFocus={() => light(ws)}
-                        onBlur={() => light(null)}
-                        className="row-link block truncate text-[19px] font-semibold leading-snug max-md:text-[17px]"
+                        className="row-link block truncate text-[15px] font-semibold leading-snug"
                       >
                         {name}
                       </Link>
                     </div>
-                    <p className="row-soft text-[15px] tabular-nums max-lg:order-3 max-md:text-[14px]">
+                    <p className="row-soft text-[14px] tabular-nums max-lg:order-3 max-md:text-[14px]">
                       {when ? <time dateTime={when} title={fullDate(when)}>{timeAgo(when)}</time> : null}
                       {tokensUsed > 0 && <span className="lg:hidden"> · {tokensUsed.toLocaleString()} tokens</span>}
                     </p>
-                    <p className="text-right text-[15px] font-semibold tabular-nums max-lg:hidden">
+                    <p className="text-right text-[14px] font-medium tabular-nums max-lg:hidden">
                       {tokensUsed > 0 && (
                         <>
                           {tokensUsed.toLocaleString()}
@@ -199,7 +188,7 @@ export default function WorkspacesDashboard() {
                       <span className={`status-pill status-pill--${status.tone}`}>{status.label}</span>
                     </p>
                     <div className="relative z-10 flex justify-end max-lg:order-2">
-                      <button type="button" aria-label={`Duplicate ${name}`} title="Duplicate" disabled={copying === ws.thread_id} onClick={() => void duplicate(ws.thread_id)} className="row-btn">
+                      <button type="button" aria-label={`Duplicate ${name}`} title="Duplicate" disabled={copying === ws.thread_id} onClick={() => void duplicate(ws.thread_id)} className="icon-btn">
                         {copying === ws.thread_id ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <Copy size={18} aria-hidden />}
                       </button>
                       <button
@@ -210,7 +199,7 @@ export default function WorkspacesDashboard() {
                           setDeleting(ws);
                           setConfirmOpen(true);
                         }}
-                        className="row-btn"
+                        className="icon-btn icon-btn--danger"
                       >
                         <Trash2 size={18} aria-hidden />
                       </button>
@@ -222,9 +211,9 @@ export default function WorkspacesDashboard() {
             {workspaces !== null && shown.length === 0 && (
               <div className="py-12">
                 <p className="headline">{wanted ? `Nothing matches “${filter.trim()}”` : "No workspaces yet"}</p>
-                <p className="mt-2 text-[17px] text-ink-soft">{wanted ? "Try part of a name, or clear the filter." : "Create one and give the agents a goal."}</p>
+                <p className="mt-2 text-[15px] text-ink-soft">{wanted ? "Try part of a name, or clear the filter." : "Create one and give the agents a goal."}</p>
                 {wanted && (
-                  <button type="button" onClick={() => setFilter("")} className="pill pill-ghost mt-5">
+                  <button type="button" onClick={() => setFilter("")} className="btn btn-ghost mt-5">
                     Clear the filter
                   </button>
                 )}
@@ -248,6 +237,6 @@ export default function WorkspacesDashboard() {
         onClose={() => setConfirmOpen(false)}
         onConfirm={remove}
       />
-    </StagePage>
+    </Page>
   );
 }

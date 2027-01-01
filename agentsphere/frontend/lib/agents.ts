@@ -4,7 +4,7 @@
 interface AgentInfo {
   label: string;
   role: string;
-  /** What the giant word says while this agent works. */
+  /** Short timeline label. */
   word: string;
   /** One line more for the agents page. */
   more: string;
@@ -17,77 +17,77 @@ const AGENTS: Record<string, AgentInfo> = {
     label: "Orchestrator",
     role: "Plans the run",
     word: "Plan",
-    more: "Splits your prompt into steps and picks which agents take them.",
+    more: "Breaks a task into steps and assigns each to an agent.",
     prompt: "Plan and run a launch week for a small coffee app",
   },
   web_researcher: {
     label: "Web Researcher",
     role: "Searches the web, cites sources",
     word: "Research",
-    more: "Reads pages, compares them and keeps a link to every source.",
+    more: "Compares web sources and cites the evidence.",
     prompt: "Compare the top five note-taking apps on price and features",
   },
   strategist: {
     label: "Strategist",
     role: "Roadmaps, risks, trade-offs",
     word: "Strategy",
-    more: "Turns findings into a plan, with the risks written down.",
+    more: "Builds roadmaps and evaluates risks and trade-offs.",
     prompt: "Write a 90-day roadmap for a two-person studio",
   },
   designer_architect: {
     label: "Designer Architect",
     role: "UI and system design",
     word: "Design",
-    more: "Lays out screens and the systems behind them.",
+    more: "Plans user flows, screen layouts and system architecture.",
     prompt: "Design the booking flow for a climbing gym",
   },
   coder: {
     label: "Coder",
     role: "Writes complete, runnable code",
     word: "Build",
-    more: "Hands over whole files, ready to run.",
+    more: "Writes and revises code for your project.",
     prompt: "Build a countdown timer as one HTML file",
   },
   data_analyst: {
     label: "Data Analyst",
     role: "Finds trends in your data",
     word: "Analyze",
-    more: "Works on the files you add and explains what changed.",
+    more: "Finds trends and explains changes in uploaded data.",
     prompt: "Find the three biggest trends in the attached sales file",
   },
   communications: {
     label: "Communications",
     role: "Emails, docs, announcements",
     word: "Write",
-    more: "Drafts the words that go with the work.",
+    more: "Drafts emails, release notes and announcements.",
     prompt: "Draft a release note for version two",
   },
   qa_reviewer: {
     label: "QA Reviewer",
     role: "Finds bugs and edge cases",
     word: "Review",
-    more: "Checks the result before it reaches you.",
+    more: "Reviews code for bugs and suggests fixes.",
     prompt: "Review the signup form for edge cases",
   },
   file_manager: {
     label: "File Manager",
     role: "Organizes files and folders",
     word: "Organize",
-    more: "Names and sorts what a run needs and what it produced.",
+    more: "Organizes project files into folders.",
     prompt: "Propose a folder structure for a client project",
   },
   memory_archivist: {
     label: "Memory Archivist",
     role: "Recalls earlier work",
     word: "Recall",
-    more: "Brings back what past runs already worked out.",
+    more: "Retrieves decisions and context from earlier runs.",
     prompt: "What did we decide about pricing last time?",
   },
   merger: {
     label: "Merger",
     role: "Assembles the final files",
     word: "Merge",
-    more: "Joins every agent's part into one result.",
+    more: "Combines agent outputs into the final result.",
     prompt: "Merge the attached drafts into one report",
   },
 };

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Hand, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import LoadError from "@/components/LoadError";
 import type { McpServer } from "@/components/McpServerForm";
-import StagePage from "@/components/stage/StagePage";
+import Page from "@/components/Page";
 import { useStaggerIn } from "@/hooks/useMotion";
 import { API, errorText, fetchJson, reasonOf } from "@/lib/api";
 import { toast } from "@/lib/toast";
@@ -92,12 +92,11 @@ export default function McpServersPage() {
   };
 
   return (
-    <StagePage
-      word="Tools"
-      scene={{ name: "page", show: "plug" }}
-      intro="MCP servers give agents tools, such as search or file access. Once one is connected, choose its tools for each agent."
+    <Page
+      title="Tools"
+      intro="Connect MCP servers, then assign tools in agent settings."
       action={
-        <button type="button" className="pill" onClick={() => openForm(null)}>
+        <button type="button" className="btn btn-primary" onClick={() => openForm(null)}>
           <Plus size={19} strokeWidth={2.4} aria-hidden /> Add server
         </button>
       }
@@ -107,17 +106,16 @@ export default function McpServersPage() {
           <LoadError message={loadError} onRetry={() => void load()} />
         ) : servers === null ? (
           Array.from({ length: 2 }, (_, i) => (
-            <div key={i} aria-hidden className="space-y-3 border-t border-line-strong py-6">
+            <div key={i} aria-hidden className="space-y-3 border-t border-line py-6">
               <div className="skeleton h-6 w-40" />
               <div className="skeleton h-3 w-72 max-w-full" />
             </div>
           ))
         ) : servers.length === 0 ? (
-          <div className="border-t border-line-strong py-10">
+          <div className="border-t border-line py-10">
             <p className="headline">No servers yet</p>
-            <p className="mt-2 max-w-[52ch] text-[17px] leading-relaxed text-ink-soft">
-              Agents already search the web without one. Add a server for anything else, such as reading files or
-              querying a database.
+            <p className="mt-2 max-w-[52ch] text-[15px] leading-relaxed text-ink-soft">
+              Web search is built in. Add a server for file access or database queries.
             </p>
           </div>
         ) : (
@@ -125,9 +123,9 @@ export default function McpServersPage() {
             const own = tools.filter((tool) => tool.server === server.name);
             const status = statusOf(server.status);
             return (
-              <section key={server.name} data-stagger aria-label={server.name} className="border-t border-line-strong py-6">
+              <section key={server.name} data-stagger aria-label={server.name} className="border-t border-line py-6">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                  <h2 className="text-[26px] font-bold leading-tight text-ink">{server.name}</h2>
+                  <h2 className="text-[18px] font-semibold leading-tight text-ink">{server.name}</h2>
                   <span className={`status-pill status-pill--${status.tone}`}>{status.label}</span>
                   <div className="ml-auto flex items-center gap-1">
                     <button
@@ -189,7 +187,7 @@ export default function McpServersPage() {
         )}
       </div>
       {tools.some((tool) => !tool.read_only) && (
-        <p className="flex items-center gap-2 border-t border-line-strong pt-5 text-[15px] text-ink-muted">
+        <p className="flex items-center gap-2 border-t border-line pt-5 text-[15px] text-ink-muted">
           <Hand size={16} className="shrink-0 text-status-pending-fg" aria-hidden />
           These tools can change things, so the run pauses for your approval before one is used.
         </p>
@@ -212,6 +210,6 @@ export default function McpServersPage() {
         onClose={() => setConfirmOpen(false)}
         onConfirm={remove}
       />
-    </StagePage>
+    </Page>
   );
 }

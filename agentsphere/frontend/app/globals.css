@@ -7,78 +7,72 @@
    (see tailwind.config.ts). Text tokens reach WCAG AA (4.5:1) on every
    surface token of the same theme.
    ------------------------------------------------------------------------ */
-/* .paper is a sheet that stays light in the dark theme (a finished result). */
-:root,
-.paper {
+:root {
   color-scheme: light;
-
-  --canvas: 242 238 255;
+  --canvas: 250 251 253;
   --surface: 255 255 255;
-  --surface-raised: 250 248 255;
-  --surface-sunken: 235 229 253;
-  --line: 217 207 245;
-  --line-strong: 183 166 229;
+  --surface-raised: 247 248 251;
+  --surface-sunken: 239 242 247;
+  --line: 226 230 237;
+  --line-strong: 194 201 214;
 
-  --ink: 18 7 38;
-  --ink-soft: 66 52 98;
-  --ink-muted: 91 77 124;
+  --ink: 22 28 40;
+  --ink-soft: 67 77 96;
+  --ink-muted: 94 105 125;
+  --accent: 49 86 222;
+  --accent-hover: 35 67 194;
+  --accent-fg: 43 77 201;
+  --accent-soft: 233 239 255;
 
-  --accent: 122 68 245;
-  --accent-hover: 101 46 224;
-  --accent-fg: 98 43 219;
-  --accent-soft: 230 221 255;
+  --running: var(--accent);
+  --running-fg: var(--accent-fg);
+  --running-soft: var(--accent-soft);
+  --stable: 15 157 114;
+  --stable-fg: 4 108 78;
+  --stable-soft: 224 246 236;
+  --pending: 211 130 9;
+  --pending-fg: 139 77 7;
+  --pending-soft: 255 243 221;
+  --error: 218 55 73;
+  --error-fg: 177 26 47;
+  --error-soft: 254 233 236;
 
-  --running: 122 68 245;
-  --running-fg: 98 43 219;
-  --running-soft: 230 221 255;
-  --stable: 14 159 110;
-  --stable-fg: 3 98 70;
-  --stable-soft: 214 245 230;
-  --pending: 255 95 61;
-  --pending-fg: 166 44 14;
-  --pending-soft: 255 226 216;
-  --error: 222 24 74;
-  --error-fg: 176 9 54;
-  --error-soft: 255 222 231;
-
-  --shadow-panel: 0 1px 2px rgb(18 7 38 / 0.05);
-  --shadow-float: 0 2px 4px rgb(18 7 38 / 0.08), 0 24px 60px -20px rgb(18 7 38 / 0.45);
+  --shadow-panel: 0 1px 3px rgb(16 29 55 / 0.04);
+  --shadow-float: 0 2px 6px rgb(16 29 55 / 0.05), 0 16px 56px -16px rgb(16 29 55 / 0.22);
 }
 
 .dark {
   color-scheme: dark;
+  --canvas: 17 19 24;
+  --surface: 25 28 35;
+  --surface-raised: 30 34 42;
+  --surface-sunken: 37 42 52;
+  --line: 48 54 65;
+  --line-strong: 74 82 99;
 
-  --canvas: 18 7 38;
-  --surface: 29 15 56;
-  --surface-raised: 39 23 71;
-  --surface-sunken: 24 10 48;
-  --line: 58 42 99;
-  --line-strong: 98 76 152;
+  --ink: 239 242 249;
+  --ink-soft: 196 203 216;
+  --ink-muted: 157 169 190;
+  --accent: 55 89 221;
+  --accent-hover: 64 97 223;
+  --accent-fg: 152 180 255;
+  --accent-soft: 36 50 86;
 
-  --ink: 244 240 255;
-  --ink-soft: 210 199 236;
-  --ink-muted: 176 162 212;
-
-  --accent: 122 68 245;
-  --accent-hover: 105 52 228;
-  --accent-fg: 196 176 255;
-  --accent-soft: 56 32 110;
-
-  --running: 160 122 255;
-  --running-fg: 196 176 255;
-  --running-soft: 56 32 110;
+  --running: 122 155 255;
+  --running-fg: var(--accent-fg);
+  --running-soft: var(--accent-soft);
   --stable: 52 211 153;
   --stable-fg: 100 230 178;
   --stable-soft: 14 50 47;
-  --pending: 255 110 78;
-  --pending-fg: 255 170 148;
-  --pending-soft: 74 25 34;
+  --pending: 241 177 65;
+  --pending-fg: 252 198 104;
+  --pending-soft: 68 47 24;
   --error: 255 92 130;
   --error-fg: 255 158 181;
-  --error-soft: 77 15 47;
+  --error-soft: 77 25 43;
 
-  --shadow-panel: 0 1px 2px rgb(0 0 0 / 0.3);
-  --shadow-float: 0 2px 4px rgb(0 0 0 / 0.4), 0 28px 64px -16px rgb(0 0 0 / 0.9);
+  --shadow-panel: 0 1px 2px rgb(0 0 0 / 0.2);
+  --shadow-float: 0 2px 4px rgb(0 0 0 / 0.22), 0 28px 64px -16px rgb(0 0 0 / 0.52);
 }
 
 html,
@@ -121,11 +115,11 @@ body {
     align-items: center;
     justify-content: center;
     gap: 6px;
-    min-height: 42px;
+    min-height: 40px;
     padding: 0 18px;
     border: 1px solid transparent;
-    border-radius: 12px;
-    font-size: 15px;
+    border-radius: 9px;
+    font-size: 14px;
     font-weight: 600;
     white-space: nowrap;
     cursor: pointer;
@@ -155,7 +149,7 @@ body {
   .btn-primary:hover:not(:disabled) {
     background-color: rgb(var(--accent-hover));
   }
-  /* A disabled primary button is a quiet surface, not washed-out violet, so
+  /* A disabled primary button is a quiet surface, not washed-out blue, so
      its label stays readable. */
   .btn-primary:disabled {
     background-color: rgb(var(--surface-sunken));
@@ -225,11 +219,11 @@ body {
 
   .field {
     width: 100%;
-    border-radius: 12px;
+    border-radius: 9px;
     border: 1px solid rgb(var(--line-strong));
     background-color: rgb(var(--surface));
     padding: 11px 14px;
-    font-size: 15px;
+    font-size: 14px;
     color: rgb(var(--ink));
     outline: none;
     transition:
@@ -596,8 +590,8 @@ body {
 /* Fingers need bigger targets than a mouse pointer. */
 @media (pointer: coarse) {
   .icon-btn {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
   }
   .btn {
     min-height: 44px;
