@@ -30,7 +30,7 @@ export default function SideSheet({ open, onClose, side, label, beside = false, 
     const el = sheet.current;
     if (!el || !rendered) return;
     const away = side === "right" ? 105 : -105;
-    const time = prefersReducedMotion() ? 0 : 0.6;
+    const time = prefersReducedMotion() ? 0 : 0.24;
     if (open) {
       const fresh = !el.open;
       if (fresh) {
@@ -39,7 +39,7 @@ export default function SideSheet({ open, onClose, side, label, beside = false, 
         else el.showModal();
         el.querySelector<HTMLElement>("[data-autofocus]")?.focus({ preventScroll: true });
       }
-      gsap.fromTo(el, fresh ? { xPercent: away } : {}, { xPercent: 0, duration: time, ease: "power3.inOut", overwrite: true, clearProps: "transform" });
+      gsap.fromTo(el, fresh ? { xPercent: away } : {}, { xPercent: 0, duration: time, ease: "power2.out", overwrite: true, clearProps: "transform" });
       return;
     }
     gsap.to(el, {

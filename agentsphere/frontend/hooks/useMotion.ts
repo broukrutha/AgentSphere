@@ -29,9 +29,9 @@ export function useStaggerIn(
           {
             opacity: 1,
             y: 0,
-            duration: DURATION.base,
+            duration: DURATION.fast,
             ease: EASE.soft,
-            stagger: 0.035,
+            stagger: { amount: 0.12 },
             clearProps: "transform,opacity",
             onStart: () => fresh.forEach((el) => (el.dataset.staggered = "1")),
           }
