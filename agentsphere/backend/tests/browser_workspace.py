@@ -118,8 +118,16 @@ def test_workspace_flow(workspace_server):
         page.locator("summary").click()
         page.set_viewport_size({"width": 390, "height": 844})
         history = page.get_by_role("dialog", name="Result history")
-        expect(history).to_contain_text("Revision two.")
-        expect(history).to_contain_text("First version.")
+        changes = history.get_by_role("region", name="Changes in strategist.md")
+        expect(changes).to_contain_text("Revision two.")
+        expect(changes).to_contain_text("First version.")
+        expect(history).to_contain_text("+1 added")
+        expect(history).to_contain_text("−1 removed")
+        button("Show both files").click()
+        expect(history.get_by_role("region", name="Saved strategist.md")).to_contain_text("First version.")
+        expect(history.get_by_role("region", name="Current strategist.md")).to_contain_text("Revision two.")
+        button("Show changes").click()
+        expect(changes).to_be_visible()
         assert history.evaluate("el => el.scrollWidth <= el.clientWidth")
         history.get_by_role("button", name="Export").click()
         with page.expect_download() as download:
@@ -291,4 +299,29 @@ def test_draft_recovery_and_file_review(workspace_server):
         expect(button("Only Strategist")).to_have_attribute("aria-pressed", "true")
         assert len(workspace_server) == calls
         assert not errors
+        browser.close()
+
+
+def test_draft_survives_another_tabs_run(workspace_server):
+    """Approval takes priority, but only the submitting tab consumes its draft."""
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+        context = browser.new_context(reduced_motion="reduce")
+        editor, other = context.new_page(), context.new_page()
+        context.set_default_timeout(12_000)
+        editor.goto("http://localhost:3000/")
+        editor.get_by_text("Groq and Gemini are ready").wait_for()
+        editor.locator("#prompt").fill("Keep this draft for later")
+        other.goto("http://localhost:3000/")
+        other.get_by_text("Groq and Gemini are ready").wait_for()
+        expect(other.locator("#prompt")).to_have_value("")
+        other.locator("#prompt").fill("Write code")
+        other.get_by_role("button", name="Run", exact=True).click()
+        approve = editor.get_by_role("button", name=re.compile("Hold to allow"))
+        expect(approve).to_be_enabled()
+        approve.press("Enter")
+        other.get_by_role("button", name="Next prompt", exact=True).wait_for()
+        editor.get_by_role("button", name="Resume draft", exact=True).click()
+        expect(editor.locator("#prompt")).to_have_value("Keep this draft for later")
+        assert all("Keep this draft for later" not in request for request in workspace_server)
         browser.close()
