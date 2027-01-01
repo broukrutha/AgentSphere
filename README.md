@@ -15,15 +15,21 @@ After [setup](#quick-start), open the workspace and try this prompt.
 > Build a one-page portfolio in HTML and CSS for an AI engineering student.
 > Include two project cards and ask the reviewer to check keyboard navigation.
 
-1. **Check the plan.** Follow the activity on the timeline. Open **Details**
-   for the graph, live text, model names and individual outputs.
+You can also pick **Research**, **Design**, **Code** or **Analyze** to fill
+the prompt box. Edit the example before choosing **Run**. To find a specialist
+or change its settings, open **Agents** and search by name or skill.
+
+1. **Check the plan.** Select any recorded step from the list or the **Run step**
+   menu on smaller screens. **Back to live** returns to the latest step.
+   **Details** opens activity, the graph, model names and individual outputs.
 2. **Review requests.** Hold the approval button or press Enter to allow a
    step. Review all listed tool arguments before you decide. One decision
    covers the whole displayed group. You can deny or stop the run.
-3. **Preview the result.** Open the page, switch to code, or download a ZIP.
+3. **Preview the result.** Choose **Open** for a larger view or **Export** for
+   a ZIP. **Replay** walks through recorded steps without calling the models.
    To make a change, choose **Next prompt** → **Only Coder** and ask for a
    smaller heading. The merger keeps files the agent leaves untouched.
-4. **Compare versions.** Open **History** from the header and choose the
+4. **Compare versions.** Open **History** in the run toolbar and choose the
    original prompt. Expand a changed file to read both versions. Export that
    version or choose **Open a copy** to continue in a separate workspace.
    Copying a result makes no model calls.
@@ -56,7 +62,7 @@ stalled responses and can switch providers when both keys are configured.
 
 ```mermaid
 flowchart LR
-    UI["Next.js 15 UI<br/>GSAP · WebGL · React Flow"] <-->|"WebSocket /ws/{id}<br/>REST"| API[FastAPI]
+    UI["Next.js 15 UI<br/>React · Tailwind · React Flow"] <-->|"WebSocket /ws/{id}<br/>REST"| API[FastAPI]
     API --> G
     subgraph G[LangGraph StateGraph]
         O[orchestrator] --> R{router}
@@ -264,7 +270,7 @@ CI runs Ruff, pytest with PostgreSQL, TypeScript, ESLint, Vitest, an npm
 audit and a production build. Backend coverage must stay above 90%. Tests use
 scripted Groq and Gemini responses.
 
-### Optional browser test
+### Optional browser tests
 
 Build and start the frontend with its default localhost URLs in one terminal.
 
@@ -276,9 +282,10 @@ npm start
 ```
 
 In a second terminal, activate the backend virtual environment and use a fresh
-test database. The test starts its own backend on port 8000, so leave that port
-free. It exercises file selection, refinements, reload, comparison, ZIP contents,
-copying a result, workspace isolation, keyboard approval and HTML preview.
+test database. The tests start their own backend on port 8000, so leave that
+port free. They cover file selection, refinements, saved results, ZIP contents,
+workspace isolation, approvals, replay and HTML preview. The mobile test also
+checks the menu, theme, keyboard search, agent drafts and prompt examples.
 
 ```bash
 cd agentsphere/backend
@@ -290,7 +297,7 @@ TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/agentsphere_test
 ### Changing the UI
 
 [`design-system/agentsphere/MASTER.md`](design-system/agentsphere/MASTER.md) has the
-colors, type, the stage, component classes and motion rules. Claude Code also
+colors, type, responsive layouts and interaction rules. Claude Code also
 picks up the [UI/UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill)
 skill from `.claude/skills/ui-ux-pro-max` (MIT licensed; needs Python 3 for its search script).
 
@@ -298,7 +305,7 @@ skill from `.claude/skills/ui-ux-pro-max` (MIT licensed; needs Python 3 for its 
 
 ```
 .claude/skills/ui-ux-pro-max/ UI/UX guidance for Claude Code
-design-system/agentsphere/    Design tokens, the stage, components and motion rules
+design-system/agentsphere/    Design tokens, responsive layouts and interaction rules
 agentsphere/
 ├── backend/
 │   ├── main.py               FastAPI app: REST, WebSocket streaming, HITL, export
@@ -320,20 +327,20 @@ agentsphere/
 │   └── tests/                pytest suites (+ a tiny MCP echo server fixture)
 └── frontend/
     ├── app/                  Routes: /, /workspace/[id], /workspaces, /agents, /mcp, /logs
-    ├── components/           Pages, stage/ (behind every page), run/ (prompt, timeline, approval, result), agents/, details, dialogs
+    ├── components/           Shared navigation, pages, run/ (prompt, steps, approval, result), agents/, details, dialogs
     ├── hooks/                useAgentSocket (WS + reconnect), useStory (a run as beats), useFollowed (which parallel agent to show), useTicker (one shared clock), useMotion
-    ├── lib/                  stage/ (particles, giant words, the GSAP timeline), session reducer (what the socket reports), story, live run reducer, artifact parsing, theme, API client
+    ├── lib/                  Session and live run reducers, step history, artifact parsing, theme, API client
     └── tests/                vitest suites
 ```
 
 ## Troubleshooting
 
 - **`DATABASE_URL is not set`**: copy `.env.example` to `.env` in `agentsphere/backend`.
-- **"The backend is not reachable"**: it is down or `NEXT_PUBLIC_WS_URL` is wrong.
+- **Backend offline** can mean the server is down or `NEXT_PUBLIC_WS_URL` is wrong.
   Use `ws://localhost:8000`, without `/ws`. If you serve the frontend from
   another address, add it to `ALLOWED_ORIGINS`: the backend logs
   `Rejected WebSocket from origin ...` when it is missing.
-- **"No model key yet"** under the prompt box: set `GROQ_API_KEY` and/or `GEMINI_API_KEY` in
+- **Missing model key** messages under the prompt box mean you need to set `GROQ_API_KEY` or `GEMINI_API_KEY` in
   `agentsphere/backend/.env` and restart the backend.
 - **`model ... not available`**: run `python check_llm.py` to see which models
   each key can use. The router substitutes an available model on the same
