@@ -192,3 +192,14 @@ html:not(.first-visit) .home-screen[data-waiting="true"] { visibility: hidden; }
   .prompt-bar textarea { min-height: 54px; }
   .prompt-examples, .home-note { margin-top: 10px; }
 }
+.draft-note {
+  margin: 12px auto 0;
+  color: rgb(var(--ink-muted));
+  font-size: 13px;
+}
+.draft-note button {
+  min-height: 36px;
+  font-weight: 550;
+  color: rgb(var(--accent-fg));
+}
+.draft-note button:hover { text-decoration: underline; }

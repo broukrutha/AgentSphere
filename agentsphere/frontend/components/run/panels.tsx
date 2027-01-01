@@ -213,6 +213,7 @@ interface EndPanelProps {
   files: number;
   onOpen: () => void;
   onExport?: () => void;
+  hasDraft: boolean;
   onNext: () => void;
   /** Runs the failed step again; the finished ones are kept. */
   onRetry: () => void;
@@ -220,7 +221,7 @@ interface EndPanelProps {
   onEdit: () => void;
 }
 
-export function EndPanel({ beat, steps, live, files, onOpen, onExport, onNext, onRetry, onEdit }: EndPanelProps) {
+export function EndPanel({ beat, steps, live, files, onOpen, onExport, hasDraft, onNext, onRetry, onEdit }: EndPanelProps) {
   const agents = steps.flat();
   const worked = agents.filter(({ status }) => status === "completed").length;
   const skipped = agents.filter(({ status }) => status === "skipped").length;
@@ -268,7 +269,7 @@ export function EndPanel({ beat, steps, live, files, onOpen, onExport, onNext, o
           </button>
         )}
         <button type="button" onClick={onNext} className="btn btn-primary">
-          <Plus size={16} aria-hidden />Next prompt
+          <Plus size={16} aria-hidden />{hasDraft ? "Resume draft" : "Next prompt"}
         </button>
       </div>
     </div>

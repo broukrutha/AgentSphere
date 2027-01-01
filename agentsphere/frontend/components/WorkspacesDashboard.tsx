@@ -9,6 +9,7 @@ import LoadError from "@/components/LoadError";
 import Page from "@/components/Page";
 import { useGlide, useStaggerIn } from "@/hooks/useMotion";
 import { reasonOf } from "@/lib/api";
+import { draftIds, forgetWorkspace, loadDraft } from "@/lib/promptDraft";
 import { fullDate, timeAgo } from "@/lib/time";
 import { toast } from "@/lib/toast";
 import {
@@ -17,6 +18,7 @@ import {
   duplicateWorkspace,
   listWorkspaces,
   makeWorkspaceId,
+  nameFromPrompt,
   saveWorkspaceName,
   workspaceStatus,
   type SavedWorkspace,
@@ -24,6 +26,18 @@ import {
 
 const ConfirmDialog = dynamic(() => import("@/components/ConfirmDialog"), { ssr: false });
 const NewWorkspaceModal = dynamic(() => import("@/components/NewWorkspaceModal"), { ssr: false });
+
+type WorkspaceRow = SavedWorkspace & { hasDraft?: boolean; localOnly?: boolean };
+
+function withDrafts(saved: SavedWorkspace[]): WorkspaceRow[] {
+  const ids = new Set(draftIds());
+  const rows = saved.map((ws) => ({ ...ws, hasDraft: ids.delete(ws.thread_id) }));
+  const local = Array.from(ids, (id) => ({
+    thread_id: id, name: nameFromPrompt(loadDraft(id)?.text ?? ""),
+    created_at: null, tokens: 0, completed: false, hasDraft: true, localOnly: true,
+  }));
+  return [...local, ...rows];
+}
 
 const ROW = "grid items-center gap-x-3 lg:grid-cols-[minmax(0,1fr)_180px_124px_118px_92px]";
 
@@ -41,13 +55,13 @@ function OpenFromUrl({ onNew }: { onNew: () => void }) {
 
 export default function WorkspacesDashboard() {
   const router = useRouter();
-  const [workspaces, setWorkspaces] = useState<SavedWorkspace[] | null>(null);
+  const [workspaces, setWorkspaces] = useState<WorkspaceRow[] | null>(null);
   const [error, setError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState("");
   const [copying, setCopying] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [deleting, setDeleting] = useState<SavedWorkspace | null>(null);
+  const [deleting, setDeleting] = useState<WorkspaceRow | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const listRef = useRef<HTMLUListElement>(null);
   useStaggerIn(listRef, "[data-stagger]", [workspaces]);
@@ -56,7 +70,7 @@ export default function WorkspacesDashboard() {
   const load = useCallback(async () => {
     setRefreshing(true);
     try {
-      setWorkspaces(await listWorkspaces());
+      setWorkspaces(withDrafts(await listWorkspaces()));
       setError("");
     } catch (err) {
       setError(reasonOf(err));
@@ -89,13 +103,15 @@ export default function WorkspacesDashboard() {
 
   const remove = async () => {
     if (!deleting) return;
-    await deleteWorkspace(deleting.thread_id);
+    if (deleting.localOnly) forgetWorkspace(deleting.thread_id);
+    else await deleteWorkspace(deleting.thread_id);
     glide();
     setWorkspaces((items) => items?.filter((item) => item.thread_id !== deleting.thread_id) ?? null);
     toast(`Deleted “${deleting.name || UNTITLED}”`, "success");
   };
 
   const all = workspaces ?? [];
+  const savedCount = all.filter((ws) => !ws.localOnly).length;
   const wanted = filter.trim().toLowerCase();
   const shown = wanted
     ? all.filter((ws) => `${ws.name || UNTITLED} ${ws.thread_id}`.toLowerCase().includes(wanted))
@@ -106,8 +122,9 @@ export default function WorkspacesDashboard() {
     <Page
       title="Workspaces"
       intro={
-        workspaces && all.length > 0
-          ? `${all.length} saved, ${all.filter((ws) => ws.completed).length} completed, ${tokens.toLocaleString()} tokens used.`
+        workspaces && savedCount > 0
+          ? `${savedCount} saved, ${all.filter((ws) => ws.completed).length} completed, ${tokens.toLocaleString()} tokens used.`
+          : all.length ? "Drafts stay in this tab until you run or discard them."
           : "Open a saved workspace or start a new one."
       }
       action={
@@ -162,7 +179,7 @@ export default function WorkspacesDashboard() {
                     data-stagger
                     className={`${ROW} list-row max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-2`}
                   >
-                    <div className="min-w-0">
+                    <div className="flex min-w-0 items-center gap-2">
                       {/* The link covers the row, and opens in a new tab like any link. */}
                       <Link
                         href={`/workspace/${encodeURIComponent(ws.thread_id)}`}
@@ -171,8 +188,10 @@ export default function WorkspacesDashboard() {
                       >
                         {name}
                       </Link>
+                      {ws.hasDraft && <span className="shrink-0 text-xs font-medium text-accent-fg">Draft</span>}
                     </div>
                     <p className="row-soft text-[14px] tabular-nums max-lg:order-3 max-md:text-[14px]">
+                      {ws.localOnly && "This tab only"}
                       {when ? <time dateTime={when} title={fullDate(when)}>{timeAgo(when)}</time> : null}
                       {tokensUsed > 0 && <span className="lg:hidden"> · {tokensUsed.toLocaleString()} tokens</span>}
                     </p>
@@ -185,12 +204,12 @@ export default function WorkspacesDashboard() {
                       )}
                     </p>
                     <p className="flex max-lg:order-4 max-lg:justify-end">
-                      <span className={`status-pill status-pill--${status.tone}`}>{status.label}</span>
+                      {!ws.localOnly && <span className={`status-pill status-pill--${status.tone}`}>{status.label}</span>}
                     </p>
                     <div className="relative z-10 flex justify-end max-lg:order-2">
-                      <button type="button" aria-label={`Duplicate ${name}`} title="Duplicate" disabled={copying === ws.thread_id} onClick={() => void duplicate(ws.thread_id)} className="icon-btn">
+                      {!ws.localOnly && <button type="button" aria-label={`Duplicate ${name}`} title="Duplicate" disabled={copying === ws.thread_id} onClick={() => void duplicate(ws.thread_id)} className="icon-btn">
                         {copying === ws.thread_id ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <Copy size={18} aria-hidden />}
-                      </button>
+                      </button>}
                       <button
                         type="button"
                         aria-label={`Delete ${name}`}
@@ -231,9 +250,11 @@ export default function WorkspacesDashboard() {
       />
       <ConfirmDialog
         open={confirmOpen}
-        title="Delete workspace?"
-        description={`“${deleting?.name || UNTITLED}”, its runs and its saved results will be deleted. This cannot be undone.`}
-        confirmLabel="Delete workspace"
+        title={deleting?.localOnly ? "Delete draft?" : "Delete workspace?"}
+        description={deleting?.localOnly
+          ? "This will remove the unsent prompt from this tab."
+          : `“${deleting?.name || UNTITLED}”, its runs and its saved results will be deleted. This cannot be undone.`}
+        confirmLabel={deleting?.localOnly ? "Delete draft" : "Delete workspace"}
         onClose={() => setConfirmOpen(false)}
         onConfirm={remove}
       />

@@ -1,17 +1,13 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowLeft, ArrowUp, Paperclip, WifiOff } from "lucide-react";
 import Logo from "@/components/Logo";
 import AgentIcon from "@/components/AgentIcon";
 import { agentLabel } from "@/lib/agents";
 import type { LlmHealth } from "@/lib/health";
 import type { ConnectionStatus } from "@/lib/types";
-
-/** Text to put in the prompt box; a new object each time it is chosen. */
-export interface PromptDraft {
-  text: string;
-}
+import type { PromptDraft } from "@/lib/promptDraft";
 
 const EXAMPLES = [
   {
@@ -46,6 +42,8 @@ interface ComposerProps {
   /** Agents of the finished run that can be changed on their own. */
   refineTargets: string[];
   draft?: PromptDraft;
+  restored: boolean;
+  onDraft: (next: PromptDraft) => void;
   connection: ConnectionStatus;
   onReconnect: () => void;
   health: LlmHealth | null;
@@ -60,22 +58,23 @@ interface ComposerProps {
 }
 
 export default function Composer({
-  workspacePicker, history, waiting, onRun, refineTargets, draft, connection, onReconnect,
+  workspacePicker, history, waiting, onRun, refineTargets, draft, restored, onDraft, connection, onReconnect,
   health, fileCount, selectedCount, overLimit, attaching, onAttach, onShowFiles, onBack,
 }: ComposerProps) {
-  const [value, setValue] = useState(draft?.text ?? "");
-  const [target, setTarget] = useState("");
+  const { text: value = "", target = "", reviewFiles = false } = draft ?? {};
+  const missingTarget = !!target && !waiting && !refineTargets.includes(target);
   const field = useRef<HTMLTextAreaElement>(null);
+  const initialText = useRef(value);
+  const setValue = (text: string) => onDraft(text ? { text, target, reviewFiles } : { text: "", target });
+  const setTarget = (agent: string) => onDraft({ text: value, target: agent, reviewFiles });
 
-  // A prompt was handed over (an example, or the one that failed): it is put
-  // here to be edited, never sent unasked.
+  // Only focus on arrival. Updating a controlled draft must not move the caret.
   useEffect(() => {
-    if (!draft) return;
-    setValue(draft.text);
     const el = field.current;
-    el?.focus();
-    requestAnimationFrame(() => el?.setSelectionRange(el.value.length, el.value.length));
-  }, [draft]);
+    if (!initialText.current || !el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, []);
 
   // Grows with the text up to its max-height, then scrolls.
   useLayoutEffect(() => {
@@ -88,7 +87,7 @@ export default function Composer({
 
   const ready = health?.providers.filter((provider) => provider.configured).map((provider) => provider.name) ?? [];
   const missing = health?.ready === false;
-  const canRun = !attaching && !overLimit && !waiting && value.trim() !== "" && connection === "connected" && !missing;
+  const canRun = !missingTarget && !reviewFiles && !attaching && !overLimit && !waiting && value.trim() !== "" && connection === "connected" && !missing;
   const submit = () => {
     if (canRun) onRun(value.trim(), target || undefined);
   };
@@ -126,7 +125,7 @@ export default function Composer({
               {target ? `What should ${agentLabel(target)} change?` : onBack ? "What’s next?" : "What should we work on?"}
             </label>
           </h1>
-          {target && <p>Only this agent will run again. Your other files stay the same.</p>}
+          {target && !missingTarget && <p>Only this agent will run again. Your other files stay the same.</p>}
         </div>
 
         <div className="prompt-bar">
@@ -181,7 +180,28 @@ export default function Composer({
           </p>
         )}
 
-        {refineTargets.length > 0 ? (
+        {reviewFiles ? (
+          <p className="draft-note" role="status">
+            Check the file selection and reattach any missing uploads.{" "}
+            <button type="button" onClick={() => onDraft({ text: value, target })}>
+              {selectedCount ? "Use selected files" : "Continue without files"}
+            </button>
+          </p>
+        ) : restored && value && (
+          <p className="draft-note" role="status">
+            Draft restored in this tab.{" "}
+            <button type="button" onClick={() => { onDraft({ text: "" }); field.current?.focus(); }}>
+              Discard draft
+            </button>
+          </p>
+        )}
+        {missingTarget && (
+          <p className="draft-note" role="alert">
+            {agentLabel(target)} is unavailable for this result. Choose how to run the draft.
+          </p>
+        )}
+
+        {refineTargets.length > 0 || missingTarget ? (
           <div className="chips" role="group" aria-label="Which agents run">
             <button type="button" aria-pressed={target === ""} onClick={() => setTarget("")} className="chip">
               Full run

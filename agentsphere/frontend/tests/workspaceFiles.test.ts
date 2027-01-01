@@ -74,3 +74,9 @@ describe("workspace files", () => {
     expect(fileContextOf(files)).toBe("--- ok.java ---\nsource");
   });
 });
+
+it("does not silently include a previously unchecked file when replacing it", () => {
+  const files = addEntries([{ ...entry("notes.txt", "v1"), excluded: true }], [entry("notes.txt", "v2")]);
+  expect(files[0].content).toBe("v2");
+  expect(fileContextOf(files)).toBe("");
+});

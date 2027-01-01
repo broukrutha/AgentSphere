@@ -1,18 +1,18 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useMemo, useState, type PointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { ChevronDown, FolderOpen, History } from "lucide-react";
 import LeftDrawer from "@/components/LeftDrawer";
 import SideSheet from "@/components/SideSheet";
-import Composer, { type PromptDraft } from "@/components/run/Composer";
+import Composer from "@/components/run/Composer";
 import type { OutputRequest } from "@/components/OutputPanel";
 import { useAgentSocket } from "@/hooks/useAgentSocket";
 import { useLlmHealth } from "@/hooks/useLlmHealth";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useStory } from "@/hooks/useStory";
 import { baseAgentId } from "@/lib/agents";
-import { ACTIVE_KEY } from "@/lib/headScript";
+import { lastWorkspace, loadDraft, rememberWorkspace, storeDraft, type PromptDraft } from "@/lib/promptDraft";
 import { parseFinalArtifact, type ArtifactFile } from "@/lib/inferFilename";
 import { omit } from "@/lib/omit";
 import { waitingFor } from "@/lib/session";
@@ -84,24 +84,34 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
   const [run, setRun] = useState<CurrentRun>(() => reopened(activeId));
   /** The start screen is up although the workspace has a run. */
   const [composing, setComposing] = useState(false);
-  const [draft, setDraft] = useState<PromptDraft | undefined>();
+  const [draft, setDraft] = useState<PromptDraft>();
+  const [restored, setRestored] = useState(false);
+  const storageWarning = useRef(false);
   const [review, setReview] = useState(0);
 
-  useEffect(() => {
-    const id = initialWorkspaceId ?? localStorage.getItem(ACTIVE_KEY) ?? makeWorkspaceId();
-    localStorage.setItem(ACTIVE_KEY, id);
+  const openWorkspace = useCallback((id: string, example?: string) => {
+    const saved = loadDraft(id);
+    rememberWorkspace(id);
     setActiveId(id);
     setRun(reopened(id));
-    setWidth(readingWidth());
-    if (localStorage.getItem(SIDE_KEY) === "left") setSide("left");
-    // "Try a prompt" on the agents page: put in the box, never sent unasked.
-    const suggested = new URLSearchParams(window.location.search).get("prompt");
-    if (suggested) {
-      setDraft({ text: suggested.slice(0, 2000) });
-      setComposing(true);
-      window.history.replaceState(null, "", window.location.pathname);
+    setDraft(saved ?? (example ? { text: example } : undefined));
+    setRestored(!!saved);
+    setComposing(!!saved || !!example);
+    if (saved && example && saved.text !== example) {
+      toast("Kept your draft. Clear it before trying a different example.");
     }
-  }, [initialWorkspaceId]);
+  }, []);
+
+  useEffect(() => {
+    const id = initialWorkspaceId ?? lastWorkspace() ?? makeWorkspaceId();
+    const example = new URLSearchParams(window.location.search).get("prompt")?.slice(0, 2000);
+    openWorkspace(id, example);
+    if (example) window.history.replaceState(null, "", window.location.pathname);
+    setWidth(readingWidth());
+    try {
+      if (localStorage.getItem(SIDE_KEY) === "left") setSide("left");
+    } catch { /* storage disabled */ }
+  }, [initialWorkspaceId, openWorkspace]);
 
   const { connectionStatus, reconnect, session, logs, sendPrompt, sendAction, sendCancel, stateLoaded } = useAgentSocket(activeId);
   const { timeline, results, artifact, isFinalReady, tokens, isRunning, live } = session;
@@ -110,6 +120,20 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
   const files = entries[activeId] ?? NO_ENTRIES;
   const selection = useMemo(() => fileSelection(files), [files]);
   const attaching = (imports[activeId] ?? 0) > 0;
+  // Persist only the prompt and selection intent. On reload, uploads and
+  // unchecked generated files need review before the draft can run.
+  const localSelection = attaching || files.some((file) =>
+    file.generated ? file.excluded : file.content && !file.excluded
+  );
+  useEffect(() => {
+    if (!activeId || !draft) return;
+    const saved = storeDraft(activeId, { ...draft, reviewFiles: draft.reviewFiles || localSelection });
+    if (!saved && !storageWarning.current) {
+      toast("Browser storage is unavailable. Copy your prompt before leaving.", "error");
+      storageWarning.current = true;
+    }
+  }, [activeId, draft, localSelection]);
+
   const artifactFiles = useMemo(() => parseFinalArtifact(artifact), [artifact]);
   const active = workspaces.find((ws) => ws.id === activeId);
   const workspaceName = active?.name ?? UNTITLED;
@@ -156,7 +180,13 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
 
   const { beats, steps, answer } = useStory(run.key, session);
   const hasRun = timeline.length > 0 || isRunning;
-  const screen = !stateLoaded ? "waiting" : hasRun && !composing ? "run" : "compose";
+  const activeRun = isRunning || live.phase === "paused" || live.phase === "running";
+  const screen = !stateLoaded ? "waiting" : hasRun && (!composing || activeRun) ? "run" : "compose";
+  // Another tab may start work while this tab has a draft. Always surface
+  // the live run (especially approvals) and leave the unsent text intact.
+  useEffect(() => {
+    if (stateLoaded && activeRun) setComposing(false);
+  }, [stateLoaded, activeRun]);
 
   // From here on, "loading" no longer means "a first visit".
   useEffect(() => {
@@ -195,15 +225,11 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
   const selectWorkspace = (id: string) => {
     setFilesOpen(false);
     if (id === activeId) return;
-    setActiveId(id);
-    setRun(reopened(id));
+    openWorkspace(id);
     setHistoryOpen(false);
     setExporting(null);
-    setComposing(false);
-    setDraft(undefined);
     setOpenedFile(null);
     setDetailsOpen(false);
-    localStorage.setItem(ACTIVE_KEY, id);
     // Keeps the address true to what is shown, so a reload opens the same one.
     window.history.replaceState(null, "", `/workspace/${encodeURIComponent(id)}`);
   };
@@ -226,19 +252,24 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
   };
 
   const start = (prompt: string, target?: string) => {
-    if (attaching || selection.overLimit || !stateLoaded) return;
-    if (!sendPrompt(prompt, fileContextOf(files), target ? "modifier" : "creator", target ?? "")) return;
+    if (attaching || selection.overLimit || !stateLoaded || activeRun || draft?.reviewFiles) return;
+    if (target && !refineTargets.includes(target)) return;
+    const sent = sendPrompt(prompt, fileContextOf(files), target, () => {
+      // A busy workspace or a lost socket must never consume this draft.
+      storeDraft(activeId);
+      setDraft(undefined);
+      setRestored(false);
+      if (timeline.length > 0 || workspaceName !== UNTITLED) return;
+      const name = nameFromPrompt(prompt);
+      setWorkspaces((known) => known.map((ws) => (ws.id === activeId ? { ...ws, name } : ws)));
+      saveWorkspaceName(activeId, name).catch(() => {
+        /* only a convenience: the run itself is unaffected */
+      });
+    });
+    if (!sent) return;
     setDetailsOpen(false);
     setRun({ key: `${activeId}:${Date.now()}`, fresh: true });
     setComposing(false);
-    setDraft(undefined);
-    // The first prompt names an unnamed workspace, so a list of them can be told apart.
-    if (timeline.length > 0 || workspaceName !== UNTITLED) return;
-    const name = nameFromPrompt(prompt);
-    setWorkspaces((known) => known.map((ws) => (ws.id === activeId ? { ...ws, name } : ws)));
-    saveWorkspaceName(activeId, name).catch(() => {
-      /* only a convenience: the run itself is unaffected */
-    });
   };
 
   const respond = useCallback(
@@ -251,7 +282,8 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
   );
 
   const compose = (text = "") => {
-    setDraft(text ? { text } : undefined);
+    if (draft?.text.trim()) setRestored(true);
+    else setDraft(text ? { text } : undefined);
     setDetailsOpen(false);
     setComposing(true);
   };
@@ -278,7 +310,7 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
 
   const swapSide = () => {
     const next = side === "right" ? "left" : "right";
-    localStorage.setItem(SIDE_KEY, next);
+    try { localStorage.setItem(SIDE_KEY, next); } catch { /* storage disabled */ }
     setSide(next);
   };
   const resize = (to: number) => setWidth(Math.round(Math.min(maxWidth(), Math.max(MIN_WIDTH, to))));
@@ -332,6 +364,7 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
             onAnswer={respond}
             onStop={sendCancel}
             onExport={exportable}
+            hasDraft={!!draft?.text.trim()}
             onNext={() => compose()}
             onRetry={() => sendAction("retry")}
             onEdit={() => compose(session.prompt)}
@@ -353,6 +386,11 @@ export default function WorkspacePage({ initialWorkspaceId }: { initialWorkspace
             onRun={start}
             refineTargets={refineTargets}
             draft={draft}
+            restored={restored}
+            onDraft={(next) => {
+              setDraft(next);
+              setRestored(false);
+            }}
             connection={connectionStatus}
             onReconnect={reconnect}
             health={health}

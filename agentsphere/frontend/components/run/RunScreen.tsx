@@ -35,6 +35,7 @@ interface RunScreenProps {
   onAnswer: (decision: Decision) => boolean;
   onStop: () => void;
   onExport?: () => void;
+  hasDraft: boolean;
   onNext: () => void;
   onRetry: () => void;
   onEdit: () => void;
@@ -85,6 +86,7 @@ export default function RunScreen({
   onAnswer,
   onStop,
   onExport,
+  hasDraft,
   onNext,
   onRetry,
   onEdit,
@@ -158,6 +160,7 @@ export default function RunScreen({
       files={files.length}
       onOpen={onOpen}
       onExport={onExport}
+      hasDraft={hasDraft}
       onNext={onNext}
       onRetry={onRetry}
       onEdit={onEdit}

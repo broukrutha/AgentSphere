@@ -218,3 +218,77 @@ def test_mobile_navigation_and_drafts(workspace_server):
         assert not workspace_server
         assert not errors
         browser.close()
+
+
+def test_draft_recovery_and_file_review(workspace_server):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+        page = browser.new_page(viewport={"width": 1280, "height": 840}, reduced_motion="reduce")
+        page.set_default_timeout(12_000)
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+
+        def button(label):
+            return page.get_by_role("button", name=label, exact=True)
+
+        def ready():
+            page.get_by_text("Groq and Gemini are ready").wait_for()
+
+        page.goto("http://localhost:3000/")
+        ready()
+        prompt = page.locator("#prompt")
+        prompt.fill("A private planning draft")
+        page.get_by_label("Attach files").set_input_files({
+            "name": "notes.txt", "mimeType": "text/plain", "buffer": b"local contents only",
+        })
+        page.locator(".file-count").wait_for()
+        session = page.evaluate("JSON.stringify(sessionStorage)")
+        assert "A private planning draft" in session
+        assert "local contents only" not in session and "notes.txt" not in session
+        assert "A private planning draft" not in page.evaluate("JSON.stringify(localStorage)")
+        page.get_by_role("link", name="Workspaces", exact=True).click()
+        page.get_by_text("This tab only").wait_for()
+        page.get_by_role("link", name="A private planning draft").click()
+        ready()
+        expect(prompt).to_have_value("A private planning draft")
+        expect(button("Run")).to_be_disabled()
+        button("Continue without files").click()
+        expect(button("Run")).to_be_enabled()
+        page.locator(".head-workspace").click()
+        button("New").click()
+        page.get_by_label("Name", exact=True).fill("Another workspace")
+        button("Create workspace").click()
+        ready()
+        expect(prompt).to_have_value("")
+        prompt.fill("The other draft")
+        page.reload()
+        ready()
+        expect(prompt).to_have_value("The other draft")
+        button("Discard draft").click()
+        page.reload()
+        ready()
+        expect(prompt).to_have_value("")
+        page.get_by_role("link", name="Workspaces", exact=True).click()
+        page.get_by_role("link", name="A private planning draft").click()
+        ready()
+        assert not workspace_server
+        expect(prompt).to_have_value("A private planning draft")
+        button("Run").click()
+        button("Next prompt").wait_for()
+        assert "A private planning draft" not in page.evaluate("JSON.stringify(sessionStorage)")
+        assert all("local contents only" not in request for request in workspace_server)
+
+        button("Next prompt").click()
+        button("Only Strategist").click()
+        prompt.fill("Tighten the strategy")
+        button("Back to run").click()
+        button("Resume draft").click()
+        expect(prompt).to_have_value("Tighten the strategy")
+        calls = len(workspace_server)
+        page.reload()
+        ready()
+        expect(prompt).to_have_value("Tighten the strategy")
+        expect(button("Only Strategist")).to_have_attribute("aria-pressed", "true")
+        assert len(workspace_server) == calls
+        assert not errors
+        browser.close()
